@@ -1333,7 +1333,7 @@ static void lpphy_rev2plus_rc_calib(struct b43_wldev *dev)
 		b43_radio_write(dev, B2063_RC_CALIB_CTL5, 0x1);
 	}
 
-	b43_radio_write(dev, B2063_PA_SP7, 0x7D);
+	b43_radio_write(dev, B2063_RC_CALIB_CTL1, 0x7D);
 
 	if (read_poll_timeout(b43_radio_read, v, v & 0x2,
 			      1000, 10 * USEC_PER_SEC, false,
