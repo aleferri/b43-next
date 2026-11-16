@@ -254,6 +254,7 @@
 #define   B43_LPPHY_TX_PWR_CTL_CMD_MODE_OFF	0x0000 /* TX power control is OFF */
 #define   B43_LPPHY_TX_PWR_CTL_CMD_MODE_SW	0x8000 /* TX power control is SOFTWARE */
 #define   B43_LPPHY_TX_PWR_CTL_CMD_MODE_HW	0xE000 /* TX power control is HARDWARE */
+#define   B43_LPPHY_TX_PWR_CTL_CMD_MODE_HW_NOCOEF 0xC000 /* HARDWARE, its coefficients unused */
 #define B43_LPPHY_TX_PWR_CTL_NNUM		B43_PHY_OFDM(0xA5) /* TX Power Control Nnum */
 #define B43_LPPHY_TX_PWR_CTL_IDLETSSI		B43_PHY_OFDM(0xA6) /* TX Power Control IdleTssi */
 #define B43_LPPHY_TX_PWR_CTL_TARGETPWR		B43_PHY_OFDM(0xA7) /* TX Power Control TargetPower */
@@ -822,6 +823,7 @@ enum b43_lpphy_txpctl_mode {
 	B43_LPPHY_TXPCTL_OFF,	/* TX power control is OFF */
 	B43_LPPHY_TXPCTL_SW,	/* TX power control is set to Software */
 	B43_LPPHY_TXPCTL_HW,	/* TX power control is set to Hardware */
+	B43_LPPHY_TXPCTL_HW_NOCOEF, /* Hardware, without its coefficients: reads back as HW */
 };
 
 struct b43_phy_lp {
@@ -846,13 +848,20 @@ struct b43_phy_lp {
 
 	/* TSSI transmit count */
 	u16 tssi_tx_count;
-	/* TSSI index */
-	u16 tssi_idx; /* FIXME initial value? */
-	/* TSSI npt */
-	u16 tssi_npt; /* FIXME initial value? */
+	/* TSSI index and npt, set by lpphy_tx_power_reset_npt() */
+	u16 tssi_idx;
+	u16 tssi_npt;
 
-	/* Target TX frequency */
-	u16 tgt_tx_freq; /* FIXME initial value? */
+	/* The frequency the TSSI to power table was written for, 0 for none */
+	u16 tgt_tx_freq;
+
+	/*
+	 * Hardware TX power control: the lowest per-rate target (qdBm) and
+	 * each rate's distance above it, CCK then OFDM; 0 until a channel's
+	 * targets are computed.
+	 */
+	u8 tx_pwr_min;
+	u8 tx_pwr_offset[B43_PPR_CCK_RATES + B43_PPR_OFDM_RATES];
 
 	/* Transmit power index override, -1 when no index is forced */
 	s8 tx_pwr_idx_over;
