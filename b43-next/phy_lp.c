@@ -76,12 +76,32 @@ static void b43_lpphy_op_prepare_structs(struct b43_wldev *dev)
 {
 	struct b43_phy *phy = &dev->phy;
 	struct b43_phy_lp *lpphy = phy->lp;
+	/*
+	 * The calibrations' results outlive a core init, as wl keeps them
+	 * across the interface's down and up: b43_lpphy_op_init() applies
+	 * them again instead of calibrating.
+	 */
+	u8 rc_cap = lpphy->rc_cap, calib_chan = lpphy->full_calib_chan;
+	bool iqlo_valid = lpphy->tx_iqloc_best_coeffs_valid;
+	u16 iqlo[ARRAY_SIZE(lpphy->tx_iqloc_best_coeffs)];
+	u16 rx_iq_comp = lpphy->rx_iq_comp;
+	/* So do the TX power targets, for the hardware control's start */
+	u8 tx_pwr_min = lpphy->tx_pwr_min;
+	u8 tx_pwr_offset[ARRAY_SIZE(lpphy->tx_pwr_offset)];
 
+	memcpy(tx_pwr_offset, lpphy->tx_pwr_offset, sizeof(tx_pwr_offset));
+	memcpy(iqlo, lpphy->tx_iqloc_best_coeffs, sizeof(iqlo));
 	memset(lpphy, 0, sizeof(*lpphy));
 	lpphy->antenna = B43_ANTENNA_DEFAULT;
 	lpphy->tx_pwr_idx_over = -1;
 
-	//TODO
+	lpphy->rc_cap = rc_cap;
+	lpphy->full_calib_chan = calib_chan;
+	lpphy->tx_iqloc_best_coeffs_valid = iqlo_valid;
+	memcpy(lpphy->tx_iqloc_best_coeffs, iqlo, sizeof(iqlo));
+	lpphy->rx_iq_comp = rx_iq_comp;
+	lpphy->tx_pwr_min = tx_pwr_min;
+	memcpy(lpphy->tx_pwr_offset, tx_pwr_offset, sizeof(tx_pwr_offset));
 }
 
 /* https://bcm-v4.sipsolutions.net/802.11/PHY/LP/ReadBandSrom */
@@ -1343,6 +1363,7 @@ static void lpphy_set_tx_power_control(struct b43_wldev *dev,
 static int b43_lpphy_op_switch_channel(struct b43_wldev *dev,
 				       unsigned int new_channel);
 
+/* On channel 7, where b43_lpphy_op_init() tunes before it */
 static void lpphy_rev0_1_rc_calib(struct b43_wldev *dev)
 {
 	struct b43_phy_lp *lpphy = dev->phy.lp;
@@ -1360,16 +1381,10 @@ static void lpphy_rev0_1_rc_calib(struct b43_wldev *dev)
 	    old_rf2_ovr, old_rf2_ovrval, old_phy_ctl;
 	enum b43_lpphy_txpctl_mode old_txpctl;
 	u32 normal_pwr, ideal_pwr, mean_sq_pwr, tmp = 0, mean_sq_pwr_min = 0;
-	int loopback, i, j, inner_sum, err;
+	int loopback, i, j, inner_sum;
 
 	b43_cal_begin(dev, B43_CAL_RCCAL);
 
-	err = b43_lpphy_op_switch_channel(dev, 7);
-	if (err) {
-		b43dbg(dev->wl,
-		       "RC calib: Failed to switch to channel 7, error = %d\n",
-		       err);
-	}
 	old_txg_ovr = !!(b43_phy_read(dev, B43_LPPHY_AFE_CTL_OVR) & 0x40);
 	old_bbmult = lpphy_get_bb_mult(dev);
 	if (old_txg_ovr)
@@ -2188,6 +2203,46 @@ static void lpphy_txpwrtbl_iqlo_cal(struct b43_wldev *dev, bool recal)
 	b43_phy_mask(dev, B43_LPPHY_RF_OVERRIDE_0, 0xFFD7);
 }
 
+/*
+ * A radio LO offset as the 2062 holds it, the magnitude of a negative one in
+ * the high nibble; the high byte is wl's.
+ */
+static u16 lpphy_loft_reg(s8 v)
+{
+	return v < 0 ? 0xFF00 | (-v << 4) : v;
+}
+
+/*
+ * The calibrations' results applied again after a core init, as wl does at
+ * the interface's up on the BCM4312: the TX I/Q and LO coefficients, also
+ * in every entry of the TX gain table (TXpwrtblIqloCal's loop), the radio's
+ * LO offsets from the best coefficients 7 and 9, and the RX I/Q
+ * compensation.
+ */
+static void lpphy_restore_calibration(struct b43_wldev *dev)
+{
+	struct b43_phy_lp *lpphy = dev->phy.lp;
+	const u16 *best = lpphy->tx_iqloc_best_coeffs;
+	u8 table = lpphy_tx_pwr_table(dev);
+	u32 val;
+	int i;
+
+	lpphy_set_tx_iqcc(dev, best[0], best[1]);
+	b43_lptab_write(dev, B43_LPTAB16(0, 85), best[5]);
+	for (i = 0; i < 128; i++) {
+		val = b43_lptab_read(dev, B43_LPTAB32(table, 0x140 + i));
+		val = (val & 0xFF00000) | ((best[0] & 0x3FF) << 10) |
+		      (best[1] & 0x3FF);
+		b43_lptab_write(dev, B43_LPTAB32(table, 0x140 + i), val);
+		b43_lptab_write(dev, B43_LPTAB32(table, 0x1C0 + i), best[5]);
+	}
+	b43_radio_write(dev, B2062_N_TX_CTL3, lpphy_loft_reg(best[7] >> 8));
+	b43_radio_write(dev, B2062_N_TX_CTL4, lpphy_loft_reg(best[7]));
+	b43_radio_write(dev, B2062_N_TX_CTL5, lpphy_loft_reg(best[9] >> 8));
+	b43_radio_write(dev, B2062_N_TX_CTL6, lpphy_loft_reg(best[9]));
+	b43_phy_write(dev, B43_LPPHY_RX_COMP_COEFF_S, lpphy->rx_iq_comp);
+}
+
 static void lpphy_papd_cal_txpwr(struct b43_wldev *dev)
 {
 	struct b43_phy_lp *lpphy = dev->phy.lp;
@@ -2243,6 +2298,7 @@ static bool lpphy_set_rx_iq_comp(struct b43_wldev *dev)
 	b43_phy_maskset(dev, B43_LPPHY_RX_COMP_COEFF_S, 0xFF00, (u8)iqcomp->c1);
 	b43_phy_maskset(dev, B43_LPPHY_RX_COMP_COEFF_S,
 			0x00FF, iqcomp->c0 << 8);
+	lpphy->rx_iq_comp = ((u8)iqcomp->c0 << 8) | (u8)iqcomp->c1;
 	return true;
 }
 
@@ -2958,6 +3014,15 @@ static int b43_lpphy_op_switch_channel(struct b43_wldev *dev,
 	}
 	b43_write16(dev, B43_MMIO_CHANNEL, new_channel);
 
+	if (lpphy->init_tail != LPPHY_INIT_DONE) {
+		if (lpphy->init_tail == LPPHY_INIT_CALIBRATE)
+			lpphy_calibration(dev);
+		else
+			lpphy_restore_calibration(dev);
+		lpphy->init_tail = LPPHY_INIT_DONE;
+		lpphy_tx_pctl_init(dev);
+	}
+
 	/*
 	 * As wl: out of hardware control, the new channel's targets written,
 	 * and hardware control taken again, which writes them once more.
@@ -2974,6 +3039,7 @@ static int b43_lpphy_op_switch_channel(struct b43_wldev *dev,
 
 static int b43_lpphy_op_init(struct b43_wldev *dev)
 {
+	struct b43_phy_lp *lpphy = dev->phy.lp;
 	int err;
 
 	if (dev->dev->bus_type != B43_BUS_SSB) {
@@ -2984,14 +3050,37 @@ static int b43_lpphy_op_init(struct b43_wldev *dev)
 	lpphy_read_band_sprom(dev); //FIXME should this be in prepare_structs?
 	lpphy_baseband_init(dev);
 	lpphy_radio_init(dev);
-	lpphy_calibrate_rc(dev);
-	err = b43_lpphy_op_switch_channel(dev, 7);
-	if (err) {
-		b43dbg(dev->wl, "Switch to channel 7 failed, error = %d.\n",
-		       err);
+	/*
+	 * As wl's: an up after the first init calibrates nothing, and the
+	 * rest comes after b43_phy_init()'s tune, which is wl's last.
+	 */
+	if (dev->phy.rev < 2 && lpphy->rc_cap &&
+	    lpphy->tx_iqloc_best_coeffs_valid) {
+		lpphy_set_rc_cap(dev);
+		lpphy->init_tail = LPPHY_INIT_RESTORE;
+		return 0;
 	}
-	lpphy_tx_pctl_init(dev);
+	/*
+	 * The rev0/1 RC calibration's loopback wants channel 7; wl on rev2
+	 * calibrates the RC through the radio and tunes once, after it
+	 * (vboard.sh rev2).
+	 */
+	if (dev->phy.rev < 2) {
+		err = b43_lpphy_op_switch_channel(dev, 7);
+		if (err) {
+			b43dbg(dev->wl, "Switch to channel 7 failed, error = %d.\n",
+			       err);
+		}
+		lpphy_calibration(dev);
+	}
+	lpphy_calibrate_rc(dev);
+	err = b43_lpphy_op_switch_channel(dev, dev->phy.channel);
+	if (err) {
+		b43dbg(dev->wl, "Switch to channel %u failed, error = %d.\n",
+		       dev->phy.channel, err);
+	}
 	lpphy_calibration(dev);
+	lpphy->init_tail = LPPHY_INIT_CALIBRATE;
 	//TODO ACI init
 
 	return 0;
