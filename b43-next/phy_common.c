@@ -124,10 +124,11 @@ int b43_phy_init(struct b43_wldev *dev)
 
 	/*
 	 * The HT-PHY tuned the channel when its radio came on, before the
-	 * init, and the LCN40-PHY's init tunes it before its calibrations:
-	 * their stock drivers do not tune it again.
+	 * init, and the LCN-PHY's and LCN40-PHY's inits tune it before their
+	 * calibrations: their stock drivers do not tune it again.
 	 */
-	if (phy->type != B43_PHYTYPE_HT && phy->type != B43_PHYTYPE_LCN40) {
+	if (phy->type != B43_PHYTYPE_HT && phy->type != B43_PHYTYPE_LCN &&
+	    phy->type != B43_PHYTYPE_LCN40) {
 		err = b43_switch_channel(dev, phy->channel);
 		if (err) {
 			b43err_restart(dev->wl,
