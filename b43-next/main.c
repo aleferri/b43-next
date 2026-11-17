@@ -6684,16 +6684,18 @@ static bool b43_txfifo_set(struct b43_wldev *dev,
 }
 
 /*
- * The TX FIFOs of the pre-AC cores with HT, in 256-byte blocks from block 6,
- * BK/BE/VI/VO/BCMC/ATIM: the BCM43227's, the BCM4331's as wl 7.14 sizes
- * them on the R6400 v1 (mmio-cold), and the BCM43142's as wl sizes them on
- * the HP 2230 (mmio-attach).
+ * brcms_b_corerev_fifofixup(): the TX FIFOs of the pre-AC cores, in 256-byte
+ * blocks from block 6, BK/BE/VI/VO/BCMC/ATIM: the BCM43227's, the BCM4331's
+ * as wl 7.14 sizes them on the R6400 v1 (mmio-cold), and the LCN cores':
+ * the BCM4313's, brcmsmac's for core 24 as wl 6.30 writes them on the
+ * compaq-cq57, the same as wl sizes the BCM43142's on the HP 2230
+ * (mmio-attach).
  */
 static const u8 b43_txfifo_blocks_nphy[6] = { 9, 98, 22, 14, 14, 5 };
 static const u8 b43_txfifo_blocks_htphy[6] = { 150, 223, 223, 21, 17, 5 };
-static const u8 b43_txfifo_blocks_lcn40[6] = { 9, 58, 22, 14, 14, 5 };
+static const u8 b43_txfifo_blocks_lcn[6] = { 9, 58, 22, 14, 14, 5 };
 
-static int b43_txfifo_init_ht(struct b43_wldev *dev)
+static int b43_txfifo_fixup(struct b43_wldev *dev)
 {
 	const u8 *blocks;
 	u16 definition[6][2], sizes[4];
@@ -6708,8 +6710,9 @@ static int b43_txfifo_init_ht(struct b43_wldev *dev)
 		blocks = b43_txfifo_blocks_nphy;
 	else if (dev->phy.type == B43_PHYTYPE_HT)
 		blocks = b43_txfifo_blocks_htphy;
-	else if (dev->phy.type == B43_PHYTYPE_LCN40)
-		blocks = b43_txfifo_blocks_lcn40;
+	else if (dev->phy.type == B43_PHYTYPE_LCN ||
+		 dev->phy.type == B43_PHYTYPE_LCN40)
+		blocks = b43_txfifo_blocks_lcn;
 	else
 		return 0;
 	for (i = 0; i < 6; i++) {
@@ -6985,7 +6988,7 @@ static int b43_wireless_core_init(struct b43_wldev *dev)
 	if (phy->type == B43_PHYTYPE_HT)
 		b43_ht_txcore_write(dev);
 
-	err = b43_txfifo_init_ht(dev);
+	err = b43_txfifo_fixup(dev);
 	if (err) {
 		b43err(dev->wl, "Cannot initialize the TX FIFOs (%d)\n", err);
 		goto err_chip_exit;
