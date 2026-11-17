@@ -6920,15 +6920,17 @@ static int b43_wireless_core_init(struct b43_wldev *dev)
 	 * and both driver versions, so none is board data; most are known only
 	 * by their b43.h names. wl writes the same on the BCM43142 but for
 	 * HOSTF5 bit 3 (mmio-attach). The burst size and the antenna count are
-	 * brcms_b_coreinit()'s; those four the BCM4313's wl writes as well. A
-	 * cell the stock driver writes more than once (host flags 4 and 5 gain
-	 * bits as it goes) takes its final value: the end state matches, not
-	 * the order. The beacon TSF offset depends on the mode, see
-	 * b43_adjust_opmode(). HOSTF4 bit 5 turns on the microcode's TX aging
-	 * against AGING_THRSH (832.127 at 0x01B9): with the cell at 0, every
-	 * other frame comes back suppressed on b43-tools' virtual chip. wl
-	 * writes 800 there right before the bit on the BCM43142 (mmio-attach);
-	 * on the AC-PHY b43_phy_ac_op_switch_channel() writes it.
+	 * brcms_b_coreinit()'s; the BCM4313's wl writes them and RFATT as
+	 * well, and 0x003c, the A-MPDU watchdog, only with HT (as
+	 * b43_chip_init_mac() does). A cell the stock driver writes more than
+	 * once (host flags 4 and 5 gain bits as it goes) takes its final value:
+	 * the end state matches, not the order. The beacon TSF offset depends on
+	 * the mode, see b43_adjust_opmode(). HOSTF4 bit 5 turns on the
+	 * microcode's TX aging against AGING_THRSH (832.127 at 0x01B9): with
+	 * the cell at 0, every other frame comes back suppressed on b43-tools'
+	 * virtual chip. wl writes 800 there right before the bit on the
+	 * BCM43142 (mmio-attach); on the AC-PHY
+	 * b43_phy_ac_op_switch_channel() writes it.
 	 *
 	 * The probe-response offload stays off (HOSTF2 bit 0, set by
 	 * b43_phy_ac_op_switch_channel(); the PRMAXTIME below is overwritten
@@ -6943,11 +6945,11 @@ static int b43_wireless_core_init(struct b43_wldev *dev)
 		b43_shm_write16(dev, B43_SHM_SHARED,
 				B43_SHM_SH_ANTSWAP, 0x000a);
 		b43_shm_write16(dev, B43_SHM_SHARED,
-				B43_SHM_SH_DEFAULTIV, 0x000a);
-		b43_shm_write16(dev, B43_SHM_SHARED,
 				B43_SHM_SH_RFATT, 0x0480);
 	}
 	if (dev->dev->core_rev >= 42 || phy->type == B43_PHYTYPE_LCN40) {
+		b43_shm_write16(dev, B43_SHM_SHARED,
+				B43_SHM_SH_DEFAULTIV, 0x000a);
 		if (phy->type == B43_PHYTYPE_LCN40)
 			b43_shm_write16(dev, B43_SHM_SHARED,
 					B43_SHM_SH_AGING_THRSH, 0x0320);
