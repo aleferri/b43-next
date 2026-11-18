@@ -31,9 +31,10 @@ windows() {
 
 for BOARD in "$TRACES"/bcm4331-rev2/r6400v*; do
 	export HT_NVRAM=$BOARD/nvram.txt
-	for f in "$BOARD"/traces/mmio-*/*-ops.txt.gz; do
-		ops=$T/$(basename "$f" .gz)
-		zcat "$f" > "$ops"
+	for f in "$BOARD"/traces/mmio-*/*.bin.gz; do
+		ops=$T/$(basename "$f" .bin.gz)-ops.txt
+		zcat "$f" > "$T/cap.bin"
+		b43trace bus.mmio2ops "$T/cap.bin" -o "$ops" 2>/dev/null
 		# What the window before left: its channel (ch 6 before the first of
 		# the hot cycle, its untraced warm-up) and, after a BSS start, the TX
 		# gain index of its RX calibration
