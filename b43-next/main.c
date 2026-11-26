@@ -1051,7 +1051,8 @@ static void b43_txbf_set_row(struct b43_wldev *dev, u8 row, int slot)
 	u16 v = b43_shm_read16(dev, B43_SHM_SHARED, off) & 0x0fff;
 
 	if (slot >= 0)
-		v |= B43_AMT_INFO_TXBF | slot << B43_AMT_INFO_TXBF_SLOT_SHIFT;
+		v |= B43_AMT_INFO_TXBF |
+		     FIELD_PREP(B43_AMT_INFO_TXBF_SLOT, slot);
 	b43_shm_write16(dev, B43_SHM_SHARED, off, v);
 }
 
@@ -2421,7 +2422,7 @@ u16 b43_antenna_to_phyctl(struct b43_wldev *dev, int antenna)
 	 * R6400 v1's three.
 	 */
 	if (b43_ht_core(dev))
-		return dev->txchain << B43_TXH_PHY_ANT_SHIFT;
+		return FIELD_PREP(B43_TXH_PHY_ANT, dev->txchain);
 
 	switch (antenna) {
 	case B43_ANTENNA0:
@@ -6163,8 +6164,8 @@ static int b43_phy_versioning(struct b43_wldev *dev)
 
 	/* Get PHY versioning */
 	tmp = b43_read16(dev, B43_MMIO_PHY_VER);
-	analog_type = (tmp & B43_PHYVER_ANALOG) >> B43_PHYVER_ANALOG_SHIFT;
-	phy_type = (tmp & B43_PHYVER_TYPE) >> B43_PHYVER_TYPE_SHIFT;
+	analog_type = FIELD_GET(B43_PHYVER_ANALOG, tmp);
+	phy_type = FIELD_GET(B43_PHYVER_TYPE, tmp);
 	phy_rev = (tmp & B43_PHYVER_VERSION);
 
 	/* LCNXN is continuation of N which run out of revisions */
@@ -6691,7 +6692,7 @@ static void b43_rx_lazy_init(struct b43_wldev *dev)
 	    dev->dev->core_rev > 30)
 		return;
 	b43_write32(dev, B43_MMIO_RX_LAZY,
-		    (frames << B43_RX_LAZY_FRAMES_SHIFT) |
+		    FIELD_PREP(B43_RX_LAZY_FRAMES, frames) |
 		    (timeout & B43_RX_LAZY_TIMEOUT));
 }
 
@@ -7390,8 +7391,8 @@ static void b43_ht_set_chains_cap(struct b43_wldev *dev,
 	ht->mcs.tx_params = IEEE80211_HT_MCS_TX_DEFINED;
 	if (tx_streams != rx_streams)
 		ht->mcs.tx_params |= IEEE80211_HT_MCS_TX_RX_DIFF |
-				     (tx_streams - 1) <<
-				     IEEE80211_HT_MCS_TX_MAX_STREAMS_SHIFT;
+				     FIELD_PREP(IEEE80211_HT_MCS_TX_MAX_STREAMS_MASK,
+						tx_streams - 1);
 	/* STBC sends one stream on both cores. Without this, mac80211 also
 	 * hides the peer's RX STBC from rate control. wl announces none on
 	 * the HT-PHY.
@@ -7612,7 +7613,7 @@ static void b43_ac_set_ht_vht_cap(struct b43_wldev *dev,
 		  IEEE80211_HT_CAP_LDPC_CODING |
 		  IEEE80211_HT_CAP_SGI_20 |
 		  IEEE80211_HT_CAP_SGI_40 |
-		  (WLAN_HT_CAP_SM_PS_DISABLED << IEEE80211_HT_CAP_SM_PS_SHIFT);
+		  FIELD_PREP(IEEE80211_HT_CAP_SM_PS, WLAN_HT_CAP_SM_PS_DISABLED);
 	ht->ampdu_factor = IEEE80211_HT_MAX_AMPDU_64K;
 	ht->ampdu_density = IEEE80211_HT_MPDU_DENSITY_8;
 	for (i = 0; i < nss; i++)
@@ -7620,7 +7621,7 @@ static void b43_ac_set_ht_vht_cap(struct b43_wldev *dev,
 	ht->mcs.tx_params = IEEE80211_HT_MCS_TX_DEFINED;
 	if (tx_nss != nss)
 		ht->mcs.tx_params |= IEEE80211_HT_MCS_TX_RX_DIFF |
-			(tx_nss - 1) << IEEE80211_HT_MCS_TX_MAX_STREAMS_SHIFT;
+			FIELD_PREP(IEEE80211_HT_MCS_TX_MAX_STREAMS_MASK, tx_nss - 1);
 
 	for (i = 0; i < 8; i++) {
 		map |= (i < nss ? IEEE80211_VHT_MCS_SUPPORT_0_9 :
@@ -7644,8 +7645,8 @@ static void b43_ac_set_ht_vht_cap(struct b43_wldev *dev,
 	 */
 	if (modparam_txbf && tx_nss > 1)
 		vht->cap |= IEEE80211_VHT_CAP_SU_BEAMFORMER_CAPABLE |
-			    (tx_nss - 1) <<
-			    IEEE80211_VHT_CAP_SOUNDING_DIMENSIONS_SHIFT;
+			    FIELD_PREP(IEEE80211_VHT_CAP_SOUNDING_DIMENSIONS_MASK,
+				       tx_nss - 1);
 }
 
 /*
@@ -7847,7 +7848,7 @@ static int b43_setup_bands(struct b43_wldev *dev,
 				   IEEE80211_HT_CAP_SUP_WIDTH_20_40 |
 				   IEEE80211_HT_CAP_SGI_40 |
 				   IEEE80211_HT_CAP_DSSSCCK40 |
-				   1 << IEEE80211_HT_CAP_RX_STBC_SHIFT;
+				   FIELD_PREP(IEEE80211_HT_CAP_RX_STBC, 1);
 		ht->ampdu_factor = IEEE80211_HT_MAX_AMPDU_64K;
 		ht->ampdu_density = dev->phy.type == B43_PHYTYPE_LCN40 ?
 				    IEEE80211_HT_MPDU_DENSITY_8 :
