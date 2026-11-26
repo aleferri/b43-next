@@ -24,6 +24,7 @@
 #include "debugfs.h"
 #include "xmit.h"
 
+#include <linux/bitfield.h>
 #include <linux/dma-mapping.h>
 #include <net/page_pool/helpers.h>
 #include <linux/pci.h>
@@ -71,8 +72,7 @@ static u32 b43_dma_address(struct b43_dma *dma, dma_addr_t dmaaddr,
 			addr = lower_32_bits(dmaaddr);
 		else
 			addr = upper_32_bits(dmaaddr);
-		addr &= SSBN_DMA_TRANSLATION_MASK;
-		addr >>= SSBN_DMA_TRANSLATION_SHIFT;
+		addr = FIELD_GET(SSBN_DMA_TRANSLATION_MASK, addr);
 		break;
 	}
 
