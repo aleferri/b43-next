@@ -195,7 +195,7 @@ what the capture shows, what b43 does with it, and what would tell.
   `dot11lcn_sw_ctrl_tbl_4313_ipa_rev0_combo` starts the same and differs
   from the 7th entry: taken as a newer version of it, chosen by brcmsmac's
   flags (`BFL_FEM_BT` without `BFL_FEM`). pmap: without `BFL_FEM_BT` wl
-  writes another table and clears bit 0 of shared memory 0x006a; the
+  writes another table and clears bit 0 of shared memory 0x00d4; the
   table's values are in pmap's run, past its 64 differences. brcmsmac's RFSEQ entry 4 = 100 of
   BT boards is not in the capture and not written.
 - **0x44a and radio 0x09b in the BU tweaks**: wl writes 0x84 between
