@@ -2354,19 +2354,21 @@ static const struct b43_ppr_locale b43_phy_lcn_locale_ofdm[] = {
 };
 
 static const struct b43_ppr_locale b43_phy_lcn_locale_cck[] = {
-	{ 12, 13, 52 },
+	{ 1, 11, 64 },
+	{ 12, 13, 48 },
 };
 
-/* wl's backoff of the OFDM and MCS rates, where brcmsmac has 6 */
+/* wl's backoff of every rate, where brcmsmac has 6 */
 #define B43_LCN_TX_PWR_BACKOFF		4
-/* The CCK offset of brcmsmac's wlc_lcnphy_set_tx_pwr_soft_ctrl() */
-#define B43_LCN_TX_PWR_CCK_OFFSET	22
+/* wl's offset of the CCK rates over their power */
+#define B43_LCN_TX_PWR_CCK_OFFSET	14
 
 /*
  * The target is the lowest power of the OFDM and MCS rates, the loop holding
  * each frame at its rate's offset from it. The CCK rates have their own
- * chain, without the backoff and with their own locale, and an offset of the
- * hardware: an approximation of wl's, which on the CQ57 gives its offsets.
+ * locale and an offset of their own: on the CQ57 they give wl's target and
+ * offsets in pmap's runs of maxpwr and of the power offsets, but two
+ * (TODO_LCN.md).
  */
 static enum b43_txpwr_result
 b43_phy_lcn_op_recalc_txpower(struct b43_wldev *dev, bool ignore_tssi)
@@ -2397,6 +2399,7 @@ b43_phy_lcn_op_recalc_txpower(struct b43_wldev *dev, bool ignore_tssi)
 		cck[i] = b43_ppr_get_cck(&ppr, i);
 		if (limit)
 			cck[i] = min(cck[i], limit);
+		cck[i] = max_t(int, cck[i] - B43_LCN_TX_PWR_BACKOFF, 0);
 	}
 
 	limit = b43_ppr_locale_limit(b43_phy_lcn_locale_ofdm,
