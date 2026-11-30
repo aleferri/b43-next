@@ -216,6 +216,9 @@ static void b43_radio_2064_init(struct b43_wldev *dev)
 
 	if (b43_current_band(dev->wl) == NL80211_BAND_2GHZ) {
 		b43_radio_write(dev, 0x09c, 0x0020);
+		/* wl's, purpose unknown */
+		b43_phy_set(dev, 0x55d, 0x2);
+		b43_phy_set(dev, 0x55d, 0x1);
 		b43_radio_write(dev, 0x105, 0x0008);
 	} else {
 		/* TODO */
@@ -286,7 +289,7 @@ static void b43_radio_2064_init(struct b43_wldev *dev)
 		b43_radio_write(dev, 0x008, 0xff);
 		b43_radio_write(dev, 0x01f, 0x00);
 		b43_radio_write(dev, 0x01d, 0x07);
-		b43_radio_mask(dev, 0x01e, ~0x4);
+		b43_radio_mask(dev, 0x01e, ~0x14);
 		b43_radio_write(dev, 0x032, 0x6f);
 		b43_radio_write(dev, 0x033, 0x19);
 		b43_radio_write(dev, 0x039, 0x0e);
@@ -945,6 +948,7 @@ static void b43_phy_lcn_tssi_setup(struct b43_wldev *dev)
 	b43_phy_maskset(dev, 0x4a2, ~0xff, 64);
 	b43_phy_maskset(dev, 0x4a2, ~0x700, 4 << 8);
 	b43_phy_maskset(dev, 0x4a8, ~0xff, 0x1);
+	b43_phy_maskset(dev, 0x4a5, ~0xff, 0xff);
 	b43_phy_lcn_clear_tx_power_offsets(dev);
 	b43_phy_maskset(dev, 0x4d0, (u16)~(0x1ff << 6), 0x1f8 << 6);
 	b43_phy_set(dev, 0x4a6, 0x8000);
@@ -1805,6 +1809,8 @@ static void b43_phy_lcn_op_set_rx_antenna(struct b43_wldev *dev, int antenna)
 	b43_mac_suspend(dev);
 	b43_phy_maskset(dev, 0x410, ~0x2, div ? 0x2 : 0);
 	b43_phy_maskset(dev, 0x410, ~0x1, one);
+	/* wl's, after the antenna in every init; purpose unknown */
+	b43_phy_set(dev, 0x55d, 0x1);
 	b43_mac_enable(dev);
 }
 
@@ -2131,6 +2137,8 @@ static int b43_phy_lcn_set_channel(struct b43_wldev *dev,
 				     channel->center_freq);
 	mdelay(1);
 
+	/* wl's on every tune, purpose unknown */
+	b43_phy_set(dev, 0x448, 0x8000);
 	b43_phy_lcn_afe_set_unset(dev);
 
 	b43_phy_write(dev, 0x657, b43_lcntab_sfo_cfg[channel->hw_value - 1][0]);
@@ -2237,6 +2245,9 @@ static int b43_phy_lcn_op_init(struct b43_wldev *dev)
 	b43_phy_write(dev, 0x60a, 0xa0);
 	b43_phy_write(dev, 0x46a, 0x19);
 	b43_phy_maskset(dev, 0x663, 0xFF00, 0x50);
+	/* wl's, purpose unknown; the masks are pmap's */
+	b43_phy_mask(dev, 0x4d0, ~0x10);
+	b43_phy_mask(dev, 0x478, ~0x3);
 
 	b43_phy_lcn_tables_init(dev);
 
