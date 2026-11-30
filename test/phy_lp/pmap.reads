@@ -1,0 +1,50 @@
+# b43-tools' pmap --reads for bcm4312-rev1/hp-550: the reads behind the
+# open items of TODO-LP.md, in the capture up to wl's first MAC enable; a
+# key without @ is every read of it. The map of TODO-LP.md:
+#   pmap.py QEMU TRACES bcm4312-rev1/hp-550 --reads pmap.reads --per-read N
+# wl reads each SROM word twice and stops at one of them changed: the SROM's
+# keys want a run without --per-read. 0x43d and the bulk reads of 0x456 are
+# polls to pmap: they want --polls.
+
+# HW TX power control: wl's detour through mode 0xc000 before HW
+phy:0x4ab@1
+phy:0x4a4@23-35         # 36-38 a poll
+phy:0x4a5@1-6
+phy:0x4a6@1-3
+phy:0x4a8@1
+obj:0x10038@1-3
+# its targets: base 9 dBm and the rates above it
+phy:0x4a7@1-3
+phy:0x4a4@39-45
+
+# TR lookups: the RMW's read shows the mask
+phy:0x44e@1-3
+phy:0x44f@1-3
+phy:0x4bb@1-3
+phy:0x4bc@1-3
+
+# rssi_gs: AFE_RSSI_CTL_0 against rssisav2g
+phy:0x43d@1-2
+
+# LO offsets from best coefficients 7 and 9 (-2,-1 and 2,1 here)
+phy:0x456@254
+phy:0x456@256
+
+# RC calibration rev0/1: wrap and a first tone of 0
+phy:0x485
+phy:0x486
+phy:0x487
+phy:0x488
+
+# SROM at 0x1000: flags (--spread: FEM_BT, PAREF, PHASESHIFT, HGPA, NOPA),
+# rssiparm2g, maxp, PA, cck/ofdm po
+mmio16:0x1084
+mmio16:0x1086
+mmio16:0x10a4
+mmio16:0x10c0
+mmio16:0x10c2
+mmio16:0x10c4
+mmio16:0x10c6
+mmio16:0x1140
+mmio16:0x1142
+mmio16:0x1144
