@@ -1137,14 +1137,15 @@ static void lpphy_read_tx_pctl_mode_from_hardware(struct b43_wldev *dev)
 	u16 ctl;
 
 	ctl = b43_phy_read(dev, B43_LPPHY_TX_PWR_CTL_CMD);
-	switch (ctl & B43_LPPHY_TX_PWR_CTL_CMD_MODE) {
+	/* As wl: bits 14-15 alone, bit 13 aside */
+	switch (ctl & 0xC000) {
 	case B43_LPPHY_TX_PWR_CTL_CMD_MODE_OFF:
 		lpphy->txpctl_mode = B43_LPPHY_TXPCTL_OFF;
 		break;
 	case B43_LPPHY_TX_PWR_CTL_CMD_MODE_SW:
 		lpphy->txpctl_mode = B43_LPPHY_TXPCTL_SW;
 		break;
-	case B43_LPPHY_TX_PWR_CTL_CMD_MODE_HW:
+	case B43_LPPHY_TX_PWR_CTL_CMD_MODE_HW & 0xC000:
 		lpphy->txpctl_mode = B43_LPPHY_TXPCTL_HW;
 		break;
 	default:
