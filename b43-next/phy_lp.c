@@ -1745,7 +1745,7 @@ static void lpphy_tx_pctl_init_hw(struct b43_wldev *dev)
 	b43_phy_mask(dev, B43_LPPHY_TX_PWR_CTL_DELTAPWR_LIMIT, 0x00FF);
 	if (tmp & 0x8000) {
 		b43_phy_maskset(dev, B43_LPPHY_TX_PWR_CTL_IDLETSSI,
-				0xFFC0, (tmp & 0xFF) - 32);
+				0xFFC0, ((tmp & 0xFF) - 32) & 0x3F);
 	}
 
 	b43_phy_mask(dev, B43_LPPHY_RF_OVERRIDE_0, 0xEFFF);
