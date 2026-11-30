@@ -1,0 +1,77 @@
+# b43-tools' pmap --reads for bcm4313-rev1/compaq-cq57: the reads behind the
+# open items of TODO_LCN.md, in the capture's first init, up to wl's first
+# MAC enable; a key without @ is every read of it. The map of TODO_LCN.md:
+#   pmap.py QEMU TRACES bcm4313-rev1/compaq-cq57 --reads pmap.reads \
+#     --per-read 8 --diffs 64
+
+# Operations of unknown purpose
+phy:0x4d0@1
+phy:0x478@1
+phy:0x55d@1-3
+phy:0x4eb@1-3           # 4-6 a poll: --polls
+phy:0x4a5@1-6           # TSSI setup, 4-5 a poll
+phy:0x40d@1-4           # 3-4 a poll
+phy:0x4a2@1-4           # 3-4 a poll
+phy:0x448@2-4
+phy:0x456@673-675       # table 7, index 0 after the recalculation's turn-on
+phy:0x457@498-500
+phy:0x44a@1-8
+phy:0x6d1@1-6
+
+# Tables and init
+phy:0x416@1-2
+radio:0x29b@1
+radio:0x329@1-2
+radio:0x21e@1
+phy:0x780@1-2
+
+# TX power control
+phy:0x525@1-15
+phy:0x4a4@13-16         # turn-on: start index
+obj:0x10038@1-7
+
+# Calibrations
+phy:0x4a4@41            # in the TX I/Q-LO calibration
+radio:0x23a@7-12        # TX I/Q-LO loopback RMWs
+radio:0x31a@11-14
+phy:0x4d7@17-19
+phy:0x4eb@8
+phy:0x939@3-6           # RX I/Q loopback, read back only
+phy:0x4b1@6-91
+
+# Warm-up and PAPD
+phy:0x4a5@22-23
+phy:0x473@2-51          # warm-up's index: --per-read for the stop
+phy:0x4b0@176-184
+phy:0x4d7@20-23         # 20-22 a poll
+phy:0x4b5@21
+phy:0x4fb@46
+phy:0x4fc@15
+phy:0x4fd@25
+radio:0x316@2
+phy:0x6c9@1-2
+radio:0x328@1
+phy:0x4b1@94-111
+
+# SROM at 0x830: boardrev, flags (--spread), ccode, ag0, RSSI, opt_corrx
+# (tempsense_option, --spread), maxp and PA (0xC0 and 0xE0 blocks), po
+mmio16:0x8b2
+mmio16:0x8b4
+mmio16:0x8b6
+mmio16:0x8c2
+mmio16:0x8ce
+mmio16:0x8d4
+mmio16:0x8e6
+mmio16:0x8f0
+mmio16:0x8f2
+mmio16:0x8f4
+mmio16:0x8f6
+mmio16:0x910
+mmio16:0x912
+mmio16:0x914
+mmio16:0x916
+mmio16:0x970
+mmio16:0x972
+mmio16:0x974
+mmio16:0x982
+mmio16:0x984

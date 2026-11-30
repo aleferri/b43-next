@@ -41,11 +41,11 @@ parameters. The second row compares the PHY's and radio's operations only:
 the core's MMIO, shared memory and wrapper accesses are outside a harness
 that compiles no core, and its calls into the core are counted on stderr.
 
-On 2026-11-19, `--min-block 8 --gap-tol 2`:
+On 2026-11-30, `--min-block 8 --gap-tol 2`:
 
 | capture | raw | PHY+radio |
 |---|---|---|
-| attach | 15926/19898 = 80.04% | 15718/16019 = 98.12% |
+| attach | 15936/19897 = 80.09% | 15729/16017 = 98.20% |
 
 The raw score counts wl's core operations, which this harness cannot emit:
 since the core reads the shared memory's address back as wl does, the 785
@@ -60,10 +60,9 @@ power warm-up and the PAPD calibration, and the TX power recalculation of
 mac80211's first config. What b43 does not make yet, in wl's order:
 
 - a few operations of unknown purpose here and there, which no source
-  explains: an RMW of 0x4d0 and 0x478 at the start, of 0x55d before the
-  2064's init and after the RX antenna, of 0x4eb after the 2064's init,
-  and table 7's index 0 read and written back after the recalculation's
-  turn-on;
+  explains: accesses of 0x4eb after the 2064's init, reads of 0x4a5, 0x40d
+  and 0x4a2 in the TSSI setup, and table 7's index 0 read and written back
+  after the recalculation's turn-on (`TODO_LCN.md`);
 - wl polls the I/Q-LO calibration's status (0x451) more often than b43,
   which offsets the reads around each command.
 
@@ -73,14 +72,14 @@ The capture holds wl's scans over channels 1-13 and its associations, all
 on channel 1. `gates.sh` scores every switch of the second scan, where wl
 has its calibration from the init and loads it again on each channel:
 from the switch's first PHY operation to the MAC's enable, flow `switch`,
-with the calibration's results wl holds there (`calres.py`). On 2026-11-19,
+with the calibration's results wl holds there (`calres.py`). On 2026-11-30,
 `--min-block 8 --gap-tol 2`, PHY and radio:
 
 | channels | PHY+radio |
 |---|---|
-| 2-4, 9-12 | 1606/1609 = 99.81% |
-| 5-8 | 1608/1617 = 99.44% |
-| 13 | 1608/1618 = 99.38% |
+| 2-4, 9-12 | 1607/1609 = 99.88% |
+| 5-8 | 1609/1617 = 99.51% |
+| 13 | 1609/1618 = 99.44% |
 
 What b43 does not make there is the RMWs of unknown purpose of 0x6d1
 (`TODO_LCN.md`).
@@ -91,7 +90,7 @@ What b43 does not make there is the RMWs of unknown purpose of 0x6d1
 on, 156 in the capture, and runs flow `watchdog` on each, from its read of
 0x4a4 to its read of 0x477, with the frame count wl holds before it: the
 shared memory's TXALLFRM at the control's last turn-on or estimate. The
-turn's PHY operations are compared value for value. On 2026-11-18: 156/156.
+turn's PHY operations are compared value for value. On 2026-11-30: 156/156.
 
 ## Flows
 
@@ -110,3 +109,8 @@ turn's PHY operations are compared value for value. On 2026-11-18: 156/156.
 
 The shared memory's reads are served from the window's `OBJ.RD`, without
 ops: they are the core's.
+
+## pmap
+
+`pmap.reads` names, for b43-tools' `pmap/pmap.py`, the reads of the capture
+behind the open items of `../../TODO_LCN.md`, where its map is described.
