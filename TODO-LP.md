@@ -11,6 +11,15 @@ HP 550's BCM4312 (PHY rev 1, radio 2062 rev 2, boardflags `0x00060A01`,
 `rssisav2g` 0) in b43-next-traces, `bcm4312-rev1/hp-550`: init, tunes to 7
 and 1, scans of channels 1-11. `test/phy_lp` runs b43's init against it.
 
+*pmap* is b43-tools' perturbation map of wl on that capture: one read
+changed at a time, the writes that change with it. The map of 2026-11-30
+covers the reads of `test/phy_lp/pmap.reads` (`--per-read`, 668 runs). Its
+values exercise few bits of a register that reads 0 (0, 1, 4 and 13): its
+masks hold for the bits it tried. wl reads each SROM word twice, and with
+one read changed it does not come up: the SROM's words want a run without
+`--per-read`. Table reads in bulk and registers read twice in a row are
+polls to pmap, served as captured without `--polls`.
+
 More captures would cover the rest:
 
 - a rev 2 chip (BCM4325, radio 2063): init and a channel switch, with the
@@ -48,6 +57,10 @@ inverted.
 Check: PHY 0x44E after init on a rev 1 board with boardflags `0x00400000`
 (FEM_BT): low six bits `0x0A` and bits 8-13 `0x09` mean `0xC0FF`.
 
+pmap, on the BCM4312's branch (rev 1 without FEM_BT): the first write of
+each of lookups 1-4 replaces bits 0-5 and keeps 6-12, the second keeps
+0-7 and replaces 8-12, the layout of `0xFFC0` then `0xC0FF`.
+
 ### When TR lookups 1-4 are copied to 5-8
 
 Changed, to confirm: the copy is made on rev 1 without FEM_BT (`0x00400000`),
@@ -55,7 +68,8 @@ as in the specs (step 38), and no longer with PAREF (`0x00040000`).
 
 Check: PHY 0x4C7-0x4CA against 0x44E, 0x44F, 0x4BB, 0x4BC on a rev 1 board
 whose PAREF and FEM_BT flags are both set or both clear. The BCM4312 has
-PAREF and not FEM_BT: wl copies, as both conditions do.
+PAREF and not FEM_BT: wl copies, as both conditions do. pmap: the copy
+writes what it reads; the flags want a run of the SROM's.
 
 ### Flag of the 5354 PR45960 workaround
 
@@ -98,6 +112,12 @@ Open:
   locales, and channels 12-14, which have no row, are not captured.
 - the floor is wl's base on this capture, where every rate stands above
   it; whether a target under 9 dBm moves the base is not captured.
+- the first turn-on: wl writes mode 0xC000 (bit 13 clear) without the
+  targets, turns the control off, the offsets cleared as on any exit from
+  hardware control, and on with 0xE000 (`test/phy_lp/README.md`); b43
+  takes 0xE000 at once. pmap: none of the window's reads decides it, the
+  frame count in shared memory 0xE0 moving only the npt, as in
+  `lpphy_tx_power_update_npt()`.
 - rev2 (table 7, PHY 0x4D0) runs the same code without a capture.
 - 5 GHz takes the specs' PA coefficients per sub-band, a TSSI index of 64
   and no CCK limit; unreached while b43 keeps the band off.
@@ -201,7 +221,8 @@ offsets and the RX I/Q compensation, as wl at NetworkManager's down and up
 on the BCM4312. The radio LO offsets come from the best coefficients 7
 (ei, eq) and 9 (fi, fq) in the 2062's sign-magnitude form; the capture has
 one set of them, -2, -1, 2, 1, written 0xFF20, 0xFF10, 2, 1. Rev2 still
-calibrates at every init.
+calibrates at every init. pmap could change them, read in bulk, with
+`--polls`.
 
 Check: a capture whose LO offsets are positive in ei or eq, and a rev2 up.
 
@@ -252,7 +273,10 @@ the BCM4312 gets it too, and there wl writes the same values.
 The squared error is kept in 32 bits and wraps when a tone measures more than
 about 16 times the first. If the first tone measures 0, every cap scores the
 same and 128 is taken. On wl's measurements of the BCM4312 the errors stay
-under 2^27 and the cap is wl's, 0x89.
+under 2^27 and the cap is wl's, 0x89. pmap: the loopback search before it
+stops where `lpphy_loopback()`'s window says on all 416 runs that change
+one of its first 26 estimates (the 13th in the capture); the calibration's
+own estimates come after those.
 
 ## Not reviewed
 

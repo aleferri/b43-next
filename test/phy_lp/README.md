@@ -42,7 +42,9 @@ On 2026-11-16, `--min-block 8 --gap-tol 2`:
 What is left: after its idle TSSI read wl enters the TX power control
 through mode 0xc000 and leaves it again, with the offsets cleared, before it
 takes hardware control (354 PHY operations from #37063); b43 takes it
-straight away.
+straight away. Three changes of mode: 0xc000 with the start index and npt
+but no targets, off with the npt's update and the offsets cleared, 0xe000
+again without targets; the targets come with the next turn-on (#39076).
 
 ## The steps after the init
 
@@ -105,3 +107,8 @@ down and up), `LP_STEPS` (where wl's window of each step begins),
 them), `LP_DEBUG=1` (each read past the window on stderr), `LP_FN=1`
 (function markers in the trace; the binary must be built with
 `make LP_FN=1`).
+
+## pmap
+
+`pmap.reads` names, for b43-tools' `pmap/pmap.py`, the reads of the capture
+behind the open items of `../../TODO-LP.md`, where its map is described.
