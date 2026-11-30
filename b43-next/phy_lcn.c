@@ -1242,13 +1242,13 @@ static void b43_phy_lcn_stop_tx_tone(struct b43_wldev *dev)
 }
 
 /*
- * wlc_lcnphy_tx_iqlo_loopback at 2.4 GHz, in wl's steps. The read-backs
- * leave the CQ57's registers as they are; which bits wl means there is not
- * known. Returns 0x4d7, which the cleanup writes back.
+ * wlc_lcnphy_tx_iqlo_loopback at 2.4 GHz, in wl's steps. The masks of the
+ * read-modify-writes that leave the CQ57's registers as they are are pmap's,
+ * but for the first of 0x4d7. Returns 0x4d7, which the cleanup writes back.
  */
 static u16 b43_phy_lcn_tx_iqlo_loopback(struct b43_wldev *dev, u16 *save)
 {
-	u16 save_4d7;
+	u16 save_4d7 = b43_phy_read(dev, 0x4d7);
 	int i;
 
 	for (i = 0; i < ARRAY_SIZE(b43_phy_lcn_iqlo_loopback_regs); i++)
@@ -1263,15 +1263,15 @@ static u16 b43_phy_lcn_tx_iqlo_loopback(struct b43_wldev *dev, u16 *save)
 	b43_phy_set(dev, 0x43b, 0x1);
 	b43_phy_mask(dev, 0x43c, ~0x1);
 	b43_radio_mask(dev, 0x03a, ~0x4);
-	b43_radio_mask(dev, 0x03a, ~0x2);
+	b43_radio_mask(dev, 0x03a, ~0x6);
 	b43_radio_set(dev, 0x11a, 0x1);
 	b43_radio_set(dev, 0x036, 0x01);
-	b43_radio_set(dev, 0x11a, 0x18);
+	b43_radio_set(dev, 0x11a, 0x10);
 	udelay(20);
 	b43_radio_set(dev, 0x03a, 0x1);
 	b43_radio_set(dev, 0x03a, 0x2);
-	b43_radio_set(dev, 0x03a, 0);
-	b43_radio_set(dev, 0x11a, 0);
+	b43_radio_set(dev, 0x03a, 0x1);
+	b43_radio_set(dev, 0x11a, 0x8);
 	udelay(20);
 	b43_radio_write(dev, 0x025, 0xe);
 	b43_radio_set(dev, 0x025, 0x1);
@@ -1294,9 +1294,8 @@ static u16 b43_phy_lcn_tx_iqlo_loopback(struct b43_wldev *dev, u16 *save)
 	udelay(20);
 	b43_radio_set(dev, 0x0ff, 0x10);
 	udelay(20);
-	save_4d7 = b43_phy_read(dev, 0x4d7);
-	b43_phy_write(dev, 0x4d7, save_4d7);
 	b43_phy_set(dev, 0x4d7, 0);
+	b43_phy_set(dev, 0x4d7, 0x40);
 	b43_radio_write(dev, 0x059, 0xcc);
 	b43_radio_write(dev, 0x05c, 0x2e);
 	b43_radio_write(dev, 0x078, 0xd7);
@@ -1715,8 +1714,8 @@ static bool b43_phy_lcn_rx_iq_cal(struct b43_wldev *dev, u8 tx_idx)
 	b43_phy_set(dev, 0x6db, 0x3);
 	b43_phy_set(dev, 0x6d1, 0x4);
 	b43_phy_set(dev, 0x4b7, 0x6c00);
-	b43_phy_set(dev, 0x4b1, 0);
-	b43_phy_set(dev, 0x939, 0);
+	b43_phy_mask(dev, 0x4b1, ~0x2000);
+	b43_phy_mask(dev, 0x939, ~0x200);
 	b43_phy_set(dev, 0x938, 0x200);
 	b43_phy_set(dev, 0x4b0, 0x8);
 	b43_phy_set(dev, 0x4b0, 0x800);
@@ -1948,7 +1947,7 @@ static void b43_phy_lcn_papd_cal(struct b43_wldev *dev, u8 index)
 	save_bbmult = b43_phy_lcn_get_bbmult(dev);
 	save_4d7 = b43_phy_read(dev, 0x4d7);
 	b43_phy_set(dev, 0x4d7, 0x8);
-	b43_phy_mask(dev, 0x4d7, (u16)~0x2000);
+	b43_phy_mask(dev, 0x4d7, (u16)~0x7000);
 	b43_phy_lcn_papd_comp(dev, false);
 	for (i = 0; i < ARRAY_SIZE(b43_phy_lcn_papd_phy_regs); i++)
 		save_phy[i] = b43_phy_read(dev, b43_phy_lcn_papd_phy_regs[i]);
