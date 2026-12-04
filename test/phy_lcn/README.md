@@ -72,17 +72,17 @@ The capture holds wl's scans over channels 1-13 and its associations, all
 on channel 1. `gates.sh` scores every switch of the second scan, where wl
 has its calibration from the init and loads it again on each channel:
 from the switch's first PHY operation to the MAC's enable, flow `switch`,
-with the calibration's results wl holds there (`calres.py`). On 2026-11-30,
-`--min-block 8 --gap-tol 2`, PHY and radio:
+with the calibration's results wl holds there (`switches.py`, `calres.py`).
+On 2026-12-04, `--min-block 8 --gap-tol 2`, PHY and radio:
 
 | channels | PHY+radio |
 |---|---|
-| 2-4, 9-12 | 1607/1609 = 99.88% |
-| 5-8 | 1609/1617 = 99.51% |
-| 13 | 1609/1618 = 99.44% |
+| 2-4, 9-12 | 1609/1609 = 100.00% |
+| 5-8 | 1615/1615 = 100.00% |
+| 13 | 1615/1616 = 99.94% |
 
-What b43 does not make there is the RMWs of unknown purpose of 0x6d1
-(`TODO_LCN.md`).
+What b43 does not make there is the noise measurement's 0x434 on channel
+13 (`TODO_LCN.md`).
 
 ## The watchdog
 
@@ -91,6 +91,42 @@ on, 156 in the capture, and runs flow `watchdog` on each, from its read of
 0x4a4 to its read of 0x477, with the frame count wl holds before it: the
 shared memory's TXALLFRM at the control's last turn-on or estimate. The
 turn's PHY operations are compared value for value. On 2026-11-30: 156/156.
+
+## The virtual CQ57
+
+`vboard.sh` boots wl on b43-tools' x86 board (`$B43_TOOLS/pmap/boot.sh`,
+QEMU's `bcm-board` in `QEMU`) with the CQ57's capture as its reads and
+words of the SROM changed, and scores b43 on the same SROM as `gates.sh`
+does: flow `full` on the attach's window, flow `switch` on each channel
+switch of a scan (`-scan`, channels 2-13 and back to 1). The variants are
+at its head; the CQ57's own (`cq57`) gives the capture's score.
+
+```sh
+QEMU=.../qemu-system-x86_64 GATE_TMP=/tmp/vb ./vboard.sh --min-block 8 --gap-tol 2
+```
+
+On 2026-12-04, PHY and radio:
+
+| variant | what | PHY+radio |
+|---|---|---|
+| cq57, nobt | BFH_FEM_BT or not, internal PA | 15729/16017 = 98.20% |
+| epa, epa-mp60, epa-mp72, epa-cck3 | BFL_FEM; maxpwr 60, 72; cck2gpo 0x3333 | 13652/13839 = 98.65% |
+| btepa, btepa-p250 | BFL_FEM and BFH_FEM_BT, board rev 0x1107, 0x1250 | 13654/13841 = 98.65% |
+| temp | tempsense_option 0 | 11403/11729 = 97.22% |
+
+| scan | channels 3-12, 1 | 13 | 2 |
+|---|---|---|---|
+| cq57-scan | 100.00% | 1615/1616 | 1607/1611 |
+| epa-scan | 100.00% | 1559/1560 | 1551/1555 |
+| temp-scan | 100.00% | 1321/1322 | 1312/1314 |
+
+On 13 the noise measurement's 0x434; on 2, the first switch after the
+init, the calibration's results `switches.py` takes are the init's, which
+wl writes again sign extended there.
+
+What is left is what is left on the CQ57 (the noise measurement, the 0x4eb
+accesses, the PAPD's reads of unknown purpose), and on `temp` what of the
+PAPD those shift.
 
 ## Flows
 
