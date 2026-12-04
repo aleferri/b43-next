@@ -241,6 +241,9 @@ static void b43_radio_2064_init(struct b43_wldev *dev)
 		b43_phy_maskset(dev, 0x4eb, ~0x7, 0x2);
 	else
 		b43_phy_maskset(dev, 0x4eb, ~0x7, 0x3);
+	/* wl's, before brcmsmac's field 6-8 (masks from the virtual CQ57) */
+	b43_phy_mask(dev, 0x4eb, ~0x0200);
+	b43_phy_mask(dev, 0x4eb, ~0x0400);
 	b43_phy_mask(dev, 0x4eb, ~0x01c0);
 	b43_phy_maskset(dev, 0x46a, 0xff00, 0x19);
 
@@ -1991,8 +1994,10 @@ static bool b43_phy_lcn_papd_run(struct b43_wldev *dev)
 	b43_phy_lcn_set_rx_gain(dev, true, 0, 0, 5, 0, 0);
 	b43_phy_set(dev, 0x6a3, 0x1);
 	b43_phy_mask(dev, 0x6a3, ~0x1);
+	b43_phy_mask(dev, 0x6a3, ~0x2);
 	for (i = 0; i < B43_LCN_PAPD_ENTRIES; i++)
 		b43_lcntab_write(dev, B43_LCNTAB32(24, i), B43_LCN_PAPD_WRITE);
+	b43_phy_mask(dev, 0x6c9, ~0x1000);
 
 	for (i = 0; i < ARRAY_SIZE(b43_phy_lcn_papd_setup); i++)
 		b43_phy_write(dev, b43_phy_lcn_papd_setup[i].reg,
@@ -2052,6 +2057,7 @@ static void b43_phy_lcn_papd_cal(struct b43_wldev *dev, u8 index)
 	b43_phy_lcn_tx_pu(dev, true);
 	b43_phy_set(dev, 0x44c, 0x800);
 	b43_phy_set(dev, 0x44d, 0x2000);
+	b43_phy_set(dev, 0x4b0, 0x100);
 	b43_phy_lcn_set_rx_gain(dev, false, 4, 6, 4, 3, 3);
 	b43_phy_lcn_rx_gain_override(dev, true);
 	save_4ea = b43_phy_read(dev, 0x4ea);
@@ -2074,6 +2080,7 @@ static void b43_phy_lcn_papd_cal(struct b43_wldev *dev, u8 index)
 	b43_phy_set(dev, 0x43b, 0x1);
 	b43_phy_mask(dev, 0x43c, ~0x1);
 	b43_phy_set(dev, 0x938, 0x800);
+	b43_phy_set(dev, 0x939, 0x800);
 
 	for (i = 0; i < ARRAY_SIZE(b43_phy_lcn_papd_radio_regs); i++)
 		save_rf[i] = b43_radio_read(dev, b43_phy_lcn_papd_radio_regs[i]);
@@ -2106,6 +2113,7 @@ static void b43_phy_lcn_papd_cal(struct b43_wldev *dev, u8 index)
 		v = b43_lcntab_read(dev, B43_LCNTAB32(24, 1));
 		b43_lcntab_write(dev, B43_LCNTAB32(24, 0),
 				 v | B43_LCN_PAPD_WRITE);
+		b43_phy_set(dev, 0x676, 0x80);
 	}
 	b43_lcntab_read_bulk(dev, B43_LCNTAB32(24, 0), B43_LCN_PAPD_ENTRIES,
 			     table);
@@ -2120,7 +2128,10 @@ static void b43_phy_lcn_papd_cal(struct b43_wldev *dev, u8 index)
 
 	b43_phy_write(dev, 0x4ea, save_4ea);
 	b43_phy_write(dev, 0x4eb, save_4eb);
+	b43_radio_mask(dev, 0x0d7, ~0x2);
 	b43_radio_set(dev, 0x0d7, 0x8);
+	b43_radio_mask(dev, 0x128, ~0x8);
+	b43_radio_write(dev, 0x116, 0);
 	b43_phy_write(dev, 0x49c, save_49c);
 	b43_phy_write(dev, 0x631, save_631);
 	b43_phy_write(dev, 0x6d6, save_6d6);
