@@ -425,6 +425,16 @@ static u16 b43_phy_lcn_get_tx_pwr_ctrl(struct b43_wldev *dev)
 	return b43_phy_read(dev, 0x4a4) & B43_LCN_TX_PWR_CTRL_MASK;
 }
 
+/*
+ * Whether the hardware (or temperature based) control is on, as wl's
+ * watchdog and channel switch test it: bits 15 and 14 of the mode, bit 13
+ * whatever it is (the virtual CQ57 with the watchdog's read changed)
+ */
+static bool b43_phy_lcn_tx_pwr_ctrl_on(struct b43_wldev *dev)
+{
+	return (b43_phy_lcn_get_tx_pwr_ctrl(dev) & 0xc000) == 0xc000;
+}
+
 /* wlc_lcnphy_get_tx_gain */
 static void b43_phy_lcn_get_tx_gain(struct b43_wldev *dev,
 				    struct lcn_tx_gains *gains)
@@ -1132,8 +1142,8 @@ static void b43_phy_lcn_read_sense(struct b43_wldev *dev)
 }
 
 /*
- * wlc_lcnphy_tx_pwr_ctrl_init, with the hardware control. With a FEM wl reads
- * the sense values once it is on.
+ * wlc_lcnphy_tx_pwr_ctrl_init, with the hardware control: wl reads the sense
+ * values once it is on (#8138)
  */
 static void b43_phy_lcn_tx_pwr_ctl_init_hw(struct b43_wldev *dev)
 {
@@ -1151,8 +1161,7 @@ static void b43_phy_lcn_tx_pwr_ctl_init_hw(struct b43_wldev *dev)
 	/* The target comes with the TX power's recalculation */
 	b43_phy_mask(dev, 0x4a7, ~0xff);
 	b43_phy_lcn_set_tx_pwr_ctrl(dev, B43_LCN_TX_PWR_CTRL_HW);
-	if (dev->dev->bus_sprom->boardflags_lo & B43_BFL_FEM)
-		b43_phy_lcn_read_sense(dev);
+	b43_phy_lcn_read_sense(dev);
 }
 
 /* wlc_lcnphy_tx_pwr_ctrl_init */
@@ -1477,8 +1486,8 @@ static void b43_phy_lcn_tx_iqlo_cal(struct b43_wldev *dev,
 			      b43_lcntab_iqcal_ir_ladder);
 	b43_phy_lcn_start_tx_tone(dev, 3750, 88, true);
 	b43_phy_write(dev, 0x6da, 0xffff);
-	/* wl reads the control's mode here in every calibration, use unknown */
-	b43_phy_read(dev, 0x4a4);
+	/* wl takes the control's index here, its use not known */
+	b43_phy_lcn_get_current_tx_pwr_idx(dev);
 
 	for (i = 0; i < ARRAY_SIZE(cmds); i++) {
 		type = (cmds[i] >> 8) & 0xf;
@@ -2581,7 +2590,7 @@ static void b43_phy_lcn_op_adjust_txpower(struct b43_wldev *dev)
 
 /*
  * After every channel switch wl writes the TX power again, changed or not.
- * With the temperature based control not off, it sets the soft control's index
+ * With the temperature based control on, it sets the soft control's index
  * again (0x4a9 bit 15) and reads it back, as brcmsmac's
  * wlc_phy_txpower_recalc_target_lcnphy() calibrates that control instead.
  */
@@ -2591,7 +2600,7 @@ static void b43_phy_lcn_op_channel_calibrate(struct b43_wldev *dev,
 	struct b43_phy_lcn *lcn = dev->phy.lcn;
 
 	if (lcn->temp_pwr_ctl_capable) {
-		if (b43_phy_lcn_get_tx_pwr_ctrl(dev) != B43_LCN_TX_PWR_CTRL_OFF) {
+		if (b43_phy_lcn_tx_pwr_ctrl_on(dev)) {
 			b43_phy_set(dev, 0x4a9, 0x8000);
 			lcn->tx_pwr_curr_idx =
 				(b43_phy_read(dev, 0x4a9) & 0xff) / 2;
@@ -2610,7 +2619,7 @@ static void b43_phy_lcn_op_channel_calibrate(struct b43_wldev *dev,
  */
 static void b43_phy_lcn_op_pwork_1sec(struct b43_wldev *dev)
 {
-	if (b43_phy_lcn_get_tx_pwr_ctrl(dev) == B43_LCN_TX_PWR_CTRL_HW)
+	if (b43_phy_lcn_tx_pwr_ctrl_on(dev))
 		b43_phy_lcn_tx_pwr_update_npt(dev);
 	b43_phy_lcn_read_sense(dev);
 }
