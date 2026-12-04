@@ -1107,11 +1107,11 @@ static void b43_phy_lcn_txrx_spur_avoidance_mode(struct b43_wldev *dev,
 						 bool enable)
 {
 	if (enable) {
+		b43_phy_write(dev, 0x93b, ((1 << 13) + 23));
+		b43_phy_write(dev, 0x93c, ((1 << 13) + 1989));
 		b43_phy_write(dev, 0x942, 0xf);
 		b43_phy_write(dev, 0x942, 0x0);
 		b43_phy_write(dev, 0x942, 0xf);
-		b43_phy_write(dev, 0x93b, ((1 << 13) + 23));
-		b43_phy_write(dev, 0x93c, ((1 << 13) + 1989));
 
 		b43_phy_write(dev, 0x44a, 0x084);
 		b43_phy_write(dev, 0x44a, 0x080);
@@ -2092,6 +2092,12 @@ static void b43_phy_lcn_set_channel_tweaks(struct b43_wldev *dev, int channel)
 		b43_phy_lcn_txrx_spur_avoidance_mode(dev, true);
 		b43_phy_maskset(dev, 0x424, (u16) ~0xff00, 0x2500);
 		b43_phy_write(dev, 0x425, 0x590f);
+		/*
+		 * wl's, the high bytes of two registers of the BU tweaks; they
+		 * stay until the next init (masks from the virtual CQ57's scans)
+		 */
+		b43_phy_maskset(dev, 0x416, 0x00ff, 0x9d00);
+		b43_phy_maskset(dev, 0x420, 0x00ff, 0x1300);
 	}
 
 	b43_phy_set(dev, 0x44a, 0x44);
@@ -2120,6 +2126,9 @@ static void b43_phy_lcn_load_cal(struct b43_wldev *dev)
 	for (i = 0; i < 4; i++)
 		b43_radio_write(dev, 0x089 + i, lcn->loft[i]);
 	b43_phy_lcn_set_rx_iq_comp(dev, lcn->rxiqcomp[0], lcn->rxiqcomp[1]);
+	/* wl clears bit 2 twice, as after the calibration's in the init */
+	for (i = 0; i < 2; i++)
+		b43_phy_mask(dev, 0x6d1, ~0x4);
 }
 
 /* wlc_phy_chanspec_set_lcnphy */
