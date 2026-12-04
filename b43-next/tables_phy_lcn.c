@@ -581,6 +581,29 @@ static void b43_phy_lcn_load_rfpower(struct b43_wldev *dev)
 	}
 }
 
+/*
+ * The TX gain table and its RF power again, as wl's 120 s calibration
+ * writes them; then entry 0 of the gains, I/Q and RF power read and written
+ * back as read, as wl after it (and after the TX power recalculation's
+ * turn-on, #22750), its use not known
+ */
+void b43_phy_lcn_tables_reload_tx_gain(struct b43_wldev *dev)
+{
+	static const u16 entry0[] = { 0xc0, 0x140, 0x240 };
+	bool fem = dev->dev->bus_sprom->boardflags_lo & B43_BFL_FEM;
+	int i;
+
+	b43_phy_lcn_load_tx_gain_tab(dev, fem ?
+		b43_lcntab_tx_gain_tbl_2ghz_ext_pa_rev0 :
+		b43_lcntab_tx_gain_tbl_2ghz_rev0);
+	b43_phy_lcn_load_rfpower(dev);
+	for (i = 0; i < ARRAY_SIZE(entry0); i++) {
+		u32 offset = B43_LCNTAB32(0x7, entry0[i]);
+
+		b43_lcntab_write(dev, offset, b43_lcntab_read(dev, offset));
+	}
+}
+
 /* wlc_lcnphy_clear_papd_comptable */
 static void b43_phy_lcn_clean_papd_comp_table(struct b43_wldev *dev)
 {

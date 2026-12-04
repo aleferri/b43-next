@@ -1896,6 +1896,62 @@ static void b43_phy_lcn_periodic_cal(struct b43_wldev *dev)
 	b43_phy_lcn_txpwrtbl_iqlo_cal(dev);
 	b43_phy_lcn_rx_iq_cal(dev, 40);
 	lcn->cal_done = true;
+	lcn->cal_time = jiffies;
+	b43_mac_enable(dev);
+}
+
+#define B43_LCN_GLACIAL_CAL_INTERVAL	(120 * HZ)
+
+/*
+ * The temperature based control's every 120 s, brcmsmac's
+ * wlc_lcnphy_tx_power_adjustment(), then the temperature read of its
+ * calib_modes(PHY_PERICAL_WATCHDOG). wl's index is 0 there, as at the
+ * control's turn-on; its calibration on a temperature change or after 90
+ * of these turns is not seen in 300 s of the virtual CQ57 with
+ * tempsense_option 0.
+ */
+static void b43_phy_lcn_tempbased_adjust(struct b43_wldev *dev)
+{
+	struct b43_phy_lcn *lcn = dev->phy.lcn;
+
+	lcn->cal_time = jiffies;
+	if (b43_phy_lcn_get_tx_pwr_ctrl(dev) != B43_LCN_TX_PWR_CTRL_OFF) {
+		b43_phy_maskset(dev, 0x4a9, ~0x1ff, 0);
+		lcn->tx_pwr_curr_idx = (b43_phy_read(dev, 0x4a9) & 0xff) / 2;
+	}
+	/* wl reads the mode before the sense values there */
+	b43_phy_lcn_get_tx_pwr_ctrl(dev);
+	b43_phy_lcn_read_sense(dev);
+}
+
+/*
+ * wl's calibration every 120 s from its watchdog, brcmsmac's
+ * wlc_lcnphy_glacial_timer_based_cal() with periodic_cal()'s CTS duration:
+ * the TX I/Q-LO calibration, brcmsmac's VCO calibration after it, the idle
+ * TSSI and its power table, the TX gain table again, then the index the
+ * control was at and its mode (the virtual CQ57 left up for 300 s)
+ */
+static void b43_phy_lcn_glacial_cal(struct b43_wldev *dev)
+{
+	struct b43_phy_lcn *lcn = dev->phy.lcn;
+	u16 ctrl = b43_phy_lcn_get_tx_pwr_ctrl(dev);
+	u8 index;
+
+	lcn->cal_time = jiffies;
+	b43_shm_write16(dev, B43_SHM_SHARED, B43_SHM_SH_CTS_DURATION, 10000);
+	b43_mac_suspend(dev);
+	b43_phy_lcn_deaf_mode(dev, true);
+	index = b43_phy_lcn_get_current_tx_pwr_idx(dev);
+	b43_phy_lcn_txpwrtbl_iqlo_cal(dev);
+	b43_radio_2064_vco_cal(dev);
+	if (lcn->hw_pwr_ctl_capable) {
+		b43_phy_lcn_idle_tssi_est(dev);
+		b43_phy_lcn_load_tssi_pwr(dev);
+	}
+	b43_phy_lcn_tables_reload_tx_gain(dev);
+	b43_phy_lcn_set_tx_pwr_by_index(dev, index);
+	b43_phy_lcn_set_tx_pwr_ctrl(dev, ctrl);
+	b43_phy_lcn_deaf_mode(dev, false);
 	b43_mac_enable(dev);
 }
 
@@ -2651,13 +2707,22 @@ static void b43_phy_lcn_op_channel_calibrate(struct b43_wldev *dev,
 /*
  * The PHY's part of wl's 1 s watchdog: the hardware TX power control's
  * estimate, then the two sense values, which brcmsmac's tempsense reads
- * without its setup (wlc_lcnphy_tempsense_new(pi, 0))
+ * without its setup (wlc_lcnphy_tempsense_new(pi, 0)), and every 120 s the
+ * TX I/Q-LO calibration
  */
 static void b43_phy_lcn_op_pwork_1sec(struct b43_wldev *dev)
 {
+	struct b43_phy_lcn *lcn = dev->phy.lcn;
+	bool due = lcn->cal_done && time_after_eq(jiffies,
+				lcn->cal_time + B43_LCN_GLACIAL_CAL_INTERVAL);
+
+	if (due && lcn->temp_pwr_ctl_capable)
+		b43_phy_lcn_tempbased_adjust(dev);
 	if (b43_phy_lcn_tx_pwr_ctrl_on(dev))
 		b43_phy_lcn_tx_pwr_update_npt(dev);
 	b43_phy_lcn_read_sense(dev);
+	if (due && lcn->hw_pwr_ctl_capable)
+		b43_phy_lcn_glacial_cal(dev);
 }
 
 /**************************************************

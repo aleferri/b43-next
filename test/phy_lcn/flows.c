@@ -208,8 +208,16 @@ int lcn_run_flow(const char *name)
 		/* b43_op_config() closes the switch with it */
 		dev->phy.ops->channel_calibrate(dev, false);
 	} else if (!strcmp(name, "watchdog")) {
-		/* A turn of the periodic work, with wl's frame count before it */
+		/*
+		 * A turn of the periodic work, with wl's frame count before it;
+		 * with LCN_CAL_DUE its 120 s one, from the last estimate's index
+		 */
 		dev->phy.lcn->tssi_tx_cnt = lcn_env("LCN_TSSI_TX_CNT", 0);
+		if (lcn_env("LCN_CAL_DUE", 0)) {
+			dev->phy.lcn->tssi_idx = lcn_env("LCN_TSSI_IDX", 0);
+			dev->phy.lcn->cal_done = true;
+			dev->phy.lcn->cal_time = jiffies - B43_LCN_GLACIAL_CAL_INTERVAL;
+		}
 		dev->phy.ops->pwork_1sec(dev);
 	} else
 		return -1;

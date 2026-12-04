@@ -54,6 +54,8 @@ struct b43_phy_lcn {
 
 	/* The init's calibration, which a channel switch loads again */
 	bool cal_done;
+	/* When the last calibration ran, in jiffies */
+	unsigned long cal_time;
 	s16 txiqcc[2];
 	u16 txdidq;
 	u16 loft[4];
