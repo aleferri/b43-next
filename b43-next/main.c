@@ -3048,12 +3048,16 @@ static bool b43_4313_epa(struct b43_wldev *dev)
  * wl's on a BCM4313, as brcmsmac's with BFL_FEM: MHF4_EXTPA_ENABLE with a
  * FEM but on the p250 boards, MHF5_4313_GPIOCTRL on the other BT boards,
  * those without a FEM (the CQ57) too: the virtual CQ57's runs with
- * BFL_FEM, BFH_FEM_BT and the board rev changed
+ * BFL_FEM, BFH_FEM_BT and the board rev changed. HOSTF4 0x0040 is there
+ * but with boardflags2 bit 14, HOSTF5 0x0080 with any boardflags.
  */
-static void b43_4313_fem_hostflags(struct b43_wldev *dev)
+static void b43_4313_hostflags(struct b43_wldev *dev)
 {
 	if (dev->dev->chip_id != 0x4313)
 		return;
+	if (!(dev->dev->bus_sprom->boardflags2_lo & 0x4000))
+		b43_mhf_maskset(dev, 3, 0xffff, 0x0040);
+	b43_mhf_maskset(dev, 4, 0xffff, 0x0080);
 	if (b43_4313_epa(dev) && !b43_4313_p250(dev))
 		b43_mhf_maskset(dev, 3, (u16)~B43_MHF4_EXTPA_ENABLE,
 				B43_MHF4_EXTPA_ENABLE);
@@ -3559,6 +3563,20 @@ static void b43_mgmtframe_txantenna(struct b43_wldev *dev, int antenna)
 	tmp = b43_shm_read16(dev, B43_SHM_SHARED, B43_SHM_SH_ACKCTSPHYCTL);
 	tmp = (tmp & ~B43_TXH_PHY_ANT) | ant;
 	b43_shm_write16(dev, B43_SHM_SHARED, B43_SHM_SH_ACKCTSPHYCTL, tmp);
+
+	/*
+	 * The BCM4313's wl then answers on antenna 0, on antenna 1 with
+	 * boardflags2 bit 23 (#31517 of the CQ57's attach)
+	 */
+	if (dev->dev->chip_id == 0x4313 && antenna == B43_ANTENNA_DEFAULT) {
+		if (dev->dev->bus_sprom->boardflags2_hi & B43_BFH2_4313_RSP_ANT1)
+			ant = B43_TXH_PHY_ANT_LCN1;
+		else
+			ant = B43_TXH_PHY_ANT_LCN0;
+		tmp = (tmp & ~B43_TXH_PHY_ANT) | ant;
+		b43_shm_write16(dev, B43_SHM_SHARED,
+				B43_SHM_SH_ACKCTSPHYCTL, tmp);
+	}
 }
 
 
@@ -6566,12 +6584,28 @@ static void b43_bluetooth_coext_enable(struct b43_wldev *dev)
 	if (dev->phy.type == B43_PHYTYPE_AC ||
 	    dev->phy.type == B43_PHYTYPE_LCN40)
 		return;
+	/*
+	 * The BCM4313's wl adds HOSTF3 0x0100 and the wires: the 3 wire only
+	 * flag over BTC3WIRE, HOSTF3 0x1000 and ECI without either, which is
+	 * left off as above (the virtual CQ57's, by boardflags2)
+	 */
+	if (dev->phy.type == B43_PHYTYPE_LCN &&
+	    !(sprom->boardflags2_lo & B43_BFL2_BTC3WIRE) &&
+	    !(sprom->boardflags2_hi & B43_BFH2_BTC3WIREONLY))
+		return;
 
 	hf = b43_hf_read(dev);
 	if (sprom->boardflags_lo & B43_BFL_BTCMOD)
 		hf |= B43_HF_BTCOEXALT;
 	else
 		hf |= B43_HF_BTCOEX;
+	if (dev->phy.type == B43_PHYTYPE_LCN) {
+		hf |= B43_HF_4313_BTC;
+		if (sprom->boardflags2_hi & B43_BFH2_BTC3WIREONLY)
+			hf |= B43_HF_4313_BTC3WIREONLY;
+		else
+			hf |= B43_HF_4313_BTC3WIRE;
+	}
 	b43_hf_write(dev, hf);
 }
 
@@ -6902,7 +6936,7 @@ static int b43_wireless_core_init(struct b43_wldev *dev)
 	}
 	/* In the host flags before the bsinit writes them, as wl's attach */
 	b43_bluetooth_coext_enable(dev);
-	b43_4313_fem_hostflags(dev);
+	b43_4313_hostflags(dev);
 	err = b43_chip_init(dev);
 	if (err)
 		goto err_busdown;

@@ -248,6 +248,8 @@
 #define B43_BFH2_GPLL_WAR2		0x0001
 #define B43_BFH2_IPALVLSHIFT_3P3	0x0002
 #define B43_BFH2_INTERNDET_TXIQCAL	0x0004
+#define B43_BFH2_4313_RSP_ANT1		0x0080	/* BCM4313: ACK/CTS on antenna 1 */
+#define B43_BFH2_BTC3WIREONLY		0x0200	/* BT coexistence on 3 wires only */
 #define B43_BFH2_XTALBUFOUTEN		0x0008
 
 /* GPIO register offset, in both ChipCommon and PCI core. */
@@ -454,6 +456,10 @@ enum {
 #define B43_HF_ANTSELMODE	0x000200000000ULL /* Antenna selection mode (rev >= 13 only) */
 #define B43_HF_MLADVW		0x001000000000ULL /* N PHY ML ADV workaround (rev >= 13 only) */
 #define B43_HF_PR45960W		0x080000000000ULL /* PR 45960 workaround (rev >= 13 only) */
+/* The BCM4313's BT coexistence with the 832 microcode */
+#define B43_HF_4313_BTC3WIREONLY	0x000002000000ULL /* HOSTF2 0x0200 */
+#define B43_HF_4313_BTC			0x010000000000ULL /* HOSTF3 0x0100 */
+#define B43_HF_4313_BTC3WIRE		0x200000000000ULL /* HOSTF3 0x2000 */
 /* HOSTF4 and HOSTF5, through b43_mhf_maskset() */
 #define B43_MHF4_EXTPA_ENABLE	0x4000	/* BCM4313's external PA */
 #define B43_MHF5_4313_GPIOCTRL	0x0001	/* BCM4313's BT switch GPIOs */
