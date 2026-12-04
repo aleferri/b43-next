@@ -470,33 +470,44 @@ static const u16 b43_lcntab_rfpower_ipa[] = {
  * SW control.
  **************************************************/
 
-/* A board with the BT FEM switch and an internal PA, as wl loads it */
+/*
+ * wl's four tables, by BFL_FEM and BFH_FEM_BT: the CQ57's capture and the
+ * virtual CQ57's runs with the two flags changed. Entries 32-63 repeat 0-31.
+ */
+static const u16 b43_lcntab_sw_ctl_4313_ipa_rev0[] = {
+	0x0009, 0x000a, 0x0005, 0x0006, 0x0009, 0x000a, 0x0009, 0x000a,
+	0x0009, 0x000a, 0x0005, 0x0006, 0x0009, 0x000a, 0x0009, 0x000a,
+	0x0009, 0x000a, 0x0005, 0x0006, 0x0009, 0x000a, 0x0009, 0x000a,
+	0x0009, 0x000a, 0x0005, 0x0006, 0x0009, 0x000a, 0x0009, 0x000a,
+};
+
 static const u16 b43_lcntab_sw_ctl_4313_bt_ipa_rev0[] = {
-	0x0005, 0x0006, 0x0009, 0x000a, 0x0005, 0x0006,
-	0x0005, 0x0006, 0x0005, 0x0006, 0x0009, 0x000a,
-	0x0005, 0x0006, 0x0005, 0x0006, 0x0005, 0x0005,
-	0x0009, 0x0009, 0x0005, 0x0005, 0x0005, 0x0005,
-	0x0005, 0x0005, 0x0009, 0x0009, 0x0005, 0x0005,
-	0x0005, 0x0005, 0x0005, 0x0006, 0x0009, 0x000a,
-	0x0005, 0x0006, 0x0005, 0x0006, 0x0005, 0x0006,
-	0x0009, 0x000a, 0x0005, 0x0006, 0x0005, 0x0006,
-	0x0005, 0x0005, 0x0009, 0x0009, 0x0005, 0x0005,
-	0x0005, 0x0005, 0x0005, 0x0005, 0x0009, 0x0009,
-	0x0005, 0x0005, 0x0005, 0x0005,
+	0x0005, 0x0006, 0x0009, 0x000a, 0x0005, 0x0006, 0x0005, 0x0006,
+	0x0005, 0x0006, 0x0009, 0x000a, 0x0005, 0x0006, 0x0005, 0x0006,
+	0x0005, 0x0005, 0x0009, 0x0009, 0x0005, 0x0005, 0x0005, 0x0005,
+	0x0005, 0x0005, 0x0009, 0x0009, 0x0005, 0x0005, 0x0005, 0x0005,
 };
 
 static const u16 b43_lcntab_sw_ctl_4313_epa_rev0[] = {
-	0x0002, 0x0008, 0x0004, 0x0001, 0x0002, 0x0008,
-	0x0004, 0x0001, 0x0002, 0x0008, 0x0004, 0x0001,
-	0x0002, 0x0008, 0x0004, 0x0001, 0x0002, 0x0008,
-	0x0004, 0x0001, 0x0002, 0x0008, 0x0004, 0x0001,
-	0x0002, 0x0008, 0x0004, 0x0001, 0x0002, 0x0008,
-	0x0004, 0x0001, 0x0002, 0x0008, 0x0004, 0x0001,
-	0x0002, 0x0008, 0x0004, 0x0001, 0x0002, 0x0008,
-	0x0004, 0x0001, 0x0002, 0x0008, 0x0004, 0x0001,
-	0x0002, 0x0008, 0x0004, 0x0001, 0x0002, 0x0008,
-	0x0004, 0x0001, 0x0002, 0x0008, 0x0004, 0x0001,
-	0x0002, 0x0008, 0x0004, 0x0001,
+	0x0002, 0x0008, 0x0004, 0x0001, 0x0002, 0x0008, 0x0002, 0x0008,
+	0x0002, 0x0008, 0x0004, 0x0001, 0x0002, 0x0008, 0x0002, 0x0008,
+	0x0002, 0x0008, 0x0004, 0x0001, 0x0002, 0x0008, 0x0002, 0x0008,
+	0x0002, 0x0008, 0x0004, 0x0001, 0x0002, 0x0008, 0x0002, 0x0008,
+};
+
+static const u16 b43_lcntab_sw_ctl_4313_bt_epa_rev0[] = {
+	0x0007, 0x0005, 0x0006, 0x0004, 0x0007, 0x0005, 0x0007, 0x0005,
+	0x0007, 0x0005, 0x0006, 0x0004, 0x0007, 0x0005, 0x0007, 0x0005,
+	0x0007, 0x0007, 0x0006, 0x0006, 0x0007, 0x0007, 0x0007, 0x0007,
+	0x0007, 0x0007, 0x0006, 0x0006, 0x0007, 0x0007, 0x0007, 0x0007,
+};
+
+/* From board rev 0x1250, as brcmsmac's dot11lcn_sw_ctrl_tbl_4313_bt_epa_p250 */
+static const u16 b43_lcntab_sw_ctl_4313_bt_epa_p250_rev0[] = {
+	0x0007, 0x0005, 0x0002, 0x0000, 0x0007, 0x0005, 0x0007, 0x0005,
+	0x0007, 0x0005, 0x0002, 0x0000, 0x0007, 0x0005, 0x0007, 0x0005,
+	0x0007, 0x0007, 0x0002, 0x0002, 0x0007, 0x0007, 0x0007, 0x0007,
+	0x0007, 0x0007, 0x0002, 0x0002, 0x0007, 0x0007, 0x0007, 0x0007,
 };
 
 /**************************************************
@@ -550,18 +561,16 @@ static void b43_phy_lcn_load_tx_gain_tab(struct b43_wldev *dev,
 	}
 }
 
-/* wlc_lcnphy_load_rfpower; with an internal PA, wl's by pad gain */
+/*
+ * wlc_lcnphy_load_rfpower: wl's by pad gain, with either PA (the ePA's
+ * from the virtual CQ57's runs with BFL_FEM)
+ */
 static void b43_phy_lcn_load_rfpower(struct b43_wldev *dev)
 {
 	u32 rfgain;
 	u8 i, pad;
 
 	for (i = 0; i < 128; i++) {
-		if (dev->dev->bus_sprom->boardflags_lo & B43_BFL_FEM) {
-			b43_lcntab_read(dev, B43_LCNTAB32(0x7, 0x140 + i));
-			b43_lcntab_read(dev, B43_LCNTAB32(0x7, 0xc0 + i));
-			continue;
-		}
 		rfgain = b43_lcntab_read(dev, B43_LCNTAB32(0x7, 0xc0 + i));
 		pad = (rfgain >> 16) & 0xff;
 		if (B43_WARN_ON(!pad ||
@@ -569,17 +578,6 @@ static void b43_phy_lcn_load_rfpower(struct b43_wldev *dev)
 			continue;
 		b43_lcntab_write(dev, B43_LCNTAB32(0x7, 0x240 + i),
 				 b43_lcntab_rfpower_ipa[pad - 1]);
-	}
-}
-
-/* Not implemented in brcmsmac, noticed in wl in MMIO dump */
-static void b43_phy_lcn_rewrite_rfpower_table(struct b43_wldev *dev)
-{
-	int i;
-	u32 tmp;
-	for (i = 0; i < 128; i++) {
-		tmp = b43_lcntab_read(dev, B43_LCNTAB32(0x7, 0x240 + i));
-		b43_lcntab_write(dev, B43_LCNTAB32(0x7, 0x240 + i), tmp);
 	}
 }
 
@@ -598,12 +596,16 @@ void b43_phy_lcn_tables_init(struct b43_wldev *dev)
 	struct ssbn_sprom *sprom = dev->dev->bus_sprom;
 	bool fem = sprom->boardflags_lo & B43_BFL_FEM;
 	bool fem_bt = sprom->boardflags_hi & B43_BFH_FEM_BT;
+	const u16 *sw_ctl;
+	u16 tab[64];
 
 	b43_phy_lcn_upload_static_tables(dev);
 
 	if (!fem) {
 		b43_lcntab_write(dev, B43_LCNTAB16(0x8, 0), 150);
 		b43_lcntab_write(dev, B43_LCNTAB16(0x8, 1), 220);
+	} else if (fem_bt) {
+		b43_lcntab_write(dev, B43_LCNTAB16(0x8, 4), 200);
 	}
 
 	if (b43_current_band(dev->wl) == NL80211_BAND_2GHZ)
@@ -611,19 +613,19 @@ void b43_phy_lcn_tables_init(struct b43_wldev *dev)
 			b43_lcntab_tx_gain_tbl_2ghz_ext_pa_rev0 :
 			b43_lcntab_tx_gain_tbl_2ghz_rev0);
 
-	if (fem && !fem_bt)
-		b43_lcntab_write_bulk(dev, B43_LCNTAB16(0xf, 0),
-			ARRAY_SIZE(b43_lcntab_sw_ctl_4313_epa_rev0),
-			b43_lcntab_sw_ctl_4313_epa_rev0);
-	else if (!fem && fem_bt)
-		b43_lcntab_write_bulk(dev, B43_LCNTAB16(0xf, 0),
-			ARRAY_SIZE(b43_lcntab_sw_ctl_4313_bt_ipa_rev0),
-			b43_lcntab_sw_ctl_4313_bt_ipa_rev0);
+	if (fem && fem_bt)
+		sw_ctl = dev->dev->board_rev < 0x1250 ?
+			 b43_lcntab_sw_ctl_4313_bt_epa_rev0 :
+			 b43_lcntab_sw_ctl_4313_bt_epa_p250_rev0;
+	else if (fem)
+		sw_ctl = b43_lcntab_sw_ctl_4313_epa_rev0;
 	else
-		b43err(dev->wl, "SW ctl table is unknown for this card\n");
+		sw_ctl = fem_bt ? b43_lcntab_sw_ctl_4313_bt_ipa_rev0 :
+				  b43_lcntab_sw_ctl_4313_ipa_rev0;
+	memcpy(tab, sw_ctl, sizeof(tab) / 2);
+	memcpy(tab + 32, sw_ctl, sizeof(tab) / 2);
+	b43_lcntab_write_bulk(dev, B43_LCNTAB16(0xf, 0), ARRAY_SIZE(tab), tab);
 
 	b43_phy_lcn_load_rfpower(dev);
-	if (fem)
-		b43_phy_lcn_rewrite_rfpower_table(dev);
 	b43_phy_lcn_clean_papd_comp_table(dev);
 }

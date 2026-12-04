@@ -145,6 +145,7 @@ static struct b43_wldev *setup(void)
 	busdev.core_rev = 24;
 	busdev.bus_sprom = &sprom;
 	fill_sprom();
+	busdev.board_rev = sprom.board_rev;
 
 	wldev.dev = &busdev;
 	wldev.wl = &wl;
