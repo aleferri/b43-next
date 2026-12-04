@@ -41,11 +41,11 @@ parameters. The second row compares the PHY's and radio's operations only:
 the core's MMIO, shared memory and wrapper accesses are outside a harness
 that compiles no core, and its calls into the core are counted on stderr.
 
-On 2026-11-30, `--min-block 8 --gap-tol 2`:
+On 2026-12-04, `--min-block 8 --gap-tol 2`:
 
 | capture | raw | PHY+radio |
 |---|---|---|
-| attach | 15936/19897 = 80.09% | 15729/16017 = 98.20% |
+| attach | 15978/19871 = 80.41% | 15763/15999 = 98.52% |
 
 The raw score counts wl's core operations, which this harness cannot emit:
 since the core reads the shared memory's address back as wl does, the 785
@@ -59,10 +59,9 @@ the init: the idle TSSI, the TX I/Q-LO and the RX I/Q calibrations, the TX
 power warm-up and the PAPD calibration, and the TX power recalculation of
 mac80211's first config. What b43 does not make yet, in wl's order:
 
-- a few operations of unknown purpose here and there, which no source
-  explains: accesses of 0x4eb after the 2064's init, reads of 0x4a5, 0x40d
-  and 0x4a2 in the TSSI setup, and table 7's index 0 read and written back
-  after the recalculation's turn-on (`TODO_LCN.md`);
+- a few operations of unknown purpose, which no source explains: reads of
+  0x4a5, 0x40d and 0x4a2 in the TSSI setup, and table 7's index 0 read and
+  written back after the recalculation's turn-on (`TODO_LCN.md`);
 - wl polls the I/Q-LO calibration's status (0x451) more often than b43,
   which offsets the reads around each command.
 
@@ -90,7 +89,7 @@ What b43 does not make there is the noise measurement's 0x434 on channel
 on, 156 in the capture, and runs flow `watchdog` on each, from its read of
 0x4a4 to its read of 0x477, with the frame count wl holds before it: the
 shared memory's TXALLFRM at the control's last turn-on or estimate. The
-turn's PHY operations are compared value for value. On 2026-11-30: 156/156.
+turn's PHY operations are compared value for value. On 2026-12-04: 156/156.
 
 ## The virtual CQ57
 
@@ -98,8 +97,9 @@ turn's PHY operations are compared value for value. On 2026-11-30: 156/156.
 QEMU's `bcm-board` in `QEMU`) with the CQ57's capture as its reads and
 words of the SROM changed, and scores b43 on the same SROM as `gates.sh`
 does: flow `full` on the attach's window, flow `switch` on each channel
-switch of a scan (`-scan`, channels 2-13 and back to 1). The variants are
-at its head; the CQ57's own (`cq57`) gives the capture's score.
+switch of a scan (`-scan`, channels 2-13, 14 with `jp`, and back to 1).
+The variants are at its head; the CQ57's own (`cq57`) gives the capture's
+score.
 
 ```sh
 QEMU=.../qemu-system-x86_64 GATE_TMP=/tmp/vb ./vboard.sh --min-block 8 --gap-tol 2
@@ -109,24 +109,45 @@ On 2026-12-04, PHY and radio:
 
 | variant | what | PHY+radio |
 |---|---|---|
-| cq57, nobt | BFH_FEM_BT or not, internal PA | 15729/16017 = 98.20% |
-| epa, epa-mp60, epa-mp72, epa-cck3 | BFL_FEM; maxpwr 60, 72; cck2gpo 0x3333 | 13652/13839 = 98.65% |
-| btepa, btepa-p250 | BFL_FEM and BFH_FEM_BT, board rev 0x1107, 0x1250 | 13654/13841 = 98.65% |
-| temp | tempsense_option 0 | 11403/11729 = 97.22% |
+| cq57, nobt, jp | BFH_FEM_BT or not, internal PA; ccode JP | 15763/15999 = 98.52% |
+| epa, epa-mp60, epa-mp72, epa-cck3 | BFL_FEM; maxpwr 60, 72; cck2gpo 0x3333 | 13654/13839 = 98.66% |
+| btepa, btepa-p250 | BFL_FEM and BFH_FEM_BT, board rev 0x1107, 0x1250 | 13656/13841 = 98.66% |
+| temp | tempsense_option 0 | 11436/11710 = 97.66% |
 
-| scan | channels 3-12, 1 | 13 | 2 |
+| scan | channels 3-12, 14, 1 | 13 | 2 |
 |---|---|---|---|
 | cq57-scan | 100.00% | 1615/1616 | 1607/1611 |
 | epa-scan | 100.00% | 1559/1560 | 1551/1555 |
 | temp-scan | 100.00% | 1321/1322 | 1312/1314 |
+| jp-scan | 100.00% | 1615/1616 | 1607/1611 |
 
 On 13 the noise measurement's 0x434; on 2, the first switch after the
 init, the calibration's results `switches.py` takes are the init's, which
 wl writes again sign extended there.
 
-What is left is what is left on the CQ57 (the noise measurement, the 0x4eb
-accesses, the PAPD's reads of unknown purpose), and on `temp` what of the
-PAPD those shift.
+What is left is what is left on the CQ57 (the noise measurement, the
+PAPD's reads of unknown purpose), and on `temp` what of the PAPD those
+shift.
+
+### Left up
+
+With `MPC=0` (`$B43_TOOLS/pmap/boot.sh`, a guest with `wlvar`) wl keeps the
+core up and its watchdog runs, every 120 s its calibration included; with
+`WAIT=300` it makes two. Flow `watchdog` with `LCN_CAL_DUE=1` is that turn.
+On 2026-12-04, `--min-block 8 --gap-tol 2`, PHY and radio, the first of
+them (from the turn before it to the next one):
+
+| board | turn | PHY+radio |
+|---|---|---|
+| cq57 | 1 s, estimate, TX I/Q-LO, VCO, idle TSSI, TX gains | 6651/7801 = 85.26% |
+| temp | 1 s, the soft control's index again | identical |
+
+What differs on `cq57` is the replay's: the RF power wl writes from pads it
+reads back off the capture where the table it wrote stands, and the six
+reads of the ADC power-up value (`TODO_LCN.md`). A boot takes about 25 s,
+but the windows are found by hand (`watchdogs.py` lists the turns, the
+noise measurement's operations sit between them): the runs are not in
+`vboard.sh` yet.
 
 ## Flows
 
@@ -136,7 +157,8 @@ PAPD those shift.
   calibration's results from `LCN_TXIQCC_A`, `LCN_TXIQCC_B`, `LCN_TXDIDQ`,
   `LCN_LOFT0`-`3`, `LCN_RXIQCOMP_A` and `_B`.
 - `watchdog`: `pwork_1sec`, the frame count of the last estimate from
-  `LCN_TSSI_TX_CNT`.
+  `LCN_TSSI_TX_CNT`; with `LCN_CAL_DUE=1` its 120 s turn, the last
+  estimate's index from `LCN_TSSI_IDX`.
 
 ## Environment
 
