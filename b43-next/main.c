@@ -3031,6 +3031,37 @@ static void b43_gpio_init_ac(struct b43_wldev *dev)
 }
 #endif
 
+/* A BCM4313 BT board from rev 0x1250, brcmsmac's p250 */
+static bool b43_4313_p250(struct b43_wldev *dev)
+{
+	return dev->dev->bus_sprom->boardflags_hi & B43_BFH_FEM_BT &&
+	       dev->dev->board_rev >= 0x1250;
+}
+
+static bool b43_4313_epa(struct b43_wldev *dev)
+{
+	return dev->dev->chip_id == 0x4313 &&
+	       dev->dev->bus_sprom->boardflags_lo & B43_BFL_FEM;
+}
+
+/*
+ * wl's on a BCM4313, as brcmsmac's with BFL_FEM: MHF4_EXTPA_ENABLE with a
+ * FEM but on the p250 boards, MHF5_4313_GPIOCTRL on the other BT boards,
+ * those without a FEM (the CQ57) too: the virtual CQ57's runs with
+ * BFL_FEM, BFH_FEM_BT and the board rev changed
+ */
+static void b43_4313_fem_hostflags(struct b43_wldev *dev)
+{
+	if (dev->dev->chip_id != 0x4313)
+		return;
+	if (b43_4313_epa(dev) && !b43_4313_p250(dev))
+		b43_mhf_maskset(dev, 3, (u16)~B43_MHF4_EXTPA_ENABLE,
+				B43_MHF4_EXTPA_ENABLE);
+	else if (dev->dev->bus_sprom->boardflags_hi & B43_BFH_FEM_BT)
+		b43_mhf_maskset(dev, 4, (u16)~B43_MHF5_4313_GPIOCTRL,
+				B43_MHF5_4313_GPIOCTRL);
+}
+
 static int b43_gpio_init(struct b43_wldev *dev)
 {
 #ifdef CONFIG_B43_NEXT_SSB
@@ -3069,6 +3100,18 @@ static int b43_gpio_init(struct b43_wldev *dev)
 		/* BT Coexistance Out */
 		mask |= 0x0100;
 		set |= 0x0100;
+	}
+	if (b43_4313_epa(dev)) {
+		/*
+		 * The external PA's enable, brcmsmac's ai_epa_4313war(); wl
+		 * also takes gpio 5 on BT boards from rev 0x1250
+		 */
+		mask |= 0x0040;
+		set |= 0x0040;
+		if (b43_4313_p250(dev)) {
+			mask |= 0x0020;
+			set |= 0x0020;
+		}
 	}
 	if (dev->dev->bus_sprom->boardflags_lo & B43_BFL_PACTRL) {
 		/* PA is controlled by gpio 9, let ucode handle it */
@@ -6859,6 +6902,7 @@ static int b43_wireless_core_init(struct b43_wldev *dev)
 	}
 	/* In the host flags before the bsinit writes them, as wl's attach */
 	b43_bluetooth_coext_enable(dev);
+	b43_4313_fem_hostflags(dev);
 	err = b43_chip_init(dev);
 	if (err)
 		goto err_busdown;

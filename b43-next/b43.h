@@ -454,6 +454,9 @@ enum {
 #define B43_HF_ANTSELMODE	0x000200000000ULL /* Antenna selection mode (rev >= 13 only) */
 #define B43_HF_MLADVW		0x001000000000ULL /* N PHY ML ADV workaround (rev >= 13 only) */
 #define B43_HF_PR45960W		0x080000000000ULL /* PR 45960 workaround (rev >= 13 only) */
+/* HOSTF4 and HOSTF5, through b43_mhf_maskset() */
+#define B43_MHF4_EXTPA_ENABLE	0x4000	/* BCM4313's external PA */
+#define B43_MHF5_4313_GPIOCTRL	0x0001	/* BCM4313's BT switch GPIOs */
 
 /* Firmware capabilities field in SHM (Opensource firmware only) */
 #define B43_FWCAPA_HWCRYPTO	0x0001
