@@ -11,6 +11,15 @@ covers the reads of `test/phy_lcn/pmap.reads` (`--per-read 8 --diffs 64`,
 560 runs). Its four values exercise few bits of a register that reads 0
 (0, 1, 4 and 13): its masks hold for the bits it tried.
 
+The *virtual CQ57* is the same board, b43-tools' x86 QEMU with `bcm-board`
+and `pmap/boot.sh`: wl 6.30.223.271 attaches on the capture's reads with
+words of the SROM changed, and with `SCAN=1` scans channels 2-13 and back
+to 1. Its run of the CQ57's SROM writes what the capture holds, and b43
+scores the same on both. `test/phy_lcn/vboard.sh` scores b43 on its
+variants (BFL_FEM, BFH_FEM_BT, board rev 0x1250, tempsense_option 0, maxpwr
+and cck2gpo with a FEM); a read the variant moves is still served from the
+capture, so a value wl reads back after its own write can be the capture's.
+
 ## Missing from b43
 
 - **The rest of wl's 1 s watchdog** (the bulk decoding, from #110735 on):
@@ -92,8 +101,16 @@ as in wl, ANTDIV from `set_rx_antenna`. What still differs at the end of
 the attach window, cells b43 writes with other values:
 
 - **Host flags without a source**: HOSTF3 0x2000 and 0x0100, HOSTF4 0x0040,
-  HOSTF5 0x0001 (brcmsmac's MHF5_4313_GPIOCTRL, set there only with
-  BFL_FEM; the CQ57 has BFL_FEM_BT) and 0x0080.
+  HOSTF5 0x0080; no boardflags, board rev or tempsense_option of the virtual
+  CQ57 moves them.
+
+Settled by the virtual CQ57: HOSTF5 0x0001 (MHF5_4313_GPIOCTRL) is wl's on
+every BT board but those with a FEM below board rev 0x1250, which take
+HOSTF4 0x4000 (MHF4_EXTPA_ENABLE) as every other board with a FEM:
+brcmsmac's with BFL_FEM, and the CQ57's without (`b43_4313_fem_hostflags()`).
+With a FEM wl sets ChipCommon's gpiocontrol bit 6 before the first core
+reset, brcmsmac's `ai_epa_4313war()`, bit 5 too from rev 0x1250; b43 takes
+both in `b43_gpio_init()`.
 
 Settled: the basic rate map at the init is wl's (`brcms_c_set_ratetable()`
 with the mandatory rates, `b43_basic_rates_init()`), from the direct maps
@@ -116,12 +133,12 @@ capture (profile `cq57`; bcma reads the SROM off the chip, in
 `bcmn_bus_register()`'s order; the firmware rebuilt from the capture), and
 scores the window from the capture's start to the op before wl's first MAC
 enable (#1-#33281 of the `--no-bulk` decoding) against b43's trace cut at
-its own first enable after the PAPD. On 2026-11-30, `--min-block 8
+its own first enable after the PAPD. On 2026-12-04, `--min-block 8
 --gap-tol 2 --anchor-values`:
 
 | ops | score |
 |---|---|
-| all | 28736/32794 = 87.63% |
+| all | 28736/32799 = 87.61% |
 | PHY, radio, MACCTL, I/O control | 15149/16426 = 92.23% |
 
 What is left in the control operations, in the order they come:
@@ -150,9 +167,6 @@ TSSI setup (#7083), 0x448 |= 0x8000 after every tune (#8251). Left:
 
 - Three more accesses of 0x4eb after the 2064's 0x4eb setup (#6069): pmap
   sees them keep bits 1-4.
-- The reads of 0x4a5, 0x40d and 0x4a2 between 0x4a8 and the RMW of 0x4a5
-  (#7083): each register read twice in a row, which pmap serves as captured
-  without `--polls`.
 - Table 7's index 0, gain (0xc0), I/Q (0x140) and RF power (0x240), read
   and written back as read (pmap) after the TX power recalculation's
   turn-on (#22750) and after the three PAPDs outside an init, never after a
@@ -160,17 +174,17 @@ TSSI setup (#7083), 0x448 |= 0x8000 after every tune (#8251). Left:
 - The pulse of 0x44a after the noise measurement's restore, at its first
   arming (#8358) and after the PAPDs outside an init: an RMW |= 0x44
   (pmap), then 0x80.
-- 0x416 and 0x420 after 0x424/0x425 on the spur avoidance channels (5-8,
-  13): RMWs, but not without effect. The first of them after an init
-  takes 0x416 from 0x9ba4 to 0x9da4 and 0x420 from 0x0f10 to 0x1310
-  (#55625); they stay so on every channel until the next init, which
-  writes 0x0f10 and 0x9ba4 again. The harness's switch windows start after
-  the first, so there they look unchanged.
-- Two RMW of 0x6d1 after the calibration's results on a channel switch.
-  Those after the RX I/Q calibration's results in the init are &= ~0x4
-  (pmap); the switches are past pmap's baseline.
 - wl's MAC writes around the idle TSSI (0x6b4, 0x6b8, 0x6f0): the core's,
   outside the harness.
+
+Settled by the virtual CQ57's runs with a read changed: the six reads of
+0x4a5, 0x40d and 0x4a2 between 0x4a8 and the RMW of 0x4a5 in the TSSI
+setup (#7083), each register twice, are the registers of the ADC power-up
+value, in its order, and no write follows from them; the RMW sets 0x4a5's
+low byte to 0xff. b43 does not make the reads. On the spur avoidance
+channels 0x416 and 0x420 get their high bytes, 0x9d and 0x13, after
+0x424/0x425 (#55625); the two RMWs of 0x6d1 after a channel switch's
+calibration results are &= ~0x4, as the init's.
 
 ## Modelled from the capture, to be confirmed
 
@@ -189,15 +203,16 @@ what the capture shows, what b43 does with it, and what would tell.
   gain entry (0xc0+i) and writes 0x240+i; over the 128 entries the value is
   a function of the pad alone, consistent on every entry, 31 pads (1-31).
   brcmsmac computes it from the BB multiplier, which wl does not read. Pad
-  0 never occurs in this table; with a FEM b43 keeps the old code.
-- **Switch control table of a BT FEM board without a FEM**
-  (`b43_lcntab_sw_ctl_4313_bt_ipa_rev0`): wl's at #4484. brcmsmac's
-  `dot11lcn_sw_ctrl_tbl_4313_ipa_rev0_combo` starts the same and differs
-  from the 7th entry: taken as a newer version of it, chosen by brcmsmac's
-  flags (`BFL_FEM_BT` without `BFL_FEM`). pmap: without `BFL_FEM_BT` wl
-  writes another table and clears bit 0 of shared memory 0x00d4; the
-  table's values are in pmap's run, past its 64 differences. brcmsmac's RFSEQ entry 4 = 100 of
-  BT boards is not in the capture and not written.
+  0 never occurs in this table. With a FEM it is the same function of the
+  pad, over the external PA's table (the virtual CQ57).
+- **Switch control tables**: wl's five, by `BFL_FEM`, `BFH_FEM_BT` and
+  the board rev as brcmsmac chooses (the BT ePA one from rev 0x1250), the
+  CQ57's at #4484 and the others from the virtual CQ57: each 32 entries
+  written twice. brcmsmac's repeat their entries 2-3 in 6-7 of every 8,
+  wl's their entries 0-1, and wl's without FEM or BT swaps each pair of
+  brcmsmac's `dot11lcn_sw_ctrl_tbl_4313_rev0`. RFSEQ (table 8): entries 0
+  and 1 = 150 and 220 without a FEM, entry 4 = 200 with a FEM and BT
+  (brcmsmac's 100 on every BT board), nothing on an ePA board without BT.
 - **0x44a and radio 0x09b in the BU tweaks**: wl writes 0x84 between
   brcmsmac's 0x44a |= 0x44 and 0x80, in all four inits (#5807), and makes
   the RMW of 0x09b on this board rev 0x1107, below brcmsmac's 0x1204. The
@@ -385,7 +400,8 @@ are on channel 1.
   not in the capture and gets 0x8.
 - **0x942 in the spur avoidance**: wl writes 0xf, 0, 0xf turning it on and
   0, 0xf, 0 turning it off, after the 0 of the channel tweaks; brcmsmac
-  writes 7 or 0 once. Written as wl does.
+  writes 7 or 0 once. Written as wl does, 0x93b/0x93c before them turning
+  it on and after them turning it off.
 - **0x424/0x425 on the spur avoidance channels** (5-8, 13): 0x25 and 0x590f,
   wl's on every tune of the capture; brcmsmac's 0x1f and 0x590a.
 - **The pulses of the AFE overrides after a tune**: bits 0 then 1 of 0x43b
@@ -433,9 +449,10 @@ are on channel 1.
   which wl never sets in the capture. The read-modify-writes that leave the
   registers as they are take pmap's masks: 0x03a &= ~0x6 the second time
   and |= 0x1 the third, 0x11a |= 0x10 then |= 0x8 (brcmsmac's 0x18 then
-  0), 0x4d7 |= 0x40 the second time; the first of 0x4d7 and 0x4eb's in the
-  cleanup keep every bit pmap tried. 0x4d7, saved before the radio, is
-  written back at the end.
+  0), 0x4d7 |= 0x1 the first time (on the virtual CQ57 with
+  tempsense_option 0, without the idle TSSI that sets it before) and |=
+  0x40 the second; 0x4eb's in the cleanup keeps every bit pmap tried.
+  0x4d7, saved before the radio, is written back at the end.
 - **The LO coefficients after the calibration**: radio 0x089-0x08c, each
   read twice, as `LCNPHY_IQLOCC_READ()` evaluates its argument, before the
   results are read from table 0 (#11646). brcmsmac calibrates again at
@@ -474,20 +491,35 @@ are on channel 1.
   back after the calibration) and the RX compensation, in wl's order
   (#86227-#87398).
 
+## Covered by the virtual CQ57 only
+
+What b43 makes from wl's runs on the virtual CQ57, the variants of
+`vboard.sh`; the scores are in `test/phy_lcn/README.md`.
+
+- **Boards with a FEM** (`epa`, `btepa`, `btepa-p250`): the external PA's TX
+  gain table (brcmsmac's, as b43 had it), its switch control table and RF
+  power, the TSSI after the external PA (the mux's 0x07f, 0x028, 0x112,
+  0x005, 0x4d0's field at 0, 0x028's field at 1), the OFDM filter 0 with
+  the numerator negated as the other filters, the sense values read once
+  the control is on, 0x44e's low byte set and 0x44f's cleared around the
+  RX I/Q calibration, and no warm-up or PAPD. The TX power's backoff is 6,
+  brcmsmac's, and the CCK rates' offset 6 (`epa-mp60`, `epa-mp72`,
+  `epa-cck3`: targets 48, 58, 56 and offsets as wl's).
+- **The temperature based control** (`temp`, tempsense_option 0; 1 and 2
+  write the same): the sense setup as brcmsmac's with its two TODOs, the
+  ADC power-up value computed and 0x4a5's low byte set again, no radio
+  0x112; the control's turn-on is the soft control, with CCK offsets 6
+  (brcmsmac's 22) and index 0 whatever the sense values, the slope, maxpwr
+  or cck2gpo; the offsets' clear skips the rates', and the warm-up and PAPD
+  run with a target of 0. After a channel switch, with the control not
+  off, wl sets 0x4a9 bit 15 and reads the index back. Not seen: the
+  watchdog's turn in this mode (`calib_modes(TEMPBASED)`), which the
+  virtual CQ57 does not run long enough to reach.
+- What is left on these boards is what is left on the CQ57: the noise
+  measurement, the 0x4eb accesses, the PAPD's reads of unknown purpose.
+
 ## Not covered by the capture
 
-- Boards with a FEM: the external PA's TX gain table, the RF power table
-  (b43 keeps the older code and its rewrite), the switch control tables of
-  the ePA and BT ePA boards, the TSSI after the external PA, the OFDM
-  filter 0. pmap's run of `boardflags` 0x0d8d has wl on that path (no PAPD,
-  another TX gain table, 0x4eb's low field 2, TR lookups written), but its
-  value changes seven flags at once.
-- Boards with the temperature based TX power control
-  (`tempsense_option` other than 3): `b43_phy_lcn_sense_setup()` is the old
-  port and has TODOs. pmap's run of `tempsense_option` 0 has wl's writes on
-  this board: no TSSI setup and no RSSI parameters, 0x40d and 0x4a2 at
-  0x640, 0x4d7 and 0x4d8 written, 0x4a9 bit 15 set and radio 0x4a4 = 0, as
-  the old port writes it.
 - Channel 14, LCN-PHY revs 0 and 2, 5 GHz.
 - The polling of 0x451 (I/Q-LO calibration) and 0x481 (I/Q estimate):
   hardware timing, b43 polls fewer times than wl.
@@ -497,5 +529,7 @@ are on channel 1.
 - `test/phy_lcn/gates.sh` scores the attach, the second scan's channel
   switches and the PHY's part of every watchdog turn; the first scan
   (#45250-#82148) and the associations are not scored.
+- `test/phy_lcn/vboard.sh` scores the attach of the virtual CQ57's variants
+  and the channel switches of their scans, with gates.sh's windows.
 - The capture has no marks: the windows are found by patterns, see
   `gates.sh`.
