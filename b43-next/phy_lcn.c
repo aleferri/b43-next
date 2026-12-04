@@ -2467,19 +2467,44 @@ static unsigned int b43_phy_lcn_op_get_default_chan(struct b43_wldev *dev)
 }
 
 /*
- * wl's locale for the CQ57's ccode, in qdBm before the backoff: measured, as
- * the HT-PHY's, from the targets wl writes on the channels of its scans
- * (58 on 1-11, 40 on 12-13). Only the rows that bind.
+ * wl's locale rows that bind, in qdBm before the backoff, by the SROM's
+ * ccode: measured, as the HT-PHY's, from the targets wl writes on the
+ * channels of its scans. The CQ57's XV caps OFDM and MCS at 64 on 1-11 and
+ * 44 on 12-13, CCK at 64 and 48; JP (the virtual CQ57's scan) and pmap's
+ * other ccodes cap none of channels 1-13.
  */
-static const struct b43_ppr_locale b43_phy_lcn_locale_ofdm[] = {
+struct b43_phy_lcn_locale {
+	char ccode[2];
+	const struct b43_ppr_locale *ofdm, *cck;
+	unsigned int n_ofdm, n_cck;
+};
+
+static const struct b43_ppr_locale b43_phy_lcn_locale_xv_ofdm[] = {
 	{ 1, 11, 64 },
 	{ 12, 13, 44 },
 };
 
-static const struct b43_ppr_locale b43_phy_lcn_locale_cck[] = {
+static const struct b43_ppr_locale b43_phy_lcn_locale_xv_cck[] = {
 	{ 1, 11, 64 },
 	{ 12, 13, 48 },
 };
+
+static const struct b43_phy_lcn_locale b43_phy_lcn_locales[] = {
+	{ "XV", b43_phy_lcn_locale_xv_ofdm, b43_phy_lcn_locale_xv_cck,
+	  ARRAY_SIZE(b43_phy_lcn_locale_xv_ofdm),
+	  ARRAY_SIZE(b43_phy_lcn_locale_xv_cck) },
+};
+
+static const struct b43_phy_lcn_locale *
+b43_phy_lcn_locale(const struct ssbn_sprom *sprom)
+{
+	unsigned int i;
+
+	for (i = 0; i < ARRAY_SIZE(b43_phy_lcn_locales); i++)
+		if (!memcmp(b43_phy_lcn_locales[i].ccode, sprom->alpha2, 2))
+			return &b43_phy_lcn_locales[i];
+	return NULL;
+}
 
 /*
  * wl's backoff of every rate and offset of the CCK rates over their power:
@@ -2490,13 +2515,15 @@ static const struct b43_ppr_locale b43_phy_lcn_locale_cck[] = {
 #define B43_LCN_TX_PWR_CCK_OFFSET	14
 #define B43_LCN_TX_PWR_BACKOFF_FEM	6
 #define B43_LCN_TX_PWR_CCK_OFFSET_FEM	6
+/* wl's offset of a rate the channel does not allow, OFDM and MCS on 14 */
+#define B43_LCN_TX_PWR_OFFSET_OFF	0x80
 
 /*
  * The target is the lowest power of the OFDM and MCS rates, the loop holding
  * each frame at its rate's offset from it. The CCK rates have their own
  * locale and an offset of their own: on the CQ57 they give wl's target and
  * offsets in pmap's runs of maxpwr and of the power offsets, but two
- * (TODO_LCN.md).
+ * (TODO_LCN.md). On channel 14, CCK only, the target is the CCK rates'.
  */
 static enum b43_txpwr_result
 b43_phy_lcn_op_recalc_txpower(struct b43_wldev *dev, bool ignore_tssi)
@@ -2509,7 +2536,8 @@ b43_phy_lcn_op_recalc_txpower(struct b43_wldev *dev, bool ignore_tssi)
 	int backoff = fem ? B43_LCN_TX_PWR_BACKOFF_FEM : B43_LCN_TX_PWR_BACKOFF;
 	int cck_offset = fem ? B43_LCN_TX_PWR_CCK_OFFSET_FEM :
 			       B43_LCN_TX_PWR_CCK_OFFSET;
-	s8 offset[B43_LCN_TX_PWR_RATES];
+	const struct b43_phy_lcn_locale *locale = b43_phy_lcn_locale(sprom);
+	s16 offset[B43_LCN_TX_PWR_RATES];
 	u8 cck[B43_PPR_CCK_RATES], limit, target;
 	struct b43_ppr ppr;
 	unsigned int i;
@@ -2524,9 +2552,8 @@ b43_phy_lcn_op_recalc_txpower(struct b43_wldev *dev, bool ignore_tssi)
 	if (phy->desired_txpower)
 		b43_ppr_apply_max(&ppr, INT_TO_Q52(phy->desired_txpower));
 
-	limit = b43_ppr_locale_limit(b43_phy_lcn_locale_cck,
-				     ARRAY_SIZE(b43_phy_lcn_locale_cck),
-				     chan->hw_value);
+	limit = locale ? b43_ppr_locale_limit(locale->cck, locale->n_cck,
+					      chan->hw_value) : 0;
 	for (i = 0; i < B43_PPR_CCK_RATES; i++) {
 		cck[i] = b43_ppr_get_cck(&ppr, i);
 		if (limit)
@@ -2534,22 +2561,31 @@ b43_phy_lcn_op_recalc_txpower(struct b43_wldev *dev, bool ignore_tssi)
 		cck[i] = max_t(int, cck[i] - backoff, 0);
 	}
 
-	limit = b43_ppr_locale_limit(b43_phy_lcn_locale_ofdm,
-				     ARRAY_SIZE(b43_phy_lcn_locale_ofdm),
-				     chan->hw_value);
+	limit = locale ? b43_ppr_locale_limit(locale->ofdm, locale->n_ofdm,
+					      chan->hw_value) : 0;
 	if (limit)
 		b43_ppr_apply_max(&ppr, limit);
 	b43_ppr_add(&ppr, -backoff);
-	target = b43_ppr_get_bw_min(&ppr, B43_PPR_BW_20);
 
+	if (chan->hw_value == 14) {
+		target = cck[0];
+		for (i = 1; i < B43_PPR_CCK_RATES; i++)
+			target = min(target, cck[i]);
+		for (i = B43_PPR_CCK_RATES; i < B43_LCN_TX_PWR_RATES; i++)
+			offset[i] = B43_LCN_TX_PWR_OFFSET_OFF;
+	} else {
+		target = b43_ppr_get_bw_min(&ppr, B43_PPR_BW_20);
+		for (i = 0; i < B43_PPR_OFDM_RATES; i++)
+			offset[B43_PPR_CCK_RATES + i] = target -
+				b43_ppr_get_ofdm(&ppr, B43_PPR_BW_20,
+						 B43_PPR_SISO, i);
+		for (i = 0; i < 8; i++)
+			offset[B43_PPR_CCK_RATES + B43_PPR_OFDM_RATES + i] =
+				target - b43_ppr_get_mcs(&ppr, B43_PPR_BW_20,
+							 B43_PPR_SISO, i);
+	}
 	for (i = 0; i < B43_PPR_CCK_RATES; i++)
 		offset[i] = target - cck[i] + cck_offset;
-	for (i = 0; i < B43_PPR_OFDM_RATES; i++)
-		offset[B43_PPR_CCK_RATES + i] = target -
-			b43_ppr_get_ofdm(&ppr, B43_PPR_BW_20, B43_PPR_SISO, i);
-	for (i = 0; i < 8; i++)
-		offset[B43_PPR_CCK_RATES + B43_PPR_OFDM_RATES + i] = target -
-			b43_ppr_get_mcs(&ppr, B43_PPR_BW_20, B43_PPR_SISO, i);
 
 	b43_cal_begin(dev, B43_CAL_TXPWR);
 	if (b43_cal_on(dev)) {

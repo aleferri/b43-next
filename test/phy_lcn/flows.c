@@ -80,6 +80,7 @@ static void fill_sprom(void)
 
 	sprom.revision = lcn_nvram("sromrev", 0);
 	sprom.board_rev = lcn_nvram("boardrev", 0);
+	lcn_nvram_str("ccode", sprom.alpha2, sizeof(sprom.alpha2));
 	sprom.boardflags_lo = bf & 0xffff;
 	sprom.boardflags_hi = bf >> 16;
 	sprom.boardflags2_lo = bf2 & 0xffff;
@@ -118,7 +119,7 @@ static void fill_sprom(void)
 static struct b43_wldev *setup(void)
 {
 	chan.hw_value = lcn_env("LCN_CHANNEL", 1);
-	chan.center_freq = 2407 + 5 * chan.hw_value;
+	chan.center_freq = chan.hw_value == 14 ? 2484 : 2407 + 5 * chan.hw_value;
 	hw.conf.chandef.chan = &chan;
 	hw.conf.chandef.width = NL80211_CHAN_WIDTH_20;
 	hw.conf.chandef.center_freq1 = chan.center_freq;

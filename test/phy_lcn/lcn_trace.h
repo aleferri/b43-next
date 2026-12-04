@@ -26,6 +26,8 @@ void lcn_log(const char *what);
 long lcn_nvram(const char *name, long dflt);
 /* Element i of an nvram variable that is a list, or dflt. */
 long lcn_nvram_at(const char *name, int i, long dflt);
+/* A string variable, its first n characters, or "" */
+void lcn_nvram_str(const char *name, char *buf, unsigned long n);
 /* An environment variable as a number, or dflt. */
 long lcn_env(const char *name, long dflt);
 /* A call into b43's core, which the harness does not compile. */

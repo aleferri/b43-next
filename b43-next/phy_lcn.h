@@ -35,7 +35,7 @@ struct b43_phy_lcn {
 
 	/* The target, 0 until the first recalculation, and the rates' offsets */
 	u8 tx_pwr_target;
-	s8 tx_pwr_offset[B43_LCN_TX_PWR_RATES];
+	s16 tx_pwr_offset[B43_LCN_TX_PWR_RATES];
 
 	/* 0x476 and 0x477 at the last watchdog turn, 9 bits signed */
 	s16 sense[2];

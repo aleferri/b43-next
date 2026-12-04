@@ -361,6 +361,30 @@ long lcn_nvram(const char *name, long dflt)
 	return lcn_nvram_at(name, 0, dflt);
 }
 
+void lcn_nvram_str(const char *name, char *buf, unsigned long n)
+{
+	char line[256];
+	size_t len = strlen(name);
+	FILE *f = nvram_path ? fopen(nvram_path, "r") : NULL;
+
+	memset(buf, 0, n);
+	while (f && fgets(line, sizeof(line), f)) {
+		char *p = strrchr(line, '/');
+
+		if (!p)
+			p = strchr(line, ':');
+		p = p ? p + 1 : line;
+		if (!strncmp(p, name, len) && p[len] == '=') {
+			p += len + 1;
+			p[strcspn(p, "\r\n")] = 0;
+			strncpy(buf, p, n);
+			break;
+		}
+	}
+	if (f)
+		fclose(f);
+}
+
 /*
  * Ops whose value b43 sets by design otherwise than wl: compared by class
  * and address only. None yet for the LCN-PHY; see README.md.

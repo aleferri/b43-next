@@ -28,8 +28,9 @@ done
 # The variants: SROM words (rev 8, byte offset=value) and whether wl scans.
 # boardflags is at 0x84 (low) and 0x86 (high), the board rev at 0x82,
 # tempsense_option in 0xb6 bits 8-9, maxpwr in 0xc0's low byte, cck2gpo at
-# 0x140; the CQ57 has boardflags 0x402201 (BFH_FEM_BT, no BFL_FEM), board
-# rev 0x1107, tempsense_option 3, maxpwr 0x44 and cck2gpo 0.
+# 0x140, the ccode at 0x92; the CQ57 has boardflags 0x402201 (BFH_FEM_BT, no
+# BFL_FEM), board rev 0x1107, tempsense_option 3, maxpwr 0x44, cck2gpo 0 and
+# ccode XV. With JP wl scans channel 14 too.
 variant() {
 	case $1 in
 	cq57)		echo "-" ;;
@@ -41,11 +42,12 @@ variant() {
 	btepa)		echo "0x84=0x2a01" ;;
 	btepa-p250)	echo "0x84=0x2a01 0x82=0x1250" ;;
 	temp)		echo "0xb6=0xe098" ;;
+	jp)		echo "0x92=0x4a50" ;;
 	*)		return 1 ;;
 	esac
 }
 VARIANTS=${*:-cq57 nobt epa epa-mp60 epa-mp72 epa-cck3 btepa btepa-p250 temp
-	cq57-scan epa-scan temp-scan}
+	cq57-scan epa-scan temp-scan jp-scan}
 
 BOARD=$TRACES/bcm4313-rev1/compaq-cq57
 DEVICE=device-id=0x4727,subsys-vendor=0x103c,subsys-id=0x1795,revision=1
