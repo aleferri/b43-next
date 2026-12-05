@@ -12,16 +12,12 @@
 static bool bcmn_core_wait_value(struct bcmn_device *core, u16 reg, u32 mask,
 				 u32 value, int timeout)
 {
-	unsigned long deadline = jiffies + timeout;
 	u32 val;
 
-	do {
-		val = bcmn_aread32(core, reg);
-		if ((val & mask) == value)
-			return true;
-		cpu_relax();
-		udelay(10);
-	} while (!time_after_eq(jiffies, deadline));
+	if (!read_poll_timeout_atomic(bcmn_aread32, val, (val & mask) == value,
+				      10, jiffies_to_usecs(timeout), false,
+				      core, reg))
+		return true;
 
 	bcmn_warn(core->bus, "Timeout waiting for register 0x%04X!\n", reg);
 
@@ -84,7 +80,7 @@ void bcmn_core_set_clockmode(struct bcmn_device *core,
 	switch (clkmode) {
 	case BCMN_CLKMODE_FAST:
 		bcmn_set32(core, BCMN_CLKCTLST, BCMN_CLKCTLST_FORCEHT);
-		usleep_range(64, 300);
+		fsleep(64);
 		if (read_poll_timeout_atomic(bcmn_read32, v,
 					     v & BCMN_CLKCTLST_HAVEHT,
 					     10, 15000, false,

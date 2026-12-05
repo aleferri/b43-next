@@ -119,7 +119,7 @@ int ssbn_pci_xtal(struct ssbn_bus *bus, u32 what, int turn_on)
 							     outenable);
 				if (err)
 					goto err_pci;
-				msleep(1);
+				fsleep(1000);
 			}
 			if (what & SSBN_GPIO_PLL) {
 				/* Turn the PLL on */
@@ -127,7 +127,7 @@ int ssbn_pci_xtal(struct ssbn_bus *bus, u32 what, int turn_on)
 				err = pci_write_config_dword(bus->host_pci, SSBN_GPIO_OUT, out);
 				if (err)
 					goto err_pci;
-				msleep(5);
+				fsleep(5000);
 			}
 		}
 
@@ -810,7 +810,7 @@ static int ssbn_pci_sprom_get(struct ssbn_bus *bus,
 	}
 	pr_debug("SPROM offset is 0x%x\n", bus->sprom_offset);
 
-	buf = kcalloc(SSBN_SPROMSIZE_WORDS_R123, sizeof(u16), GFP_KERNEL);
+	buf = kzalloc_objs(*buf, SSBN_SPROMSIZE_WORDS_R123);
 	if (!buf)
 		return -ENOMEM;
 	bus->sprom_size = SSBN_SPROMSIZE_WORDS_R123;
@@ -819,8 +819,7 @@ static int ssbn_pci_sprom_get(struct ssbn_bus *bus,
 	if (err) {
 		/* try for a 440 byte SPROM - revision 4 and higher */
 		kfree(buf);
-		buf = kcalloc(SSBN_SPROMSIZE_WORDS_R4, sizeof(u16),
-			      GFP_KERNEL);
+		buf = kzalloc_objs(*buf, SSBN_SPROMSIZE_WORDS_R4);
 		if (!buf)
 			return -ENOMEM;
 		bus->sprom_size = SSBN_SPROMSIZE_WORDS_R4;
@@ -1075,26 +1074,22 @@ static ssize_t ssb_sprom_store(struct device *pcidev,
 
 static DEVICE_ATTR_ADMIN_RW(ssb_sprom);
 
-void ssbn_pci_exit(struct ssbn_bus *bus)
+static struct attribute *ssbn_pci_attrs[] = {
+	&dev_attr_ssb_sprom.attr,
+	NULL,
+};
+
+static const struct attribute_group ssbn_pci_group = {
+	.attrs = ssbn_pci_attrs,
+};
+
+const struct attribute_group *ssbn_pci_groups[] = {
+	&ssbn_pci_group,
+	NULL,
+};
+
+void ssbn_pci_init(struct ssbn_bus *bus)
 {
-	struct pci_dev *pdev;
-
-	if (bus->bustype != SSBN_BUSTYPE_PCI)
-		return;
-
-	pdev = bus->host_pci;
-	device_remove_file(&pdev->dev, &dev_attr_ssb_sprom);
-}
-
-int ssbn_pci_init(struct ssbn_bus *bus)
-{
-	struct pci_dev *pdev;
-
-	if (bus->bustype != SSBN_BUSTYPE_PCI)
-		return 0;
-
-	pdev = bus->host_pci;
-	mutex_init(&bus->sprom_mutex);
-
-	return device_create_file(&pdev->dev, &dev_attr_ssb_sprom);
+	if (bus->bustype == SSBN_BUSTYPE_PCI)
+		mutex_init(&bus->sprom_mutex);
 }

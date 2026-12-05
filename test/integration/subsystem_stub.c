@@ -387,6 +387,11 @@ unsigned long __msecs_to_jiffies(const unsigned int m)
 	return DIV_ROUND_UP((unsigned long)m * HZ, MSEC_PER_SEC);
 }
 
+unsigned int jiffies_to_usecs(const unsigned long j)
+{
+	return j * (USEC_PER_SEC / HZ);
+}
+
 /* The suite's clock is jiffies, which main.c moves on. */
 ktime_t ktime_get(void)
 {
