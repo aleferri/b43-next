@@ -1185,7 +1185,7 @@ static void b43_mbss_amt_upload(struct b43_wldev *dev)
 static bool b43_mbss_shm(struct b43_wldev *dev)
 {
 	return !b43_amt_wide(dev) &&
-	       dev->dev->core_rev == B43_MBSS_SHM_CORE_REV &&
+	       b43_mbss_shm_core(dev->dev->core_rev) &&
 	       dev->fw.rev == B43_MBSS_SHM_FW_REV;
 }
 
@@ -4354,6 +4354,21 @@ static void b43_op_tx(struct ieee80211_hw *hw,
 		return;
 	}
 
+	if (IEEE80211_SKB_CB(skb)->flags & IEEE80211_TX_CTL_SEND_AFTER_DTIM) {
+		int slot = b43_mbss_slot(wl, IEEE80211_SKB_CB(skb)->control.vif);
+
+		if (slot >= 0) {
+			/* b43_mbss_beacons() sends it. */
+			skb_queue_tail(&wl->mbss_bc[slot], skb);
+			if (skb_queue_len(&wl->mbss_bc[slot]) > B43_MBSS_BC_MAX) {
+				skb = skb_dequeue(&wl->mbss_bc[slot]);
+				if (skb)
+					ieee80211_free_txskb(hw, skb);
+			}
+			return;
+		}
+	}
+
 	skb_queue_mapping = skb_get_queue_mapping(skb);
 	skb_queue_tail(&wl->tx_queue[skb_queue_mapping], skb);
 	if (!wl->tx_queue_stopped[skb_queue_mapping])
@@ -6117,6 +6132,8 @@ redo:
 		wl->tx_queue_stopped[queue_num] = false;
 	}
 	b43_ampdu_tx_purge(wl);
+	for (queue_num = 0; queue_num < ARRAY_SIZE(wl->mbss_bc); queue_num++)
+		ieee80211_purge_tx_queue(wl->hw, &wl->mbss_bc[queue_num]);
 	skb_queue_purge(&wl->rx_queue);
 	ieee80211_purge_tx_queue(wl->hw, &wl->txstatus_queue);
 
@@ -7086,7 +7103,7 @@ static int b43_op_add_interface(struct ieee80211_hw *hw,
 		if (vif->type != NL80211_IFTYPE_AP ||
 		    wl->if_type != NL80211_IFTYPE_AP)
 			goto out_mutex_unlock;
-		if (dev->dev->core_rev == B43_MBSS_SHM_CORE_REV &&
+		if (b43_mbss_shm_core(dev->dev->core_rev) &&
 		    !b43_mbss_shm(dev)) {
 			b43warn(wl, "Further APs need ucode %u, not %u.%u\n",
 				B43_MBSS_SHM_FW_REV, dev->fw.rev, dev->fw.patch);
@@ -7161,6 +7178,7 @@ static void b43_op_remove_interface(struct ieee80211_hw *hw,
 	slot = b43_mbss_slot(wl, vif);
 	if (slot >= 0) {
 		wl->mbss_vif[slot] = NULL;
+		ieee80211_purge_tx_queue(hw, &wl->mbss_bc[slot]);
 		if (b43_status(dev) >= B43_STAT_INITIALIZED)
 			b43_mbss_match(dev, slot, NULL);
 		mutex_unlock(&wl->mutex);
@@ -7178,6 +7196,7 @@ static void b43_op_remove_interface(struct ieee80211_hw *hw,
 	}
 	if (next) {
 		wl->mbss_vif[i] = NULL;
+		ieee80211_purge_tx_queue(hw, &wl->mbss_bc[i]);
 		if (b43_amt_wide(dev))
 			b43_amt_write(dev, B43_AMT_MBSS(i), NULL, 0);
 		wl->vif = next;
@@ -7629,7 +7648,10 @@ out:
 	b43info(wl, "Controller restarted\n");
 }
 
-/* Up to B43_MBSS_MAX APs on one channel and beacon interval (AC, BCM4331). */
+/*
+ * Up to B43_MBSS_MAX APs on one channel and beacon interval (AC, BCM4331,
+ * BCM43217).
+ */
 static const struct ieee80211_iface_limit b43_if_limits_ac[] = {
 	{ .max = B43_MBSS_MAX, .types = BIT(NL80211_IFTYPE_AP) },
 };
@@ -7981,7 +8003,9 @@ static int b43_setup_bands(struct b43_wldev *dev,
 	 */
 	if ((dev->phy.type == B43_PHYTYPE_AC && b43_amt_wide(dev)) ||
 	    (dev->phy.type == B43_PHYTYPE_HT &&
-	     dev->dev->core_rev == B43_MBSS_SHM_CORE_REV)) {
+	     dev->dev->core_rev == B43_MBSS_SHM_CORE_REV) ||
+	    (dev->phy.type == B43_PHYTYPE_N &&
+	     dev->dev->core_rev == B43_MBSS_SHM_CORE_REV_N)) {
 		hw->wiphy->iface_combinations = &b43_if_comb_ac;
 		hw->wiphy->n_iface_combinations = 1;
 	}
@@ -8353,7 +8377,7 @@ static struct b43_wl *b43_wireless_init(struct b43_bus_dev *dev)
 	hw->max_rates = 2;
 	hw->sta_data_size = sizeof(struct b43_sta);
 	SET_IEEE80211_DEV(hw, dev->dev);
-	if (dev->core_rev == B43_MBSS_SHM_CORE_REV) {
+	if (b43_mbss_shm_core(dev->core_rev)) {
 		/*
 		 * The BCM4331's further APs must lie in one aligned block (the
 		 * ucode compares one base address under a mask). The first AP
@@ -8399,6 +8423,8 @@ static struct b43_wl *b43_wireless_init(struct b43_bus_dev *dev)
 		skb_queue_head_init(&wl->tx_queue[queue_num]);
 		wl->tx_queue_stopped[queue_num] = false;
 	}
+	for (queue_num = 0; queue_num < ARRAY_SIZE(wl->mbss_bc); queue_num++)
+		skb_queue_head_init(&wl->mbss_bc[queue_num]);
 	skb_queue_head_init(&wl->rx_queue);
 	skb_queue_head_init(&wl->txstatus_queue);
 

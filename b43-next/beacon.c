@@ -41,6 +41,44 @@ bool b43_beaconing(struct b43_wl *wl)
 }
 
 /*
+ * Queue the held broadcast and multicast frames of a further AP behind its
+ * DTIM beacon @beacon through @out, and announce them in its TIM.
+ * mac80211 cannot set that bit, as it does not hold the frames itself.
+ */
+static void b43_mbss_bc_release(struct sk_buff *beacon,
+				struct sk_buff_head *bc,
+				struct sk_buff_head *out)
+{
+	struct ieee80211_mgmt *mgmt = (struct ieee80211_mgmt *)beacon->data;
+	size_t off = offsetof(struct ieee80211_mgmt, u.beacon.variable);
+	struct ieee80211_hdr *hdr;
+	struct sk_buff *skb;
+	unsigned int n;
+	u8 *tim;
+
+	n = skb_queue_len(bc);
+	if (!n || beacon->len <= off)
+		return;
+	tim = (u8 *)cfg80211_find_ie(WLAN_EID_TIM, mgmt->u.beacon.variable,
+				     beacon->len - off);
+	/* ID, length, DTIM count, DTIM period, bitmap control, bitmap */
+	if (!tim || tim[1] < 4 || tim[2])
+		return;
+	tim[4] |= BIT(0);
+
+	while (n-- && (skb = skb_dequeue(bc))) {
+		hdr = (struct ieee80211_hdr *)skb->data;
+		if (n)
+			hdr->frame_control |=
+				cpu_to_le16(IEEE80211_FCTL_MOREDATA);
+		IEEE80211_SKB_CB(skb)->flags &=
+			~IEEE80211_TX_CTL_SEND_AFTER_DTIM;
+		skb_set_queue_mapping(skb, IEEE80211_AC_VO);
+		__skb_queue_tail(out, skb);
+	}
+}
+
+/*
  * The beacons of the further AP interfaces, which the microcode's single
  * beacon template cannot hold: fetched from mac80211 at the primary's TBTT
  * and queued as management frames on the voice queue, with the TSF of now
@@ -51,6 +89,7 @@ static void b43_mbss_beacons(struct b43_wldev *dev)
 	struct b43_wl *wl = dev->wl;
 	struct ieee80211_mgmt *mgmt;
 	struct ieee80211_vif *vif;
+	struct sk_buff_head bc;
 	struct sk_buff *skb;
 	bool queued = false;
 	unsigned int i;
@@ -77,7 +116,11 @@ static void b43_mbss_beacons(struct b43_wldev *dev)
 		mgmt = (struct ieee80211_mgmt *)skb->data;
 		mgmt->u.beacon.timestamp = cpu_to_le64(tsf);
 		skb_set_queue_mapping(skb, IEEE80211_AC_VO);
+		__skb_queue_head_init(&bc);
+		b43_mbss_bc_release(skb, &wl->mbss_bc[i], &bc);
 		skb_queue_tail(&wl->tx_queue[IEEE80211_AC_VO], skb);
+		while ((skb = __skb_dequeue(&bc)))
+			skb_queue_tail(&wl->tx_queue[IEEE80211_AC_VO], skb);
 		queued = true;
 	}
 	if (queued && !wl->tx_queue_stopped[IEEE80211_AC_VO])
