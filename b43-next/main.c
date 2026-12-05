@@ -27,6 +27,7 @@
 #include <linux/module.h>
 #include <linux/if_arp.h>
 #include <linux/etherdevice.h>
+#include <linux/of_net.h>
 #include <linux/workqueue.h>
 #include <linux/skbuff.h>
 #include <linux/io.h>
@@ -8320,6 +8321,7 @@ static void b43_reg_notifier(struct wiphy *wiphy,
 
 static struct b43_wl *b43_wireless_init(struct b43_bus_dev *dev)
 {
+	u8 perm_addr[ETH_ALEN];
 	struct ssbn_sprom *sprom = dev->bus_sprom;
 	struct ieee80211_hw *hw;
 	struct b43_wl *wl;
@@ -8353,6 +8355,10 @@ static struct b43_wl *b43_wireless_init(struct b43_bus_dev *dev)
 	hw->max_rates = 2;
 	hw->sta_data_size = sizeof(struct b43_sta);
 	SET_IEEE80211_DEV(hw, dev->dev);
+	/* A board's device tree may name the address, for an SPROM without one */
+	if (of_get_mac_address(dev->dma_dev->of_node, perm_addr))
+		ether_addr_copy(perm_addr, is_valid_ether_addr(sprom->et1mac) ?
+				sprom->et1mac : sprom->il0mac);
 	if (dev->core_rev == B43_MBSS_SHM_CORE_REV) {
 		/*
 		 * The BCM4331's further APs must lie in one aligned block (the
@@ -8363,15 +8369,13 @@ static struct b43_wl *b43_wireless_init(struct b43_bus_dev *dev)
 		 * under Broadcom's driver. Userspace assigns the list to the
 		 * APs in order.
 		 */
-		const u8 *fac = is_valid_ether_addr(sprom->et1mac) ?
-				sprom->et1mac : sprom->il0mac;
 		unsigned int i;
 
-		ether_addr_copy(wl->mbss_addrs[0].addr, fac);
+		ether_addr_copy(wl->mbss_addrs[0].addr, perm_addr);
 		for (i = 1; i < B43_MBSS_MAX; i++) {
 			u8 *a = wl->mbss_addrs[i].addr;
 
-			ether_addr_copy(a, fac);
+			ether_addr_copy(a, perm_addr);
 			a[0] |= 0x02;
 			a[5] = (a[5] & ~(B43_MBSS_MAX - 1)) |
 			       ((a[5] + i) & (B43_MBSS_MAX - 1));
@@ -8379,10 +8383,8 @@ static struct b43_wl *b43_wireless_init(struct b43_bus_dev *dev)
 		SET_IEEE80211_PERM_ADDR(hw, wl->mbss_addrs[0].addr);
 		hw->wiphy->addresses = wl->mbss_addrs;
 		hw->wiphy->n_addresses = B43_MBSS_MAX;
-	} else if (is_valid_ether_addr(sprom->et1mac)) {
-		SET_IEEE80211_PERM_ADDR(hw, sprom->et1mac);
 	} else {
-		SET_IEEE80211_PERM_ADDR(hw, sprom->il0mac);
+		SET_IEEE80211_PERM_ADDR(hw, perm_addr);
 	}
 
 	/* Initialize struct b43_wl */
