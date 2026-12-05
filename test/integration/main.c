@@ -21,6 +21,7 @@
  * measurement -- see trace_out.c.
  */
 #include <bcma-next/bcmn.h>
+#include <linux/bitfield.h>
 #include <linux/pci.h>
 #include <net/cfg80211.h>
 #include <net/mac80211.h>
@@ -141,7 +142,7 @@ static void build_core(void)
 	test_cc_core.id.rev = 43;
 	test_bus.drv_cc.core = &test_cc_core;
 	b43_test_cc_seed(BCMN_CC_ID, board->chip_id |
-			 ((u32)test_bus.chipinfo.rev << BCMN_CC_ID_REV_SHIFT));
+			 FIELD_PREP(BCMN_CC_ID_REV, test_bus.chipinfo.rev));
 	b43_test_cc_seed(BCMN_CC_CAP, board->cc_caps);
 	b43_test_cc_seed(BCMN_CC_CAP_EXT, board->cc_capext);
 	/* B43_CC_CHIPSTATUS: a strap no capture has; an oracle overrides it. */
