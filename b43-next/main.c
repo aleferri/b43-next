@@ -7344,8 +7344,8 @@ static void b43_op_flush(struct ieee80211_hw *hw, struct ieee80211_vif *vif,
 	struct b43_wl *wl = hw_to_b43_wl(hw);
 	bool flushed;
 
-	if (poll_timeout_us(flushed = b43_tx_flushed(wl), flushed,
-			    2000, 500 * USEC_PER_MSEC, false))
+	if (read_poll_timeout(b43_tx_flushed, flushed, flushed,
+			      2000, 500 * USEC_PER_MSEC, false, wl))
 		b43dbg(wl, "TX flush timed out\n");
 }
 
