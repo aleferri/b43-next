@@ -174,6 +174,8 @@ static int bcmn_host_pci_probe(struct pci_dev *dev,
 		return err;
 
 	pci_set_master(dev);
+	/* bcm4908 needs msi vectors allocated */
+	pci_alloc_irq_vectors(dev, 1, 1, PCI_IRQ_ALL_TYPES);
 
 	/* Disable the RETRY_TIMEOUT register (0x41) to keep
 	 * PCI Tx retries from interfering with C3 CPU state */

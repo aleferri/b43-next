@@ -15,6 +15,7 @@
 #include <linux/bitfield.h>
 #include <linux/pci.h>
 #include <linux/io.h>
+#include <linux/of.h>
 #include <linux/dma-mapping.h>
 #include <linux/slab.h>
 
@@ -732,6 +733,49 @@ static int bcmn_sprom_onchip_offset(struct bcmn_bus *bus)
 	return BCMN_CC_SPROM + (offset >> 3);
 }
 
+/* fallback sprom for archer c2300 v1 2.4ghz */
+static int bcmn_sprom_c2300_fallback(struct bcmn_bus *bus)
+{
+	int i;
+
+	if (!of_machine_is_compatible("tplink,archer-c2300-v1"))
+		return -ENOENT;
+	if (bus->chipinfo.id != BCMN_CHIP_ID_BCM4360)
+		return -ENOENT;
+
+	memset(&bus->sprom, 0, sizeof(bus->sprom));
+	bus->sprom.revision = 11;
+	bus->sprom.boardflags_lo = 0x1000;
+	bus->sprom.boardflags2_lo = 0x2;
+	/* factory nvram uses sub 5, using sub 3 for now */
+	bus->sprom.boardflags3 = 0x10000003;
+	bus->sprom.femctrl = 3;
+	bus->sprom.txchain = 7;
+	bus->sprom.rxchain = 7;
+	bus->sprom.ant_available_bg = 7;
+	bus->sprom.tssiposslope2g = 1;
+	bus->sprom.epagain2g = 3;
+	bus->sprom.pdgain2g = 14;
+	bus->sprom.tssifloor2g = 0x3ff;
+	bus->sprom.rpcal2g = 0xf2ff;
+
+	for (i = 0; i < 3; i++)
+		bus->sprom.core_pwr_info[i].maxp2ga = 0x5A;
+
+	bus->sprom.core_pwr_info[0].pa2ga[0] = 0xff2c;
+	bus->sprom.core_pwr_info[0].pa2ga[1] = 0x1e5a;
+	bus->sprom.core_pwr_info[0].pa2ga[2] = 0xfc5b;
+	bus->sprom.core_pwr_info[1].pa2ga[0] = 0xff23;
+	bus->sprom.core_pwr_info[1].pa2ga[1] = 0x1c80;
+	bus->sprom.core_pwr_info[1].pa2ga[2] = 0xfc86;
+	bus->sprom.core_pwr_info[2].pa2ga[0] = 0xff2f;
+	bus->sprom.core_pwr_info[2].pa2ga[1] = 0x1d73;
+	bus->sprom.core_pwr_info[2].pa2ga[2] = 0xfc78;
+
+	bcmn_info(bus, "using archer c2300 v1 2.4ghz fallback sprom\n");
+	return 0;
+}
+
 int bcmn_sprom_get(struct bcmn_bus *bus)
 {
 	u16 offset = BCMN_CC_SPROM;
@@ -768,6 +812,8 @@ int bcmn_sprom_get(struct bcmn_bus *bus)
 			 * available for this device in some other storage.
 			 */
 			err = bcmn_fill_sprom_with_fallback(bus, &bus->sprom);
+			if (err)
+				err = bcmn_sprom_c2300_fallback(bus);
 			return err;
 		}
 	}
@@ -799,6 +845,8 @@ int bcmn_sprom_get(struct bcmn_bus *bus)
 	if (err) {
 		bcmn_warn(bus, "Invalid SPROM read from the PCIe card, trying to use fallback SPROM\n");
 		err = bcmn_fill_sprom_with_fallback(bus, &bus->sprom);
+		if (err)
+			err = bcmn_sprom_c2300_fallback(bus);
 	} else {
 		if (bus->sprom.revision == 11)
 			bcmn_sprom_extract_r11(bus, sprom);
