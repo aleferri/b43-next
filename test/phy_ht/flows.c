@@ -270,6 +270,9 @@ void msleep(unsigned int msecs) { }
 void usleep_range_state(unsigned long min, unsigned long max,
 			unsigned int state) { }
 unsigned long volatile jiffies;
+/* read_poll_timeout(): a clock that moves, so that a timeout ends the poll */
+ktime_t ktime_get(void) { static ktime_t t; return t += 1000; }
+int __SCT__might_resched(void) { return 0; }
 unsigned long round_jiffies(unsigned long j) { return j; }
 int ieee80211_freq_khz_to_channel(u32 freq)
 {
