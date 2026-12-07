@@ -5392,11 +5392,29 @@ static int b43_ac_switch_band(struct b43_wldev *dev, bool gmode)
 	return 0;
 }
 
+/*
+ * Whether the PHY's last init set it up for the width of phy->chandef: the
+ * width clock it reset the PHY with (b43_phy_bw_reset()), and on the
+ * HT-PHY the AFE, LNA and table words that only the init writes.
+ */
+static bool b43_phy_width_set(struct b43_wldev *dev)
+{
+#ifdef CONFIG_B43_NEXT_BCMA
+	u32 bits = b43_is_40mhz(dev) ? B43_BCMA_IOCTL_PHY_BW_40MHZ :
+				       B43_BCMA_IOCTL_PHY_BW_20MHZ;
+
+	return (dev->phy.bw_clkbits ?: B43_BCMA_IOCTL_PHY_BW_20MHZ) == bits;
+#else
+	return true;
+#endif
+}
+
 /* Expects wl->mutex locked */
 static int b43_switch_band(struct b43_wldev *dev,
 			   struct ieee80211_channel *chan)
 {
 	struct b43_phy *phy = &dev->phy;
+	bool new_width = phy->type == B43_PHYTYPE_N && !b43_phy_width_set(dev);
 	bool gmode;
 	u32 tmp;
 
@@ -5431,8 +5449,18 @@ static int b43_switch_band(struct b43_wldev *dev,
 	if (!(phy->type == B43_PHYTYPE_N && phy->rev >= 3))
 		b43_software_rfkill(dev, true);
 
+	/*
+	 * The init below is for the new width too: with the old one's clock its
+	 * RSSI calibration would be wrong, and kept as the new width's.
+	 */
+	if (new_width)
+		b43_edcrs_set(dev);
 	phy->gmode = gmode;
 	b43_phy_put_into_reset(dev);
+	if (new_width)
+		b43_phy_bw_clk_set(dev, b43_is_40mhz(dev) ?
+				   B43_BCMA_IOCTL_PHY_BW_40MHZ :
+				   B43_BCMA_IOCTL_PHY_BW_20MHZ);
 	switch (dev->dev->bus_type) {
 #ifdef CONFIG_B43_NEXT_BCMA
 	case B43_BUS_BCMA:
@@ -5478,23 +5506,6 @@ static void b43_set_beacon_listen_interval(struct b43_wldev *dev, u16 interval)
 {
 	interval = min_t(u16, interval, (u16)0xFF);
 	b43_shm_write16(dev, B43_SHM_SHARED, B43_SHM_SH_BCN_LI, interval);
-}
-
-/*
- * Whether the PHY's last init set it up for the width of phy->chandef: the
- * width clock it reset the PHY with (b43_phy_bw_reset()), and on the
- * HT-PHY the AFE, LNA and table words that only the init writes.
- */
-static bool b43_phy_width_set(struct b43_wldev *dev)
-{
-#ifdef CONFIG_B43_NEXT_BCMA
-	u32 bits = b43_is_40mhz(dev) ? B43_BCMA_IOCTL_PHY_BW_40MHZ :
-				       B43_BCMA_IOCTL_PHY_BW_20MHZ;
-
-	return (dev->phy.bw_clkbits ?: B43_BCMA_IOCTL_PHY_BW_20MHZ) == bits;
-#else
-	return true;
-#endif
 }
 
 /* Expects wl->mutex locked. Change the N-PHY or LCN40-PHY bandwidth with a
