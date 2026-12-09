@@ -417,6 +417,15 @@ static void bcmn_sprom_extract_r8(struct bcmn_bus *bus, const u16 *sprom)
 
 	SPEX(rawtempsense, SSBN_SPROM8_RAWTS, SSBN_SPROM8_RAWTS_RAWTEMP);
 	SPEX(measpower, SSBN_SPROM8_RAWTS, SSBN_SPROM8_RAWTS_MEASPOWER);
+
+	v = sprom[SPOFF(SSBN_SPROM8_RXGAINERR_2G)];
+	bus->sprom.rxgainerr2ga[0] =
+		sign_extend32(FIELD_GET(SSBN_SPROM8_RXGAINERR_2GA0, v), 5);
+	bus->sprom.rxgainerr2ga[1] =
+		sign_extend32(FIELD_GET(SSBN_SPROM8_RXGAINERR_2GA1, v), 4);
+	bus->sprom.rxgainerr2ga[2] =
+		sign_extend32(FIELD_GET(SSBN_SPROM8_RXGAINERR_2GA2, v), 4);
+
 	SPEX(tempsense_slope, SSBN_SPROM8_OPT_CORRX,
 	     SSBN_SPROM8_OPT_CORRX_TEMP_SLOPE);
 	SPEX(tempcorrx, SSBN_SPROM8_OPT_CORRX, SSBN_SPROM8_OPT_CORRX_TEMPCORRX);
@@ -465,6 +474,9 @@ static void bcmn_sprom_extract_r11(struct bcmn_bus *bus, const u16 *sprom)
 
 	BUILD_BUG_ON(ARRAY_SIZE(pwr_info_offset) >
 		     ARRAY_SIZE(bus->sprom.core_pwr_info));
+
+	/* Revision 11 keeps other fields at the offset of revisions 8 to 10 */
+	memset(bus->sprom.rxgainerr2ga, 0xff, sizeof(bus->sprom.rxgainerr2ga));
 
 	/* Header: rev-11 offsets, rev-8 masks/shifts. */
 	for (i = 0; i < 3; i++) {

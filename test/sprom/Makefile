@@ -107,6 +107,7 @@ check-nvram: test_nvram
 		./test_nvram $(TRACES)/$$b/wl1_nvram.txt; done
 	./test_nvram vectors/bcm4360usb.nvram
 	./test_nvram vectors/sromrev9-rxgainerr.nvram
+	./test_nvram vectors/sromrev9-rxgainerr-word.nvram
 
 clean:
 	rm -f $(OBJS) $(NVRAM_OBJS) ssbn_sprom_gen.h extract_r11_gen.c test test_nvram \
