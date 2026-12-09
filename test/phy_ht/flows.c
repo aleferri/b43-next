@@ -161,6 +161,9 @@ static struct b43_wldev *setup(void)
 		}
 		snprintf(v, sizeof(v), "maxp2ga%d", c);
 		sprom.core_pwr_info[c].maxpwr_2g = ht_nvram(v, 0);
+		snprintf(v, sizeof(v), "rxgainerr2ga%d", c);
+		sprom.rxgainerr2ga[c] = sign_extend32(ht_nvram(v, -1),
+						      c ? 4 : 5);
 		for (s = 0; s < 3; s++)
 			for (k = 0; k < 3; k++) {
 				u16 *pa[] = { sprom.core_pwr_info[c].pa_5gl,

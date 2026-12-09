@@ -155,6 +155,23 @@ static inline int kstrtos8(const char *s, unsigned int base, s8 *res)
 	return err;
 }
 
+static inline int kstrtoint(const char *s, unsigned int base, int *res)
+{
+	long long v;
+	int err = shim_kstrtoll(s, base, INT32_MIN, INT32_MAX, &v);
+
+	if (!err)
+		*res = v;
+	return err;
+}
+
+static inline int32_t sign_extend32(uint32_t value, int index)
+{
+	uint8_t shift = 31 - index;
+
+	return (int32_t)(value << shift) >> shift;
+}
+
 static inline char *strim(char *s)
 {
 	char *e;

@@ -160,6 +160,8 @@ struct b43_phy_ht {
 	u16 rccal[3];
 	u16 t25_off, t25_off2;
 	bool t25_set;
+	/* dB off each core's RX power, b43_phy_ht_rx_pwr_corr_update() */
+	s8 rx_pwr_corr[3];
 	unsigned int wd_ticks;
 
 	/*

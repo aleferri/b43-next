@@ -95,6 +95,28 @@ NVRAM_READ_VAL(u32)
 #undef NVRAM_READ_VAL
 
 /*
+ * An RX gain error as wl takes it: an integer of any width whose low @bits
+ * are the signed value, so that a whole SROM word (0x420d) reads too; -1,
+ * not programmed, when the variable is not there.
+ */
+static void nvram_read_rxgainerr(const char *prefix, const char *name,
+				 s8 *val, int bits, bool fallback)
+{
+	char buf[100];
+	int var;
+
+	*val = -1;
+	if (get_nvram_var(prefix, NULL, name, buf, sizeof(buf), fallback) < 0)
+		return;
+	if (kstrtoint(strim(buf), 0, &var)) {
+		pr_warn("can not parse nvram name %s%s with value %s\n",
+			prefix, name, buf);
+		return;
+	}
+	*val = sign_extend32(var, bits - 1);
+}
+
+/*
  * A comma-separated list of n values, taken whole or not at all: a list that
  * does not parse into n values leaves the field as it was. Returns whether
  * the field was set.
@@ -492,9 +514,14 @@ static void bcm47xx_sprom_fill_auto(struct ssbn_sprom *sprom,
 	ENTRY(0xfffff800, u16, pre, "dot11agduplrpo", dot11agduplrpo, 0, fb);
 
 	/* TODO: rev 11 support */
-	ENTRY(0x00000700, s8, pre, "rxgainerr2ga0", rxgainerr2ga[0], 0, fb);
-	ENTRY(0x00000700, s8, pre, "rxgainerr2ga1", rxgainerr2ga[1], 0, fb);
-	ENTRY(0x00000700, s8, pre, "rxgainerr2ga2", rxgainerr2ga[2], 0, fb);
+	if (0x00000700 & BIT(sprom->revision)) {
+		nvram_read_rxgainerr(pre, "rxgainerr2ga0",
+				     &sprom->rxgainerr2ga[0], 6, fb);
+		nvram_read_rxgainerr(pre, "rxgainerr2ga1",
+				     &sprom->rxgainerr2ga[1], 5, fb);
+		nvram_read_rxgainerr(pre, "rxgainerr2ga2",
+				     &sprom->rxgainerr2ga[2], 5, fb);
+	}
 	ENTRY(0x00000700, s8, pre, "rxgainerr5gla0", rxgainerr5gla[0], 0, fb);
 	ENTRY(0x00000700, s8, pre, "rxgainerr5gla1", rxgainerr5gla[1], 0, fb);
 	ENTRY(0x00000700, s8, pre, "rxgainerr5gla2", rxgainerr5gla[2], 0, fb);

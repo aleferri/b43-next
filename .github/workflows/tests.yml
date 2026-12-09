@@ -36,6 +36,7 @@ jobs:
           make -j4 -C test/sprom check-bcm4360usb test_nvram
           test/sprom/test_nvram test/sprom/vectors/bcm4360usb.nvram
           test/sprom/test_nvram test/sprom/vectors/sromrev9-rxgainerr.nvram
+          test/sprom/test_nvram test/sprom/vectors/sromrev9-rxgainerr-word.nvram
       - run: make -C test/radar check-synth
       # As in test/integration/README.md
       - name: Linux 6.18
