@@ -6951,6 +6951,7 @@ static int b43_wireless_core_init(struct b43_wldev *dev)
 #if defined(CONFIG_B43_NEXT_SSB) && defined(CONFIG_SSBN_DRIVER_PCICORE)
 	if (dev->dev->bus_type == B43_BUS_SSB &&
 	    dev->dev->sdev->bus->bustype == SSBN_BUSTYPE_PCI &&
+	    dev->dev->sdev->bus->pcicore.dev &&
 	    dev->dev->sdev->bus->pcicore.dev->id.revision <= 10)
 		hf |= B43_HF_PCISCW; /* PCI slow clock workaround. */
 #endif
