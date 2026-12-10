@@ -30,8 +30,19 @@
 #define TBL_LO		0x456
 #define TBL_HI		0x457
 
-/* The read address of a radio register of LP-PHY rev 0/1: its write one | 0x100 */
-#define RADIO_READ	0x100
+/*
+ * The read address of a radio register: its write one | 0x100 on LP-PHY
+ * rev 0/1, | 0x200 from rev 2 (LP_PHY_REV)
+ */
+static unsigned int radio_read_flag(void)
+{
+	static int flag = -1;
+
+	if (flag < 0)
+		flag = lp_env("LP_PHY_REV", 1) >= 2 ? 0x200 : 0x100;
+	return flag;
+}
+#define RADIO_READ	radio_read_flag()
 
 #define LINE		256
 
