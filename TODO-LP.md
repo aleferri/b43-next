@@ -39,38 +39,6 @@ An entry that opens with *Changed, to confirm* has its fix in the tree, made
 by the commit that marked it. Revert that commit if the capture disagrees;
 delete the entry when it agrees.
 
-### `rssi_gs` in AFE_RSSI_CTL_0 on rev0/1
-
-Changed, to confirm: `gs` is written. The specs write
-`vf | vc << 4 | gs << 10 | 0xA000` (Rev0BasebandInit, steps 25-26).
-
-Check: the write to PHY 0x43D in an init on a board whose `rssisav2g` is
-not 0. The BCM4312's is 0: wl writes `0xA00F`, `vf` 0xF and `vc` 0, which
-confirms the rest of the layout.
-
-### Mask of the second write to TR_LOOKUP_1
-
-Changed, to confirm: `0xC0FF`, as on the seven writes next to it. The specs
-have `0x3F00` (Rev0BasebandInit, step 34.2), taken as a mask that was not
-inverted.
-
-Check: PHY 0x44E after init on a rev 1 board with boardflags `0x00400000`
-(FEM_BT): low six bits `0x0A` and bits 8-13 `0x09` mean `0xC0FF`.
-
-pmap, on the BCM4312's branch (rev 1 without FEM_BT): the first write of
-each of lookups 1-4 replaces bits 0-5 and keeps 6-12, the second keeps
-0-7 and replaces 8-12, the layout of `0xFFC0` then `0xC0FF`.
-
-### When TR lookups 1-4 are copied to 5-8
-
-Changed, to confirm: the copy is made on rev 1 without FEM_BT (`0x00400000`),
-as in the specs (step 38), and no longer with PAREF (`0x00040000`).
-
-Check: PHY 0x4C7-0x4CA against 0x44E, 0x44F, 0x4BB, 0x4BC on a rev 1 board
-whose PAREF and FEM_BT flags are both set or both clear. The BCM4312 has
-PAREF and not FEM_BT: wl copies, as both conditions do. pmap: the copy
-writes what it reads; the flags want a run of the SROM's.
-
 ### Flag of the 5354 PR45960 workaround
 
 Changed, to confirm: PHASESHIFT (`0x00100000`) as in the specs, step 39,
