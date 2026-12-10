@@ -152,28 +152,6 @@ filter instead (TxFilterInit, step 4).
 
 Check: what wl writes after a 2063 tune.
 
-### Overrides around the RX IQ calibration
-
-`lpphy_rx_iq_cal()` sets bit `0x800` in PHY 0x44C and 0x44D and at the end
-clears `0x800` in 0x43C, leaving 0x44C/0x44D as set; it clears bit 0 of
-0x43B at the start, where the LCN-PHY sets it. All of it is in the specs
-(RXIQCal, steps 10-13 and 23-24).
-
-Check: the writes to 0x43B, 0x43C, 0x44C, 0x44D around a noise calibration
-(the 0x49E writes mark it), and 0x44C/0x44D after it, on rev0 or rev2: the
-calibration of rev1 only sets the table's compensation, as wl does.
-
-### Overflow in the RX IQ estimate
-
-`ipwr << (20 - prod_msb)` in `lpphy_calc_rx_iq_comp()` leaves 31 bits when
-the IQ product is more than about 2^11 times smaller than the I power: the
-coefficient is then computed from a wrapped divisor. The specs do the same
-in 32 bits.
-
-Check: by computation on `i_pwr`, `q_pwr`, `iq_prod` taken from a capture
-(PHY 0x483-0x488 after the estimate), comparing the coefficient wl writes to
-0x49E with the one the code would.
-
 ### Calibrations applied again at an up
 
 After the first init, `b43_lpphy_op_init()` on rev0/1 calibrates nothing:
