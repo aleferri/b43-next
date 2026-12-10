@@ -112,12 +112,6 @@ Open:
   locales, and channels 12-14, which have no row, are not captured.
 - the floor is wl's base on this capture, where every rate stands above
   it; whether a target under 9 dBm moves the base is not captured.
-- the first turn-on: wl writes mode 0xC000 (bit 13 clear) without the
-  targets, turns the control off, the offsets cleared as on any exit from
-  hardware control, and on with 0xE000 (`test/phy_lp/README.md`); b43
-  takes 0xE000 at once. pmap: none of the window's reads decides it, the
-  frame count in shared memory 0xE0 moving only the npt, as in
-  `lpphy_tx_power_update_npt()`.
 - rev2 (table 7, PHY 0x4D0) runs the same code without a capture.
 - 5 GHz takes the specs' PA coefficients per sub-band, a TSSI index of 64
   and no CCK limit; unreached while b43 keeps the band off.
