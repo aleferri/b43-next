@@ -20,6 +20,14 @@ one read changed it does not come up: the SROM's words want a run without
 `--per-read`. Table reads in bulk and registers read twice in a row are
 polls to pmap, served as captured without `--polls`.
 
+*vboard.sh* (`test/phy_lp`) runs wl on b43-tools' virtual HP 550, the
+board that replays the capture, with words of its SROM or other reads
+changed, and scores b43 against it on the same SROM: FEM_BT, PAREF, NOPA,
+HGPA, `rssisav2g`, and the PHY's revision faked in PHY_VER, rev0, and rev2
+with a radio 2063 rev 0. It shows what wl's code does with them, in its
+order; the values it computes from registers the capture never read are
+the board's 0s.
+
 More captures would cover the rest:
 
 - a rev 2 chip (BCM4325, radio 2063): init and a channel switch, with the
@@ -30,8 +38,9 @@ More captures would cover the rest:
   2 GHz (`b43_wireless_core_attach()`), so every 5 GHz path in `phy_lp.c`
   is the specs' and has never run.
 
-Hardware TX power control runs on boards without NOPA; the items marked
-*unreachable* are the ones it still does not reach.
+Hardware TX power control runs on every board, without the idle TSSI
+where NOPA is set; the items marked *unreachable* are the ones it still
+does not reach.
 
 ## Suspects
 
@@ -58,8 +67,9 @@ channels 1-11 only, where wl adds the 5: `rc_cap` 0x89 gives TX_CTL_A
 
 ### Hardware TX power control
 
-On boards without NOPA, as wl on the BCM4312 (the specs' TXPwrCtrlInit
-gives it to boards with NOPA). The per-rate targets are brcmsmac's chain
+As wl on the BCM4312, and on the virtual HP 550 with NOPA without the
+idle TSSI (the specs' TXPwrCtrlInit gives software control to boards with
+NOPA). The per-rate targets are brcmsmac's chain
 over the board's PPR, as for the HT-PHY: wl's locale row for the CCK rates
 (17 dBm on channels 1-11), regulatory and user limits, less 1.5 dB, at
 least 9 dBm. The hardware takes wl's floor, 9 dBm, as its base and each
@@ -72,7 +82,8 @@ Open:
   locales, and channels 12-14, which have no row, are not captured.
 - the floor is wl's base on this capture, where every rate stands above
   it; whether a target under 9 dBm moves the base is not captured.
-- rev2 (table 7, PHY 0x4D0) runs the same code without a capture.
+- rev2 (table 7, PHY 0x4D0) runs the same code; the virtual rev2 agrees
+  on the order, not on the values.
 - 5 GHz takes the specs' PA coefficients per sub-band, a TSSI index of 64
   and no CCK limit; unreached while b43 keeps the band off.
 

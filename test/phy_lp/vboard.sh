@@ -40,7 +40,7 @@ variant() {
 	hgpa)		echo "0x84=0x2a01" ;;
 	rssisav)	echo "0xa4=0x030f" ;;
 	rev0)		echo "set:mmio16:0x3e0=0x6500 env:LP_PHY_REV=0" ;;
-	rev0-fem)	echo "set:mmio16:0x3e0=0x6500 env:LP_PHY_REV=0 0x86=0x0002" ;;
+	rev0-nofem)	echo "set:mmio16:0x3e0=0x6500 env:LP_PHY_REV=0 0x84=0x0201" ;;
 	rev2)		echo "set:mmio16:0x3e0=0x6502 set:radio:0x1=0x317f@1" \
 			     "set:radio:0x25f=0x0002" \
 			     "set:radio:0x1=0x0206@2 env:LP_PHY_REV=2" \
@@ -48,7 +48,7 @@ variant() {
 	*)		return 1 ;;
 	esac
 }
-VARIANTS=${*:-hp550 fembt noparef nopa hgpa rssisav rev0 rev0-fem rev2}
+VARIANTS=${*:-hp550 fembt noparef nopa hgpa rssisav rev0 rev0-nofem rev2}
 
 BOARD=$TRACES/bcm4312-rev1/hp-550
 DEVICE=device-id=0x4315,subsys-vendor=0x103c,subsys-id=0x137d,revision=1
