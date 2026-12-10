@@ -89,7 +89,11 @@ static void b43_lpphy_op_prepare_structs(struct b43_wldev *dev)
 	bool iqlo_valid = lpphy->tx_iqloc_best_coeffs_valid;
 	u16 iqlo[ARRAY_SIZE(lpphy->tx_iqloc_best_coeffs)];
 	u16 rx_iq_comp = lpphy->rx_iq_comp;
+	/* So do the TX power targets, for the hardware control's start */
+	u8 tx_pwr_min = lpphy->tx_pwr_min;
+	u8 tx_pwr_offset[ARRAY_SIZE(lpphy->tx_pwr_offset)];
 
+	memcpy(tx_pwr_offset, lpphy->tx_pwr_offset, sizeof(tx_pwr_offset));
 	memcpy(iqlo, lpphy->tx_iqloc_best_coeffs, sizeof(iqlo));
 	memset(lpphy, 0, sizeof(*lpphy));
 	lpphy->antenna = B43_ANTENNA_DEFAULT;
@@ -100,6 +104,8 @@ static void b43_lpphy_op_prepare_structs(struct b43_wldev *dev)
 	lpphy->tx_iqloc_best_coeffs_valid = iqlo_valid;
 	memcpy(lpphy->tx_iqloc_best_coeffs, iqlo, sizeof(iqlo));
 	lpphy->rx_iq_comp = rx_iq_comp;
+	lpphy->tx_pwr_min = tx_pwr_min;
+	memcpy(lpphy->tx_pwr_offset, tx_pwr_offset, sizeof(tx_pwr_offset));
 }
 
 static void b43_lpphy_op_free(struct b43_wldev *dev)
@@ -1168,6 +1174,9 @@ static void lpphy_write_tx_pctl_mode_to_hardware(struct b43_wldev *dev)
 	case B43_LPPHY_TXPCTL_HW:
 		ctl = B43_LPPHY_TX_PWR_CTL_CMD_MODE_HW;
 		break;
+	case B43_LPPHY_TXPCTL_HW_NOCOEF:
+		ctl = B43_LPPHY_TX_PWR_CTL_CMD_MODE_HW_NOCOEF;
+		break;
 	case B43_LPPHY_TXPCTL_SW:
 		ctl = B43_LPPHY_TX_PWR_CTL_CMD_MODE_SW;
 		break;
@@ -1357,8 +1366,11 @@ static void lpphy_set_tx_power_control(struct b43_wldev *dev,
 		lpphy_tx_power_update_npt(dev);
 		lpphy_clear_tx_power_offsets(dev);
 	} else {
-		if (mode == B43_LPPHY_TXPCTL_HW) {
-			lpphy_tx_power_recalc_target(dev);
+		if (mode == B43_LPPHY_TXPCTL_HW ||
+		    mode == B43_LPPHY_TXPCTL_HW_NOCOEF) {
+			/* Without a channel's targets wl writes none */
+			if (lpphy->tx_pwr_min)
+				lpphy_tx_power_recalc_target(dev);
 			b43_phy_maskset(dev, B43_LPPHY_TX_PWR_CTL_CMD,
 					0xFF80, lpphy->tssi_idx);
 			b43_phy_maskset(dev, B43_LPPHY_TX_PWR_CTL_NNUM,
@@ -1370,7 +1382,8 @@ static void lpphy_set_tx_power_control(struct b43_wldev *dev,
 		}
 	}
 	if (dev->phy.rev >= 2) {
-		if (mode == B43_LPPHY_TXPCTL_HW)
+		if (mode == B43_LPPHY_TXPCTL_HW ||
+		    mode == B43_LPPHY_TXPCTL_HW_NOCOEF)
 			b43_phy_set(dev, B43_PHY_OFDM(0xD0), 0x2);
 		else
 			b43_phy_mask(dev, B43_PHY_OFDM(0xD0), 0xFFFD);
@@ -1751,8 +1764,17 @@ static void lpphy_tx_pctl_init_hw(struct b43_wldev *dev)
 
 	b43_phy_mask(dev, B43_LPPHY_RF_OVERRIDE_0, 0xEFFF);
 
+	/*
+	 * As wl: with the targets of an earlier init, hardware control on
+	 * them; at the first, hardware control without its coefficients, off
+	 * and on again, all before the channel's targets, which
+	 * b43_lpphy_op_switch_channel() writes after it.
+	 */
 	dev->phy.lp->tgt_tx_freq = 0;
-	lpphy_tx_power_targets(dev);
+	if (!dev->phy.lp->tx_pwr_min) {
+		lpphy_set_tx_power_control(dev, B43_LPPHY_TXPCTL_HW_NOCOEF);
+		lpphy_set_tx_power_control(dev, B43_LPPHY_TXPCTL_OFF);
+	}
 	lpphy_set_tx_power_control(dev, B43_LPPHY_TXPCTL_HW);
 }
 
@@ -3148,6 +3170,15 @@ static int b43_lpphy_op_switch_channel(struct b43_wldev *dev,
 	}
 	b43_write16(dev, B43_MMIO_CHANNEL, new_channel);
 
+	if (lpphy->init_tail != LPPHY_INIT_DONE) {
+		if (lpphy->init_tail == LPPHY_INIT_CALIBRATE)
+			lpphy_calibration(dev);
+		else
+			lpphy_restore_calibration(dev);
+		lpphy->init_tail = LPPHY_INIT_DONE;
+		lpphy_tx_pctl_init(dev);
+	}
+
 	/*
 	 * As wl: out of hardware control, the new channel's targets written,
 	 * and hardware control taken again, which writes them once more.
@@ -3157,15 +3188,6 @@ static int b43_lpphy_op_switch_channel(struct b43_wldev *dev,
 		lpphy_tx_power_targets(dev);
 		lpphy_tx_power_recalc_target(dev);
 		lpphy_set_tx_power_control(dev, B43_LPPHY_TXPCTL_HW);
-	}
-
-	if (lpphy->init_tail != LPPHY_INIT_DONE) {
-		if (lpphy->init_tail == LPPHY_INIT_CALIBRATE)
-			lpphy_calibration(dev);
-		else
-			lpphy_restore_calibration(dev);
-		lpphy->init_tail = LPPHY_INIT_DONE;
-		lpphy_tx_pctl_init(dev);
 	}
 
 	return 0;

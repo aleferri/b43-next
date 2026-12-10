@@ -33,18 +33,15 @@ compares the PHY's and radio's operations only: the core's MMIO, shared
 memory and ChipCommon accesses outside the PMU's LDOs are outside a harness
 that compiles no core, and its calls into the core are counted on stderr.
 
-On 2026-11-16, `--min-block 8 --gap-tol 2`:
+On 2026-12-10, `--min-block 8 --gap-tol 2`:
 
 | capture | all | PHY+radio |
 |---|---|---|
-| attach | 19339/27876 = 69.38% | 21888/23762 = 92.11% |
+| attach | 22328/25947 = 86.05% | 22278/23728 = 93.89% |
 
-What is left: after its idle TSSI read wl enters the TX power control
-through mode 0xc000 and leaves it again, with the offsets cleared, before it
-takes hardware control (354 PHY operations from #37063); b43 takes it
-straight away. Three changes of mode: 0xc000 with the start index and npt
-but no targets, off with the npt's update and the offsets cleared, 0xe000
-again without targets; the targets come with the next turn-on (#39076).
+What is left are regions of a few operations, the largest wl's reads of
+0x42f and 0x420 and its rewrite of 0x410 after the turn-on (9); the rest of
+the difference is what the tolerance lets into the blocks.
 
 ## The steps after the init
 
@@ -69,9 +66,12 @@ the step's own window (`LP_STEPS`, the #number where each begins).
 | capture | PHY+radio |
 |---|---|
 | switches, 22 windows | 9862/9950 = 99.12% |
-| up | 4230/4739 = 89.26% |
+| up | 4440/4746 = 93.55% |
 
-What wl does once the station is up is left out.
+What wl does once the station is up is left out. At the up wl writes the
+target power register, which a core reset has cleared, and takes the
+start index again; the harness serves the register from b43's write of the
+first init, so b43 writes neither.
 
 Every run prints, on stderr, the reads past the window (served from b43's
 own writes, or 0), the window's reads b43 did not take, b43's messages and
