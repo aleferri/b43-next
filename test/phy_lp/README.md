@@ -77,6 +77,40 @@ Every run prints, on stderr, the reads past the window (served from b43's
 own writes, or 0), the window's reads b43 did not take, b43's messages and
 the calls into the core.
 
+## Other boards and revisions
+
+`vboard.sh` scores b43 on boards the capture does not cover: wl's attach
+on b43-tools' virtual HP 550 (`pmap/boot.sh`, QEMU's `bcm-board` replaying
+the capture), with words of its SROM or other reads changed, against
+b43's flow full on the same SROM, the window as `gates.sh` takes it. rev0
+and rev2 fake the PHY's revision in PHY_VER, rev2 the radio 2063 rev 0 as
+well; `LP_PHY_REV`, `LP_RADIO` and `LP_RADIO_REV` give the harness the
+same.
+
+```sh
+QEMU=.../qemu-system-x86_64 ./vboard.sh --min-block 8 --gap-tol 2 [VARIANT...]
+```
+
+On 2026-12-10, `--min-block 8 --gap-tol 2`, PHY+radio:
+
+| variant | |
+|---|---|
+| hp550 | 22278/23728 = 93.89% |
+| fembt | 22270/23736 = 93.82% |
+| noparef | 22279/23729 = 93.89% |
+| nopa | 21390/23227 = 92.09% |
+| hgpa | 22120/23886 = 92.61% |
+| rssisav | 22269/23737 = 93.82% |
+| rev0 | 22114/23842 = 92.75% |
+| rev0-nofem | 22110/23846 = 92.72% |
+| rev2 | 3649/17839 = 20.46% |
+
+The replay answers a read-modify-write with the capture's value, b43 with
+its own write: where the read differs from what the HP 550 had, the
+writes after it differ on both sides by that alone. rev2 lacks wl's TX
+I/Q-LO calibration and its two long phases on PHY 0x4D0-0x4DC
+(`../../TODO-LP.md`).
+
 ## How the harness differs from ../phy_n
 
 - **Reads**: a register the hardware does not change, one whose reads in
