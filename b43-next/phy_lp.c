@@ -1804,8 +1804,14 @@ static void lpphy_tx_pctl_init(struct b43_wldev *dev)
 	/* TXPwrCtrlInit; wl on the BCM4312, without NOPA, takes this branch */
 	if (!(dev->dev->bus_sprom->boardflags_hi & B43_BFH_NOPA)) {
 		lpphy_tx_pctl_init_hw(dev);
-	} else { /* This device is only software TX power control capable. */
+	} else {
+		/*
+		 * wl with NOPA (vboard.sh nopa, and b43-tools' virtual chip):
+		 * the fixed gains, then hardware control on all the same,
+		 * without an idle TSSI.
+		 */
 		lpphy_tx_pctl_init_sw(dev);
+		lpphy_set_tx_power_control(dev, B43_LPPHY_TXPCTL_HW);
 	}
 }
 
