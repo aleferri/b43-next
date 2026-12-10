@@ -153,10 +153,11 @@ static struct b43_wldev *setup(void)
 	wldev.phy.ops = &b43_phyops_lp;
 	wldev.phy.lp = &phy_lp;
 	wldev.phy.type = B43_PHYTYPE_LP;
-	wldev.phy.rev = 1;
+	/* Another revision for b43-tools' boards that fake one (vboard.sh) */
+	wldev.phy.rev = lp_env("LP_PHY_REV", 1);
 	wldev.phy.radio_manuf = 0x17f;
-	wldev.phy.radio_ver = 0x2062;
-	wldev.phy.radio_rev = 2;
+	wldev.phy.radio_ver = lp_env("LP_RADIO", 0x2062);
+	wldev.phy.radio_rev = lp_env("LP_RADIO_REV", 2);
 	wldev.phy.channel = chan.hw_value;
 	wldev.phy.chandef = &hw.conf.chandef;
 
