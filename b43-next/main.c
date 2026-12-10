@@ -6731,7 +6731,8 @@ static bool b43_txfifo_set(struct b43_wldev *dev,
 
 		b43_write16(dev, B43_MMIO_XMTFIFOCMD, command);
 		b43_write16(dev, B43_MMIO_XMTFIFODEF, definition[i][0]);
-		b43_write16(dev, B43_MMIO_XMTFIFODEF1, definition[i][1]);
+		if (dev->dev->core_rev >= 16)
+			b43_write16(dev, B43_MMIO_XMTFIFODEF1, definition[i][1]);
 		b43_write16(dev, B43_MMIO_XMTFIFOCMD, command);
 	}
 	for (i = 0; i < 4; i++)
@@ -6742,8 +6743,9 @@ static bool b43_txfifo_set(struct b43_wldev *dev,
 		valid &= b43_read16(dev, B43_MMIO_XMTFIFOCMD) == (i << 8);
 		valid &= b43_read16(dev, B43_MMIO_XMTFIFODEF) ==
 			 definition[i][0];
-		valid &= b43_read16(dev, B43_MMIO_XMTFIFODEF1) ==
-			 definition[i][1];
+		if (dev->dev->core_rev >= 16)
+			valid &= b43_read16(dev, B43_MMIO_XMTFIFODEF1) ==
+				 definition[i][1];
 	}
 	for (i = 0; i < 4; i++)
 		valid &= b43_shm_read16(dev, B43_SHM_SHARED,
@@ -6762,13 +6764,16 @@ static bool b43_txfifo_set(struct b43_wldev *dev,
  * BK/BE/VI/VO/BCMC/ATIM: the BCM43227's, the BCM4331's as wl 7.14 sizes
  * them on the R6400 v1 (mmio-cold), and the BCM43142's as wl sizes them on
  * the HP 2230 (mmio-attach), the same as wl 6.30 writes for the BCM4313 on
- * the compaq-cq57, brcmsmac's for core 24.
+ * the compaq-cq57, brcmsmac's for core 24; the LP-PHY's as wl sizes them on
+ * the HP 550's BCM4312 (mmio-attach), where its initvals define the FIFOs
+ * but leave the sizes in shared memory to the driver.
  */
 static const u8 b43_txfifo_blocks_nphy[6] = { 9, 98, 22, 14, 14, 5 };
 /* Core rev 17, as brcmsmac sizes them */
 static const u8 b43_txfifo_blocks_rev17[6] = { 20, 192, 192, 21, 17, 5 };
 static const u8 b43_txfifo_blocks_htphy[6] = { 150, 223, 223, 21, 17, 5 };
 static const u8 b43_txfifo_blocks_lcn[6] = { 9, 58, 22, 14, 14, 5 };
+static const u8 b43_txfifo_blocks_lp[6] = { 10, 14, 11, 9, 14, 2 };
 
 static int b43_txfifo_init_ht(struct b43_wldev *dev)
 {
@@ -6780,9 +6785,19 @@ static int b43_txfifo_init_ht(struct b43_wldev *dev)
 	int i;
 
 	dev->txfifo_blocks = NULL;
-	if (!b43_bus_is_bcma(dev->dev) || dev->use_pio)
+	if (dev->use_pio)
 		return 0;
-	if (b43_nphy_ht_enabled(dev) && dev->dev->core_rev == 17)
+	if (!b43_bus_is_bcma(dev->dev) && dev->phy.type != B43_PHYTYPE_LP)
+		return 0;
+#ifdef CONFIG_B43_NEXT_SSB
+	/* The checks below read the 64-bit DMA engines */
+	if (dev->dev->bus_type == B43_BUS_SSB &&
+	    !(ssbn_read32(dev->dev->sdev, SSBN_TMSHIGH) & SSBN_TMSHIGH_DMA64))
+		return 0;
+#endif
+	if (dev->phy.type == B43_PHYTYPE_LP)
+		blocks = b43_txfifo_blocks_lp;
+	else if (b43_nphy_ht_enabled(dev) && dev->dev->core_rev == 17)
 		blocks = b43_txfifo_blocks_rev17;
 	else if (b43_nphy_ht_enabled(dev))
 		blocks = b43_txfifo_blocks_nphy;
@@ -6831,7 +6846,8 @@ static int b43_txfifo_init_ht(struct b43_wldev *dev)
 		b43_write16(dev, B43_MMIO_XMTFIFOCMD, i << 8);
 		valid &= b43_read16(dev, B43_MMIO_XMTFIFOCMD) == (i << 8);
 		old_definition[i][0] = b43_read16(dev, B43_MMIO_XMTFIFODEF);
-		old_definition[i][1] = b43_read16(dev, B43_MMIO_XMTFIFODEF1);
+		old_definition[i][1] = dev->dev->core_rev >= 16 ?
+			b43_read16(dev, B43_MMIO_XMTFIFODEF1) : 0;
 	}
 	for (i = 0; i < 4; i++)
 		old_sizes[i] = b43_shm_read16(dev, B43_SHM_SHARED,
