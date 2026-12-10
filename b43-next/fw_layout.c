@@ -128,6 +128,26 @@ static const struct b43_fw_range b43_fw_revs_ucode24_lcn[] = {
 			 .shm = &b43_shm_layout_lcn_832 } },
 };
 
+/*
+ * dfq_valid: wl writes it once the microcode is up, 5.60.120.19 with 598.317
+ * and 6.30.223.271 with 832.110 (mmio-attach, the HP 550); without it 832.110
+ * and 832.127 leave the TX FIFOs alone on b43-tools' virtual chip (ucode15
+ * at 0x01A4 tests it).
+ */
+static const struct b43_fw_range b43_fw_revs_ucode15[] = {
+	{ 0, 350, { B43_FW_PRE_AC, .hdr = &b43_hdr_351,
+		      .deprecated = true } },
+	{ 351, 409, { B43_FW_PRE_AC, .hdr = &b43_hdr_351,
+		      .new_kidx_api = true, .deprecated = true } },
+	{ 410, 507, { B43_FW_PRE_AC, .hdr = &b43_hdr_410,
+		      .new_kidx_api = true } },
+	{ 508, 597, { B43_FW_PRE_AC, .hdr = &b43_hdr_410,
+		      .new_kidx_api = true, .g_chanid_number = true } },
+	{ 598, 0xffff, { B43_FW_PRE_AC, .hdr = &b43_hdr_598,
+			 .new_kidx_api = true, .g_chanid_number = true,
+			 .dfq_valid = true } },
+};
+
 /* edcrs: firmware 784.2 uploads slower with it. */
 static const struct b43_fw_range b43_fw_revs_ucode30_mimo[] = {
 	{ 0, 350, { B43_FW_PRE_AC, .hdr = &b43_hdr_351,
@@ -208,7 +228,7 @@ B43_FW_FAMILY(ucode5, b43_fw_revs_pre_ac);
 B43_FW_FAMILY(ucode11, b43_fw_revs_pre_ac);
 B43_FW_FAMILY(ucode13, b43_fw_revs_pre_ac);
 B43_FW_FAMILY(ucode14, b43_fw_revs_pre_ac);
-B43_FW_FAMILY(ucode15, b43_fw_revs_pre_ac);
+B43_FW_FAMILY(ucode15, b43_fw_revs_ucode15);
 B43_FW_FAMILY(ucode16_lp, b43_fw_revs_pre_ac);
 B43_FW_FAMILY(ucode16_mimo, b43_fw_revs_pre_ac);
 B43_FW_FAMILY(ucode22_mimo, b43_fw_revs_pre_ac);
