@@ -147,6 +147,21 @@ gain-cal writes on table `0x0c` recur about 55 times on 7.14.43, once per step
 on the D6220), so an agcombo capture is compared as it is, with
 `gates.sh --board agcombo`.
 
+## Frame bursting
+
+`frameburst=1` is wl's frame bursting (`wl frameburst`, WLC_SET_FAKEFRAG),
+off by default as there. wl 6.30.223.271 has no other part of Broadcom's
+Afterburner: no `afterburner` iovar, `abminrate` answers EOPNOTSUPP, and
+the board flag 0x0200 changes none of its writes (b43-tools' pmap on the
+HP 550's BCM4312). Associated to the AP of b43-tools' virtual chip, wl sets
+`B43_TXH_MAC_FRAMEBURST` on its data frames but the null ones, and in a WMM
+BSS only in the access categories whose TXOP limit is 0; that bit is all
+it changes, header or shared memory. The microcode (ucode15 at 0x027E and
+0x052E) then sends the FIFO's next frame a SIFS after the ACK, up to
+MAXBFRAMES frames within MBURST_TXOP microseconds, the cells wl writes at
+every core init. b43 sets the bit on the same frames, not on A-MPDU
+members, on cores from 15 on with the pre-AC TX header.
+
 ## What may be observed
 
 Allowed: hooking the stock driver's hardware I/O accessors (PHY, radio, MMIO,
