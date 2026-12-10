@@ -101,25 +101,18 @@ Check: the value wl writes to 0x4FB on 2 GHz, where the table's PA gain is
 
 ### 2063 PLL words
 
-Changed, to confirm: the words follow Radio/2063ChannelTune and agree with a
-separate implementation of it.
+The words are wl's on a virtual rev2 with a 20 MHz crystal (vboard.sh
+rev2, channels 1-11 of a scan), the count one less than rounded and the
+charge pump's offset rounded up. Open:
 
-Check: radio 0x7B-0x7E, 0x70-0x73, 0x68, 0x69 after a tune. For a 26 MHz
-crystal on channel 1 the specs give 0x7B = `0x09`, 0x7C low three bits 5,
-0x7D bits 5-6 clear and low nibble 6, 0x7E = `0x57`, 0x70 low five bits 7,
-0x71 = `0xBB`, 0x72 = `0x13`, 0x73 = `0xB1`, 0x68 low six bits `0x30` with
-bit 6 clear, 0x69 low five bits 6 with bit 5 clear.
-
-Also open in the same function:
-
-- the count: the specs do not subtract 1, brcmsmac's 2064 tune does. 0x7E
-  one lower than above means it is subtracted.
-- radio 0x81 bit 0: the specs set and clear it with bit 1 (steps 78-79);
-  the code only handles bit 1.
-- radio 0x75 bit 1: the specs test `value1a > 45` on a Q16 value, always
-  true; the code tests `val1 == 45`, never true.
+- radio 0x81: wl writes it three times, b43 twice (bit 2, then bit 1 by
+  the crystal); the specs give bit 0 with bit 1. The virtual board reads 0
+  back, so the third write's bits are not known.
+- a crystal above 26 MHz, whose branches (`div` 2, 0x81 bit 1) no run has
+  taken.
 - the channel table has the 12 columns of the older driver; the updated
   specs have 15, other registers, and write PHY 0x4F0/0x4F1 in the tune.
+  wl writes the same 12 on channel 1.
 
 ### TX filter on the 2063
 
@@ -130,7 +123,19 @@ adjust for the 2062 only; the specs run both for either radio
 reached; the updated specs write PHY 0x448, 0x4EA, 0x4EB and a digital
 filter instead (TxFilterInit, step 4).
 
-Check: what wl writes after a 2063 tune.
+wl on a virtual rev2 (vboard.sh rev2), right after the 2063 tune: PHY 0x448
+bit 9 set, radio 0x55 `0x3F`, PHY 0x4EA and 0x4EB, radio 0x119 `0x0E`, 0x4EB
+`0x03`; then the TX I/Q-LO calibration of the next item. The board reads 0
+for every register the capture does not have, so the masks are not known.
+
+### rev2 calibrations
+
+wl on a virtual rev2 runs, after the tune, a TX I/Q-LO calibration (PHY
+0x43E, 0x503-0x509, radio 0x122) and two long phases on PHY 0x4D0-0x4DC
+and 0x4FA, about 5100 and 10900 operations, which b43 has none of: its rev2
+calibration is the PAPD's stub. They read registers the HP 550 never read,
+so the virtual board answers 0; a rev2 capture is needed for their values,
+vboard.sh rev2 for their order.
 
 ### Calibrations applied again at an up
 

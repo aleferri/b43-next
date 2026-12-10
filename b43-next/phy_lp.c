@@ -2948,7 +2948,8 @@ static int lpphy_b2063_tune(struct b43_wldev *dev,
 
 	count = lpphy_qdiv_roundup(val3, val2 * 16, 16);
 	count *= (timeout + 1) * (timeoutref + 1);
-	count = ((count >> 15) + 1) >> 1;
+	/* wl's count is one less than the rounded one (vboard.sh rev2) */
+	count = (((count >> 15) + 1) >> 1) - 1;
 	b43_radio_maskset(dev, B2063_PLL_JTAG_PLL_VCO_CALIB7,
 			  0xF0, (count >> 8) & 0xF);
 	b43_radio_write(dev, B2063_PLL_JTAG_PLL_VCO_CALIB8, count & 0xFF);
@@ -2992,10 +2993,11 @@ static int lpphy_b2063_tune(struct b43_wldev *dev,
 	tmp4 *= (tmp5 + 8) * (scale + 1);
 	tmp6 = tmp4 > (150 << 16);
 	offset = tmp4 / (6 * (tmp6 + 1)) - (2 << 16);
+	/* wl rounds the current offset up (vboard.sh rev2, channels 1-11) */
 	if (offset < 0)
 		offset = 0;
 	else
-		offset = (((offset + 19) >> 15) + 1) >> 1;
+		offset = (offset + 0xFFFF) >> 16;
 
 	b43_radio_maskset(dev, B2063_PLL_JTAG_PLL_CP3, 0xFFE0, offset & 0x1F);
 	b43_radio_maskset(dev, B2063_PLL_JTAG_PLL_CP3, 0xFFDF, tmp6 << 5);
@@ -3086,12 +3088,19 @@ static int b43_lpphy_op_init(struct b43_wldev *dev)
 		lpphy->init_tail = LPPHY_INIT_RESTORE;
 		return 0;
 	}
-	err = b43_lpphy_op_switch_channel(dev, 7);
-	if (err) {
-		b43dbg(dev->wl, "Switch to channel 7 failed, error = %d.\n",
-		       err);
+	/*
+	 * The rev0/1 RC calibration's loopback wants channel 7; wl on rev2
+	 * calibrates the RC through the radio and tunes once, after it
+	 * (vboard.sh rev2).
+	 */
+	if (dev->phy.rev < 2) {
+		err = b43_lpphy_op_switch_channel(dev, 7);
+		if (err) {
+			b43dbg(dev->wl, "Switch to channel 7 failed, error = %d.\n",
+			       err);
+		}
+		lpphy_calibration(dev);
 	}
-	lpphy_calibration(dev);
 	lpphy_calibrate_rc(dev);
 	err = b43_lpphy_op_switch_channel(dev, dev->phy.channel);
 	if (err) {
