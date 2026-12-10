@@ -186,6 +186,18 @@ reproduces. Without evidence:
 
 Check: a rev0 or rev2 capture, and the periodic calibration after 60 s.
 
+### TX antenna and host flags 1
+
+wl puts antenna 0 in its TX headers' PHY control (`B43_TXH_PHY_ANT0`) on
+the HP 550, which has two antennas on 2 GHz (`aa2g` 3), and writes HOSTF1
+0x0100 alone: no ANTDIVHW, and no BTCOEX though the board has
+BTCOEXIST (the capture's attach; wl 6.30.223.271 and 5.60.120.19
+associated on the virtual HP 550). b43 sends with ANT01AUTO, sets BTCOEX
+and turns ANTDIVHW on and off as it runs.
+
+Check: wl's TX headers and HOSTF1 on a board with one antenna and on one
+without BTCOEXIST.
+
 ## Hunches
 
 Noticed while reading, with nothing to weigh them against: no spec page read,
