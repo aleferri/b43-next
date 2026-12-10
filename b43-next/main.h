@@ -28,6 +28,7 @@
 
 extern int b43_modparam_verbose;
 extern int b43_modparam_frameburst;
+extern int b43_modparam_afterburner;
 
 /* Logmessage verbosity levels. Update the b43_modparam_verbose helptext, if
  * you add or remove levels. */

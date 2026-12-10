@@ -760,7 +760,7 @@ struct b43_txhdr_ctl {
 };
 
 static void b43_txhdr_ctl_get(struct b43_wldev *dev,
-			      struct ieee80211_tx_info *info,
+			      struct ieee80211_tx_info *info, bool afterburner,
 			      struct b43_txhdr_ctl *c)
 {
 	struct ieee80211_tx_rate *rates = info->control.rates;
@@ -775,7 +775,8 @@ static void b43_txhdr_ctl_get(struct b43_wldev *dev,
 	 * in the tx status easier. need the actual retry limit to
 	 * detect whether the fallback rate was used.
 	 */
-	c->long_frame = (rates[0].flags & IEEE80211_TX_RC_USE_RTS_CTS) ||
+	c->long_frame = afterburner ||
+			(rates[0].flags & IEEE80211_TX_RC_USE_RTS_CTS) ||
 			(rates[0].count <=
 			 dev->wl->hw->conf.long_frame_max_tx_count);
 	if (c->long_frame)
@@ -783,8 +784,10 @@ static void b43_txhdr_ctl_get(struct b43_wldev *dev,
 	else
 		rates[0].count = B43_SHORT_FALLBACK_LIMIT;
 
-	c->cts = rates[0].flags & IEEE80211_TX_RC_USE_CTS_PROTECT;
-	c->rts = !c->cts && (rates[0].flags & IEEE80211_TX_RC_USE_RTS_CTS);
+	c->cts = !afterburner &&
+		 (rates[0].flags & IEEE80211_TX_RC_USE_CTS_PROTECT);
+	c->rts = afterburner ||
+		 (!c->cts && (rates[0].flags & IEEE80211_TX_RC_USE_RTS_CTS));
 	c->rts_rate = B43_CCK_RATE_1MB;
 	if (c->rts || c->cts) {
 		rts_cts_rate = ieee80211_get_rts_cts_rate(dev->wl->hw, info);
@@ -1158,7 +1161,7 @@ static int b43_generate_txhdr_ac(struct b43_wldev *dev, u8 *_txhdr,
 	BUILD_BUG_ON(sizeof(struct b43_txhdr_ac) != 128);
 	BUILD_BUG_ON(B43_TXH_AC_RATES > IEEE80211_TX_MAX_RATES);
 
-	b43_txhdr_ctl_get(dev, info, &ctl);
+	b43_txhdr_ctl_get(dev, info, false, &ctl);
 
 	if (key)
 		len += key->icv_len;
@@ -1279,6 +1282,26 @@ static bool b43_tx_frameburst(struct b43_wldev *dev, struct sk_buff *skb,
 	       !dev->wl->qos_params[queue].p.txop;
 }
 
+/*
+ * Afterburner's frames (b43_afterburner_set()): wl 5.60.120.19 sends its
+ * data frames, broadcast ones to the AP included, with an RTS, frame
+ * bursting, the long retry limit and a duration of 0 in their header. The
+ * RTS goes at the frame's rates, with the Order bit and a duration of 0,
+ * its fallback with its duration.
+ */
+static bool b43_tx_afterburner(struct b43_wldev *dev, struct sk_buff *skb,
+			       struct ieee80211_tx_info *info,
+			       const struct b43_txhdr_ampdu *ampdu)
+{
+	const struct ieee80211_hdr *hdr = (const struct ieee80211_hdr *)skb->data;
+
+	return dev->wl->afterburner && !ampdu &&
+	       !(info->flags & IEEE80211_TX_CTL_NO_ACK) &&
+	       ieee80211_is_data(hdr->frame_control) &&
+	       !ieee80211_is_nullfunc(hdr->frame_control) &&
+	       !ieee80211_is_qos_nullfunc(hdr->frame_control);
+}
+
 static int b43_generate_txhdr_fw4(struct b43_wldev *dev,
 				  u8 *_txhdr,
 				  struct sk_buff *skb_frag,
@@ -1314,11 +1337,12 @@ static int b43_generate_txhdr_fw4(struct b43_wldev *dev,
 			      phy->type == B43_PHYTYPE_LCN40);
 	u8 extra_ft = 0;
 	struct b43_txhdr_ctl c;
+	bool ab = b43_tx_afterburner(dev, skb_frag, info, ampdu);
 
 	/* Only the first A-MPDU member's protection precedes the PPDU. */
 	if (protect)
 		b43_tx_ht_protect(dev, info);
-	b43_txhdr_ctl_get(dev, info, &c);
+	b43_txhdr_ctl_get(dev, info, ab, &c);
 
 	memset(txhdr, 0, sizeof(*txhdr));
 
@@ -1422,6 +1446,8 @@ static int b43_generate_txhdr_fw4(struct b43_wldev *dev,
 		txhdr->dur_fb = cpu_to_le16(c.ack ?
 			b43_tx_nav(dev, info, &fb, next_len, ampdu) : 0);
 	}
+	if (ab)
+		wlhdr->duration_id = 0;
 	/* The first header describes the whole A-MPDU PPDU. Continuation
 	 * PLCP and mixed-mode lengths stay individual. */
 	ppdu_len = ampdu && ampdu->first ? ampdu->len : plcp_fragment_len;
@@ -1519,7 +1545,7 @@ static int b43_generate_txhdr_fw4(struct b43_wldev *dev,
 		mac_ctl |= B43_TXH_MAC_LONGFRAME;
 	if (fb.short_preamble)
 		mac_ctl |= B43_TXH_MAC_FB_SHORTPRMBL;
-	if (b43_tx_frameburst(dev, skb_frag, info, ampdu))
+	if (ab || b43_tx_frameburst(dev, skb_frag, info, ampdu))
 		mac_ctl |= B43_TXH_MAC_FRAMEBURST;
 
 	/* Generate the RTS or CTS-to-self frame */
@@ -1529,8 +1555,11 @@ static int b43_generate_txhdr_fw4(struct b43_wldev *dev,
 		struct b43_tx_rate rts, rts_fb;
 		struct b43_plcp_hdr6 *plcp;
 
-		/* mac80211 selects no protection rate for MCS frames. */
-		if (ht) {
+		if (ab) {
+			rts = r;
+			rts_fb = fb;
+		} else if (ht) {
+			/* mac80211 selects no protection rate for MCS frames. */
 			b43_tx_rate_bss(&rts, b43_tx_response_rate(dev, info,
 								   &r, true),
 					vif);
@@ -1594,6 +1623,10 @@ static int b43_generate_txhdr_fw4(struct b43_wldev *dev,
 
 		hdr = b43_txhdr_at(txhdr, fh->tx_rts_frame);
 		txhdr->rts_dur_fb = hdr->duration_id;
+		if (ab) {
+			hdr->frame_control |= cpu_to_le16(IEEE80211_FCTL_ORDER);
+			hdr->duration_id = 0;
+		}
 		if (ht) {
 			/* The HT RTS/CTS frames above carry no duration yet. */
 			unsigned int sifs = phy->gmode ? 10 : 16;
