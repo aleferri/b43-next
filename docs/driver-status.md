@@ -162,6 +162,32 @@ MAXBFRAMES frames within MBURST_TXOP microseconds, the cells wl writes at
 every core init. b43 sets the bit on the same frames, not on A-MPDU
 members, on cores from 15 on with the pre-AC TX header.
 
+## Afterburner
+
+`afterburner=1`, or `-1` when the AP asks for it, is wl's Afterburner
+(`wl afterburner_override`) as the Linksys E1200's wl 5.60.120.19 drives the
+HP 550's BCM4312 on b43-tools' `bcm4704` machine (the E1200's own kernel on
+a virtual BCM4704, the virtual chip behind its PCI core), associated to the
+virtual chip's AP. wl takes it only on a board with the Afterburner
+boardflag (0x0200; without it the iovar is unsupported). With 1 it turns it
+on at its up; with -1 at the association, when the AP's Broadcom element
+(OUI 00:10:18, type 2) has the capability and the request in its flags
+(0x01 and 0x02: the capability alone leaves it off). On, it writes HOSTF1
+bit 15 and MAXBFRAMES 16 and ANTSWAP 5 (8 and 10 otherwise), and sends its
+data frames, broadcast ones to the AP included, with SENDRTS, LONGFRAME and
+FRAMEBURST, a duration of 0 in their header, and the RTS at the frame's own
+rate and fallback, its frame control 0x80B4 (the Order bit) and its
+duration 0, the fallback's as usual. Nothing else changes, register or
+shared memory. Its own Broadcom element, in its probe, authentication and
+association requests, has the flags 0x10 off, 0x11 with -1 and 0x13 with 1;
+b43's requests, mac80211's, have none.
+
+b43 does the same on the LP-PHY, as a station: on the virtual chip what
+Afterburner changes in its headers and shared memory matches wl. There the
+microcode sends the RTS
+before one data frame in a few and spaces the frames as without
+Afterburner. Only the LP-PHY is mapped.
+
 ## What may be observed
 
 Allowed: hooking the stock driver's hardware I/O accessors (PHY, radio, MMIO,
