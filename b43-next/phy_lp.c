@@ -692,6 +692,11 @@ static const struct lpphy_stx_table_entry lpphy_stx_table[] = {
 	{ .phy_offset = 4, .phy_shift = 6, .rf_addr = 0x45, .rf_shift = 1, .mask = 0x01, },
 	{ .phy_offset = 2, .phy_shift = 7, .rf_addr = 0x40, .rf_shift = 4, .mask = 0x0f, },
 	{ .phy_offset = 2, .phy_shift = 11, .rf_addr = 0x40, .rf_shift = 0, .mask = 0x0f, },
+	/* wl's, from radio reads changed on a virtual rev2 (vboard.sh) */
+	{ .phy_offset = 1, .phy_shift = 14, .rf_addr = 0x3c, .rf_shift = 2, .mask = 0x03, },
+	{ .phy_offset = 2, .phy_shift = 0, .rf_addr = 0x3c, .rf_shift = 0, .mask = 0x07, },
+	{ .phy_offset = 2, .phy_shift = 3, .rf_addr = 0x3c, .rf_shift = 0, .mask = 0x07, },
+	{ .phy_offset = 0, .phy_shift = 0, .rf_addr = 0x52, .rf_shift = 0, .mask = 0x0f, },
 };
 
 static void lpphy_sync_stx(struct b43_wldev *dev)
@@ -700,6 +705,12 @@ static void lpphy_sync_stx(struct b43_wldev *dev)
 	unsigned int i;
 	u16 tmp;
 
+	/* As wl, around the copy (vboard.sh rev2) */
+	b43_radio_set(dev, B2063_COMM4, 0xF8);
+	b43_radio_write(dev, B2063_COMM5, 0xFF);
+	b43_radio_write(dev, B2063_COMM6, 0xFF);
+	b43_radio_write(dev, B2063_COMM7, 0xFF);
+	b43_radio_set(dev, B2063_COMM8, 0x07);
 	for (i = 0; i < ARRAY_SIZE(lpphy_stx_table); i++) {
 		e = &lpphy_stx_table[i];
 		tmp = (b43_radio_read(dev, e->rf_addr) >> e->rf_shift) & e->mask;
@@ -707,6 +718,11 @@ static void lpphy_sync_stx(struct b43_wldev *dev)
 				~(e->mask << e->phy_shift),
 				tmp << e->phy_shift);
 	}
+	b43_radio_mask(dev, B2063_COMM4, 0x07);
+	b43_radio_write(dev, B2063_COMM5, 0);
+	b43_radio_write(dev, B2063_COMM6, 0);
+	b43_radio_write(dev, B2063_COMM7, 0);
+	b43_radio_mask(dev, B2063_COMM8, 0xF8);
 }
 
 static void lpphy_radio_init(struct b43_wldev *dev)

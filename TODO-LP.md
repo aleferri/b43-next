@@ -56,14 +56,6 @@ Check: radio 0x4F (north) on the BCM4312 tuned to 14. The capture has
 channels 1-11 only, where wl adds the 5: `rc_cap` 0x89 gives TX_CTL_A
 0x89.
 
-### Start of the rev2 TX RC calibration
-
-Changed, to confirm, against the letter of the specs: the TX half writes its
-`0x7D` to radio 0x5A as the RX half does (step 10), not to 0x52 (RCCalRev2,
-step 21).
-
-Check: which radio register gets `0x7D` after the second 0x5D/0x5E pair.
-
 ### Hardware TX power control
 
 On boards without NOPA, as wl on the BCM4312 (the specs' TXPwrCtrlInit
@@ -128,18 +120,6 @@ Also open in the same function:
   true; the code tests `val1 == 45`, never true.
 - the channel table has the 12 columns of the older driver; the updated
   specs have 15, other registers, and write PHY 0x4F0/0x4F1 in the tune.
-
-### Field mask in `lpphy_sync_stx()`
-
-Changed, to confirm: only the field is copied. The specs OR the whole
-shifted register in; wl's `mod_phy_reg()` cuts the value to the mask.
-
-Check: PHY 0x4F2-0x4F8 after the 2063 init, against the radio registers
-0x3D-0x52 read in the same capture.
-
-Missing: the specs put writes of `0xFF` to radio 0x04-0x08 before the loop
-and clear them after (SYNCHSTX, steps 1-5 and 7-11); the masks given there do
-not agree with each other. The capture shows the real ones.
 
 ### TX filter on the 2063
 
