@@ -2467,8 +2467,8 @@ static void lpphy_calibration(struct b43_wldev *dev)
 	}
 	if (dev->phy.rev >= 2)
 		lpphy_restore_dig_flt_state(dev);
-	/* wl on rev1 sets the table's compensation and measures none */
-	if (dev->phy.rev == 1)
+	/* wl on rev0/1 sets the table's compensation and measures none */
+	if (dev->phy.rev < 2)
 		lpphy_set_rx_iq_comp(dev);
 	else
 		lpphy_rx_iq_cal(dev, true, true, false, false, NULL);
