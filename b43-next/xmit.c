@@ -1228,6 +1228,34 @@ static int b43_generate_txhdr_ac(struct b43_wldev *dev, u8 *_txhdr,
 	return 0;
 }
 
+/*
+ * Frame bursting, wl's frameburst: after the ACK of a frame with the bit the
+ * microcode sends the next one of its FIFO a SIFS later, without a backoff,
+ * up to MAXBFRAMES frames within MBURST_TXOP us (ucode15 at 0x027E and
+ * 0x052E). wl 6.30.223.271 sets it, with frameburst on, on its data frames
+ * but the null ones, and in a WMM BSS only in the access categories without
+ * a TXOP limit, which burst by their TXOP (b43-tools' virtual BCM4312,
+ * associated to an AP of its own). The microcode read is arch15's: the
+ * cores from 15 on.
+ */
+static bool b43_tx_frameburst(struct b43_wldev *dev, struct sk_buff *skb,
+			      struct ieee80211_tx_info *info,
+			      const struct b43_txhdr_ampdu *ampdu)
+{
+	const struct ieee80211_hdr *hdr = (const struct ieee80211_hdr *)skb->data;
+	unsigned int queue = skb_get_queue_mapping(skb);
+
+	if (!b43_modparam_frameburst || dev->dev->core_rev < 15 || ampdu ||
+	    (info->flags & IEEE80211_TX_CTL_NO_ACK))
+		return false;
+	if (!ieee80211_is_data(hdr->frame_control) ||
+	    ieee80211_is_nullfunc(hdr->frame_control) ||
+	    ieee80211_is_qos_nullfunc(hdr->frame_control))
+		return false;
+	return queue < ARRAY_SIZE(dev->wl->qos_params) &&
+	       !dev->wl->qos_params[queue].p.txop;
+}
+
 static int b43_generate_txhdr_fw4(struct b43_wldev *dev,
 				  u8 *_txhdr,
 				  struct sk_buff *skb_frag,
@@ -1468,6 +1496,8 @@ static int b43_generate_txhdr_fw4(struct b43_wldev *dev,
 		mac_ctl |= B43_TXH_MAC_LONGFRAME;
 	if (fb.short_preamble)
 		mac_ctl |= B43_TXH_MAC_FB_SHORTPRMBL;
+	if (b43_tx_frameburst(dev, skb_frag, info, ampdu))
+		mac_ctl |= B43_TXH_MAC_FRAMEBURST;
 
 	/* Generate the RTS or CTS-to-self frame */
 	if (protect && (c.rts || c.cts)) {

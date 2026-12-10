@@ -121,6 +121,14 @@ static int modparam_hwtkip;
 module_param_named(hwtkip, modparam_hwtkip, int, 0444);
 MODULE_PARM_DESC(hwtkip, "Enable hardware tkip.");
 
+/*
+ * Frame bursting, the stock driver's frameburst (b43_tx_frameburst()). Off
+ * by default, as there.
+ */
+int b43_modparam_frameburst;
+module_param_named(frameburst, b43_modparam_frameburst, int, 0444);
+MODULE_PARM_DESC(frameburst, "Frame bursting, as wl's frameburst (default off)");
+
 static int modparam_qos = 1;
 module_param_named(qos, modparam_qos, int, 0444);
 MODULE_PARM_DESC(qos, "Enable QOS support (default on)");
