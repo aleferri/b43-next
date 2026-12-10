@@ -1209,6 +1209,8 @@ struct b43_wl {
 	int if_type;
 	/* Is the card operating in AP, STA or IBSS mode? */
 	bool operating;
+	/* Afterburner is on with the BSS we are associated to */
+	bool afterburner;
 	/* filter flags */
 	unsigned int filter_flags;
 	/* Stats about the wireless interface */

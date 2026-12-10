@@ -129,6 +129,11 @@ int b43_modparam_frameburst;
 module_param_named(frameburst, b43_modparam_frameburst, int, 0444);
 MODULE_PARM_DESC(frameburst, "Frame bursting, as wl's frameburst (default off)");
 
+/* Afterburner, the stock driver's afterburner_override (b43_afterburner_wanted()) */
+int b43_modparam_afterburner;
+module_param_named(afterburner, b43_modparam_afterburner, int, 0444);
+MODULE_PARM_DESC(afterburner, "Afterburner: 1 on, -1 when the AP asks for it, 0 off (default)");
+
 static int modparam_qos = 1;
 module_param_named(qos, modparam_qos, int, 0444);
 MODULE_PARM_DESC(qos, "Enable QOS support (default on)");
@@ -5845,6 +5850,74 @@ static void b43_basic_rates_init(struct b43_wldev *dev)
 	b43_update_basic_rates(dev, brates);
 }
 
+#define B43_BRCM_OUI		0x001018
+#define B43_BRCM_IE_VER		2
+#define B43_BRF_ABCAP		0x01
+#define B43_BRF_ABRQRD		0x02
+
+/*
+ * Afterburner, as the Linksys E1200's wl 5.60.120.19 drives the BCM4312
+ * (b43-tools' virtual HP 550 on its bcm4704 machine, associated to an AP of
+ * its own): a station on a board with the Afterburner boardflag turns it on
+ * with afterburner_override 1 at its up, with -1 at the association when
+ * the AP's Broadcom element has the capability and the request (BRF_ABCAP |
+ * BRF_ABRQRD). wl's own element in its probe and association requests
+ * announces the capability, with 1 the request too; b43's, built by
+ * mac80211, carry none. Mapped on the LP-PHY only.
+ */
+static bool b43_afterburner_wanted(struct b43_wldev *dev,
+				   struct ieee80211_vif *vif,
+				   struct ieee80211_bss_conf *conf)
+{
+	const struct cfg80211_bss_ies *ies;
+	const struct element *el;
+	bool asked;
+
+	if (!b43_modparam_afterburner || dev->phy.type != B43_PHYTYPE_LP ||
+	    !(dev->dev->bus_sprom->boardflags_lo & B43_BFL_AFTERBURNER) ||
+	    vif->type != NL80211_IFTYPE_STATION)
+		return false;
+	if (b43_modparam_afterburner > 0)
+		return true;
+	if (!vif->cfg.assoc || !conf->bss)
+		return false;
+
+	rcu_read_lock();
+	ies = rcu_dereference(conf->bss->ies);
+	el = cfg80211_find_vendor_elem(B43_BRCM_OUI, B43_BRCM_IE_VER,
+				       ies->data, ies->len);
+	asked = el && el->datalen >= 6 &&
+		(el->data[5] & (B43_BRF_ABCAP | B43_BRF_ABRQRD)) ==
+		(B43_BRF_ABCAP | B43_BRF_ABRQRD);
+	rcu_read_unlock();
+	return asked;
+}
+
+/*
+ * On, the host flag and the burst size and antenna count 16 and 5, for the
+ * 8 and 10 of b43_wireless_core_init(); the data frames go as
+ * b43_tx_afterburner() says.
+ */
+static void b43_afterburner_write(struct b43_wldev *dev)
+{
+	bool on = dev->wl->afterburner;
+	u64 hf = b43_hf_read(dev);
+
+	b43_hf_write(dev, on ? hf | B43_HF_AFTERBURNER :
+			       hf & ~B43_HF_AFTERBURNER);
+	b43_shm_write16(dev, B43_SHM_SHARED, B43_SHM_SH_MAXBFRAMES, on ? 16 : 8);
+	b43_shm_write16(dev, B43_SHM_SHARED, B43_SHM_SH_ANTSWAP,
+			on ? 5 : 0x000a);
+}
+
+static void b43_afterburner_set(struct b43_wldev *dev, bool on)
+{
+	if (dev->wl->afterburner == on)
+		return;
+	dev->wl->afterburner = on;
+	b43_afterburner_write(dev);
+}
+
 static void b43_op_bss_info_changed(struct ieee80211_hw *hw,
 				    struct ieee80211_vif *vif,
 				    struct ieee80211_bss_conf *conf,
@@ -5905,6 +5978,8 @@ static void b43_op_bss_info_changed(struct ieee80211_hw *hw,
 		b43_update_basic_rates(dev, conf->basic_rates);
 	if (changed & (BSS_CHANGED_BASIC_RATES | BSS_CHANGED_ASSOC))
 		b43_update_cck_rx(dev, NULL, false);
+	if (changed & BSS_CHANGED_ASSOC)
+		b43_afterburner_set(dev, b43_afterburner_wanted(dev, vif, conf));
 
 	if (changed & BSS_CHANGED_ERP_SLOT) {
 		if (conf->use_short_slot)
@@ -7055,6 +7130,8 @@ static int b43_wireless_core_init(struct b43_wldev *dev)
 	if (phy->type == B43_PHYTYPE_LP)
 		b43_shm_write16(dev, B43_SHM_SHARED,
 				B43_SHM_SH_MBURST_TXOP, 0x2710);
+	if (dev->wl->afterburner)
+		b43_afterburner_write(dev);
 	/* The AC-PHY scans them in b43_phy_ac_op_switch_channel() */
 	if (phy->type == B43_PHYTYPE_LCN)
 		b43_rate_dirmap_read(dev);
@@ -7348,6 +7425,7 @@ static void b43_op_remove_interface(struct ieee80211_hw *hw,
 	}
 	wl->vif = NULL;
 	wl->ps_enabled = false;
+	b43_afterburner_set(dev, false);
 
 	wl->operating = false;
 
