@@ -239,14 +239,23 @@ void b43err_restart(struct b43_wl *w, const char *fmt, ...) { lp_log(fmt); }
 void b43warn(struct b43_wl *w, const char *fmt, ...) { lp_log(fmt); }
 /* b43's debug messages are not errors: they are not counted */
 void b43dbg(struct b43_wl *w, const char *fmt, ...) { }
-void __const_udelay(unsigned long xloops) { }
-void __udelay(unsigned long usecs) { }
-void msleep(unsigned int msecs) { }
+/*
+ * The time b43 waits passes on a clock of the harness, so that a poll the
+ * reads do not end, past the window, times out as on hardware.
+ */
+static ktime_t now;
+/* udelay() of a constant: usecs * 0x10C7 (arch/x86/include/asm/delay.h) */
+void __const_udelay(unsigned long xloops) { now += xloops / 0x10C7 * NSEC_PER_USEC; }
+void __udelay(unsigned long usecs) { now += usecs * NSEC_PER_USEC; }
+void msleep(unsigned int msecs) { now += msecs * NSEC_PER_MSEC; }
 void usleep_range_state(unsigned long min, unsigned long max,
-			unsigned int state) { }
+			unsigned int state)
+{
+	now += min * NSEC_PER_USEC;
+}
 unsigned long volatile jiffies;
 /* read_poll_timeout() */
-ktime_t ktime_get(void) { return 0; }
+ktime_t ktime_get(void) { return now; }
 int __cond_resched(void) { return 0; }
 long __static_call_return0(void) { return 0; }
 DEFINE_STATIC_CALL_RET0(might_resched, __cond_resched);
