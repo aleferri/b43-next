@@ -162,6 +162,15 @@ calibrates at every init. pmap could change them, read in bulk, with
 
 Check: a capture whose LO offsets are positive in ei or eq, and a rev2 up.
 
+### Periodic calibration
+
+wl on the virtual HP 550 with MPC off (pmap's `MPC=0 WAIT=260`, the
+reads past the capture its last ones) calibrates every 123 s: a TX I/Q-LO
+recalibration (21 commands to PHY 0x451) and the RX compensation from the
+channel's table (PHY 0x49E twice), with no I/Q estimate (PHY 0x481) at
+all, as at the init. b43 has no periodic calibration:
+`b43_lpphy_op_pwork_15sec()` is empty.
+
 ### TX I/Q-LO calibration beyond the BCM4312
 
 `lpphy_tx_iqlo_cal()` follows wl's rev1 runs, whose coefficients it
