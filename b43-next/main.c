@@ -6996,7 +6996,8 @@ static int b43_wireless_core_init(struct b43_wldev *dev)
 	 * HOSTF5 bit 3 (mmio-attach). The burst size and the antenna count are
 	 * brcms_b_coreinit()'s; the BCM4313's wl writes them and RFATT as
 	 * well, and 0x003c, the A-MPDU watchdog, only with HT (as
-	 * b43_chip_init_mac() does). A cell the stock driver writes more than
+	 * b43_chip_init_mac() does); the BCM4312's (LP-PHY, mmio-attach) the
+	 * three of them and MBURST_TXOP. A cell the stock driver writes more than
 	 * once (host flags 4 and 5 gain bits as it goes) takes its final value:
 	 * the end state matches, not the order. The beacon TSF offset depends on
 	 * the mode, see b43_adjust_opmode(). HOSTF4 bit 5 turns on the
@@ -7012,18 +7013,21 @@ static int b43_wireless_core_init(struct b43_wldev *dev)
 	 * and so is HOSTF5 bit 15, with which the microcode keeps probe
 	 * requests for itself.
 	 */
-	if (dev->dev->core_rev >= 42 || phy->type == B43_PHYTYPE_LCN ||
-	    phy->type == B43_PHYTYPE_LCN40) {
+	if (dev->dev->core_rev >= 42 || phy->type == B43_PHYTYPE_LP ||
+	    phy->type == B43_PHYTYPE_LCN || phy->type == B43_PHYTYPE_LCN40) {
 		b43_shm_write16(dev, B43_SHM_SHARED,
 				B43_SHM_SH_MAXBFRAMES, 8);
 		b43_shm_write16(dev, B43_SHM_SHARED,
 				B43_SHM_SH_ANTSWAP, 0x000a);
-		if (phy->type != B43_PHYTYPE_LCN)
+		if (phy->type != B43_PHYTYPE_LP && phy->type != B43_PHYTYPE_LCN)
 			b43_shm_write16(dev, B43_SHM_SHARED,
 					B43_SHM_SH_DEFAULTIV, 0x000a);
 		b43_shm_write16(dev, B43_SHM_SHARED,
 				B43_SHM_SH_RFATT, 0x0480);
 	}
+	if (phy->type == B43_PHYTYPE_LP)
+		b43_shm_write16(dev, B43_SHM_SHARED,
+				B43_SHM_SH_MBURST_TXOP, 0x2710);
 	/* The AC-PHY scans them in b43_phy_ac_op_switch_channel() */
 	if (phy->type == B43_PHYTYPE_LCN)
 		b43_rate_dirmap_read(dev);
