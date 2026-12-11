@@ -732,6 +732,43 @@ static int bcmn_sprom_onchip_offset(struct bcmn_bus *bus)
 	return BCMN_CC_SPROM + (offset >> 3);
 }
 
+static int bcmn_sprom_archer_c2300_fallback(struct bcmn_bus *bus)
+{
+	if (!of_machine_is_compatible("tplink,archer-c2300-v1") ||
+	    bus->chipinfo.id != BCMN_CHIP_ID_BCM4360)
+		return -ENOENT;
+
+	memset(&bus->sprom, 0, sizeof(bus->sprom));
+	bus->sprom.revision = 11;
+	bus->sprom.femctrl = 3;
+	bus->sprom.boardflags3 = 0x04000005;
+	bus->sprom.txchain = 7;
+	bus->sprom.rxchain = 7;
+	bus->sprom.ant_available_bg = 7;
+	bus->sprom.epagain2g = 0;
+	bus->sprom.fem.ghz2.tssipos = 1;
+	bus->sprom.fem.ghz2.pdet_range = 14;
+	bus->sprom.tssifloor2g = 0x3ff;
+	bus->sprom.rpcal2g = 0xf2ff;
+	bus->sprom.mcsbw202gpo = 0xb9641100;
+	bus->sprom.mcsbw402gpo = 0xb9641100;
+	bus->sprom.core_pwr_info[0].maxp2ga = 106;
+	bus->sprom.core_pwr_info[0].pa2ga[0] = 0xff2c;
+	bus->sprom.core_pwr_info[0].pa2ga[1] = 0x1d5a;
+	bus->sprom.core_pwr_info[0].pa2ga[2] = 0xfc76;
+	bus->sprom.core_pwr_info[1].maxp2ga = 106;
+	bus->sprom.core_pwr_info[1].pa2ga[0] = 0xff23;
+	bus->sprom.core_pwr_info[1].pa2ga[1] = 0x1c00;
+	bus->sprom.core_pwr_info[1].pa2ga[2] = 0xfc94;
+	bus->sprom.core_pwr_info[2].maxp2ga = 106;
+	bus->sprom.core_pwr_info[2].pa2ga[0] = 0xff2f;
+	bus->sprom.core_pwr_info[2].pa2ga[1] = 0x1d73;
+	bus->sprom.core_pwr_info[2].pa2ga[2] = 0xfc78;
+	bcmn_info(bus, "Using built-in Archer C2300 v1 BCM4360 2.4GHz SPROM\n");
+
+	return 0;
+}
+
 int bcmn_sprom_get(struct bcmn_bus *bus)
 {
 	u16 offset = BCMN_CC_SPROM;
@@ -768,6 +805,8 @@ int bcmn_sprom_get(struct bcmn_bus *bus)
 			 * available for this device in some other storage.
 			 */
 			err = bcmn_fill_sprom_with_fallback(bus, &bus->sprom);
+		if (err)
+			err = bcmn_sprom_archer_c2300_fallback(bus);
 			return err;
 		}
 	}
@@ -799,6 +838,8 @@ int bcmn_sprom_get(struct bcmn_bus *bus)
 	if (err) {
 		bcmn_warn(bus, "Invalid SPROM read from the PCIe card, trying to use fallback SPROM\n");
 		err = bcmn_fill_sprom_with_fallback(bus, &bus->sprom);
+		if (err)
+			err = bcmn_sprom_archer_c2300_fallback(bus);
 	} else {
 		if (bus->sprom.revision == 11)
 			bcmn_sprom_extract_r11(bus, sprom);
