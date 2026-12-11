@@ -22,6 +22,7 @@
 
 */
 
+#include <linux/of_net.h>
 #include <linux/delay.h>
 #include <linux/init.h>
 #include <linux/module.h>
@@ -8448,13 +8449,45 @@ static void b43_reg_notifier(struct wiphy *wiphy,
 	WRITE_ONCE(wl->radar_region, region);
 }
 
+/*
+ * The card's MAC address from the device tree, when the board gives one:
+ * the PCIe device's node with a mac-address or an nvmem cell. Boards that
+ * keep their addresses in a board EEPROM do so (the Meraki MR26 and MR32),
+ * where the SPROM's are placeholders shared by every unit. 0 when found,
+ * -EPROBE_DEFER while the nvmem provider is not there yet.
+ */
+static int b43_dt_macaddr(struct b43_bus_dev *dev, u8 *mac)
+{
+	struct device_node *np;
+
+	if (!b43_bus_host_is_pci(dev) || !dev->dma_dev)
+		return -ENODEV;
+	np = dev->dma_dev->of_node;
+	if (!np)
+		return -ENODEV;
+	return of_get_mac_address(np, mac);
+}
+
 static struct b43_wl *b43_wireless_init(struct b43_bus_dev *dev)
 {
 	struct ssbn_sprom *sprom = dev->bus_sprom;
 	struct ieee80211_hw *hw;
 	struct b43_wl *wl;
 	char chip_name[6];
+	u8 dt_mac[ETH_ALEN];
+	const u8 *fac;
 	int queue_num;
+	int err;
+
+	err = b43_dt_macaddr(dev, dt_mac);
+	if (err == -EPROBE_DEFER)
+		return ERR_PTR(err);
+	if (!err)
+		fac = dt_mac;
+	else if (is_valid_ether_addr(sprom->et1mac))
+		fac = sprom->et1mac;
+	else
+		fac = sprom->il0mac;
 
 	hw = ieee80211_alloc_hw(sizeof(*wl), &b43_hw_ops);
 	if (!hw) {
@@ -8496,8 +8529,6 @@ static struct b43_wl *b43_wireless_init(struct b43_bus_dev *dev)
 		 * under Broadcom's driver. Userspace assigns the list to the
 		 * APs in order.
 		 */
-		const u8 *fac = is_valid_ether_addr(sprom->et1mac) ?
-				sprom->et1mac : sprom->il0mac;
 		unsigned int i;
 
 		ether_addr_copy(wl->mbss_addrs[0].addr, fac);
@@ -8512,10 +8543,8 @@ static struct b43_wl *b43_wireless_init(struct b43_bus_dev *dev)
 		SET_IEEE80211_PERM_ADDR(hw, wl->mbss_addrs[0].addr);
 		hw->wiphy->addresses = wl->mbss_addrs;
 		hw->wiphy->n_addresses = B43_MBSS_MAX;
-	} else if (is_valid_ether_addr(sprom->et1mac)) {
-		SET_IEEE80211_PERM_ADDR(hw, sprom->et1mac);
 	} else {
-		SET_IEEE80211_PERM_ADDR(hw, sprom->il0mac);
+		SET_IEEE80211_PERM_ADDR(hw, fac);
 	}
 
 	/* Initialize struct b43_wl */
