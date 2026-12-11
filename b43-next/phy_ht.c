@@ -1562,9 +1562,34 @@ static void b43_phy_ht_clip_thresholds(struct b43_wldev *dev)
 }
 
 /*
+ * The dB wl takes off each core's RX power at 2.4 GHz, as measured on its
+ * driver (b43-tools' Northstar board): half of the RX gain error in half dB,
+ * rxgainerr2ga0 for core 0 and that plus rxgainerr2ga1 or 2 for the others,
+ * plus 62 dB less the core's gain at its init gain code, rounded half away
+ * from zero. None when the three are -1, not programmed, and on the
+ * kernel's buses, which do not read them as wl does.
+ */
+static void b43_phy_ht_rx_pwr_corr_update(struct b43_wldev *dev,
+					  enum nl80211_band band,
+					  const int *gain)
+{
+	const s8 *err = dev->dev->bus_sprom->rxgainerr2ga;
+	struct b43_phy_ht *phy_ht = dev->phy.ht;
+	bool none = IS_ENABLED(CONFIG_B43_NEXT_KERNEL_BUS) ||
+		    band != NL80211_BAND_2GHZ ||
+		    (err[0] == -1 && err[1] == -1 && err[2] == -1);
+	int c;
+
+	for (c = 0; c < 3; c++)
+		phy_ht->rx_pwr_corr[c] = none ? 0 :
+			DIV_ROUND_CLOSEST(err[0] + (c ? err[c] : 0) +
+					  2 * (62 - gain[c]), 2);
+}
+
+/*
  * The gain control setup wl runs at the end of the channel setup, as its
- * captures show it on every 2.4 GHz channel at 20 and 40 MHz. The reads
- * are wl's; b43 has no use for their values yet.
+ * captures show it on every 2.4 GHz channel at 20 and 40 MHz. Its reads
+ * give each core's gain at the init gain code, in dB.
  */
 static void b43_phy_ht_gain_ctl_setup(struct b43_wldev *dev,
 				      struct ieee80211_channel *channel)
@@ -1587,9 +1612,11 @@ static void b43_phy_ht_gain_ctl_setup(struct b43_wldev *dev,
 	 */
 	static const u16 t25_off40[4] = { 0x6a, 0x5a, 0x4a, 0x7a };
 	enum b43_phy_ht_lna type = b43_phy_ht_lna_type(dev, channel->band);
+	const struct ssbn_sprom *sprom = dev->dev->bus_sprom;
 	struct b43_phy_ht *phy_ht = dev->phy.ht;
-	u16 buf[4];
-	int c, i;
+	int c, i, gain[3];
+	u16 code[3], sel;
+	s8 elna;
 
 	bool ghz5 = channel->band == NL80211_BAND_5GHZ;
 
@@ -1614,17 +1641,25 @@ static void b43_phy_ht_gain_ctl_setup(struct b43_wldev *dev,
 	else if (type != B43_PHY_HT_LNA_ELNA2)
 		b43_phy_ht_lna_setup_late(dev, type);
 
-	b43_httab_read_bulk(dev, B43_HTTAB16(7, 0x106), 3, buf);
-	for (i = 0; i < 3; i++) {
-		b43_httab_read(dev, B43_HTTAB16(0, 0x0a));
-		b43_httab_read(dev, B43_HTTAB16(0, 0x11));
-		b43_httab_read(dev, B43_HTTAB16(0, 0x23));
-		b43_phy_read(dev, 0x520);
+	b43_httab_read_bulk(dev, B43_HTTAB16(7, 0x106), 3, code);
+	for (c = 0; c < 3; c++) {
+		gain[c] = (s8)b43_httab_read(dev,
+				B43_HTTAB16(0, 0x08 + (code[c] & 0x3)));
+		gain[c] += (s8)b43_httab_read(dev,
+				B43_HTTAB16(0, 0x10 + (code[c] >> 2 & 0x3)));
+		gain[c] += (s8)b43_httab_read(dev,
+				B43_HTTAB16(0, 0x20 + (code[c] >> 4 & 0xf)));
+		gain[c] -= b43_phy_read(dev, 0x520) & 0x7f;
+		gain[c] += 3 * (code[c] >> 12) + 3 * (code[c] >> 8 & 0xf);
 	}
 	for (c = 0; c < 3; c++) {
-		b43_phy_read(dev, 0x410 + c * 0x40);
-		b43_httab_read(dev, B43_HTTAB16(b43_phy_ht_lna_tbl[c], 0x00));
+		sel = b43_phy_read(dev, 0x410 + c * 0x40) & 0x1;
+		elna = b43_httab_read(dev,
+				      B43_HTTAB16(b43_phy_ht_lna_tbl[c], sel));
+		if (!ghz5 && sprom->boardflags_lo & B43_BFL_EXTLNA)
+			gain[c] += elna;
 	}
+	b43_phy_ht_rx_pwr_corr_update(dev, channel->band, gain);
 
 	if (phy_ht->t25_set) {
 		b43_httab_write_few(dev, B43_HTTAB32(0x25, phy_ht->t25_off), 2,

@@ -811,6 +811,11 @@ int kstrtouint(const char *s, unsigned int base, unsigned int *res)
 	return kstrto(s, base, 0, 0xffffffffu, 0, res, 4);
 }
 
+int kstrtoint(const char *s, unsigned int base, int *res)
+{
+	return kstrto(s, base, -0x7fffffffLL - 1, 0x7fffffff, 1, res, 4);
+}
+
 char *strim(char *s)
 {
 	char *end = s + strlen(s);

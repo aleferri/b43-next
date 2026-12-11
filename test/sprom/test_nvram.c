@@ -114,6 +114,22 @@ static void check_antgain(const char *key, s8 got)
 	result(key, got == 4 * whole + (b >> 6), detail);
 }
 
+/* The value's low @bits, signed, as wl reads them; -1 when it is not there. */
+static void check_rxgainerr(const char *key, s8 got, int bits)
+{
+	const char *raw = nvram_backend_value(key);
+	char detail[80];
+	int want = -1;
+
+	if (raw) {
+		want = strtol(raw, NULL, 0) & ((1 << bits) - 1);
+		if (want >> (bits - 1))
+			want -= 1 << bits;
+	}
+	snprintf(detail, sizeof(detail), "got %d, nvram %d", got, want);
+	result(key, got == want, detail);
+}
+
 int main(int argc, char **argv)
 {
 	struct ssbn_sprom sprom;
@@ -188,7 +204,8 @@ int main(int argc, char **argv)
 	if (sprom.revision >= 8 && sprom.revision <= 10) {
 		printf("\n[ RX gain error ]\n");
 		for (c = 0; c < 3; c++)
-			CHECK(KEY("rxgainerr2ga%d", c), sprom.rxgainerr2ga[c]);
+			check_rxgainerr(KEY("rxgainerr2ga%d", c),
+					sprom.rxgainerr2ga[c], c ? 5 : 6);
 	}
 
 	for (c = 0; c < 3; c++) {

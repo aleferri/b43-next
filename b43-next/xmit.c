@@ -2200,12 +2200,15 @@ void b43_rx(struct b43_wldev *dev, struct sk_buff *skb, const void *_rxhdr)
 			status.signal = max(pwr[0], pwr[1]);
 		break;
 	}
-	case B43_PHYTYPE_HT:
-		/* TODO: is max the right choice? */
-		status.signal = max_t(s8,
-			max(rxhdr->phy_ht_power0, rxhdr->phy_ht_power1),
-			rxhdr->phy_ht_power2);
+	case B43_PHYTYPE_HT: {
+		const s8 *corr = dev->phy.ht->rx_pwr_corr;
+		int signal = max3(rxhdr->phy_ht_power0 - corr[0],
+				  rxhdr->phy_ht_power1 - corr[1],
+				  rxhdr->phy_ht_power2 - corr[2]);
+
+		status.signal = clamp_t(int, signal, S8_MIN, S8_MAX);
 		break;
+	}
 	case B43_PHYTYPE_N:
 		/* Broadcom has code for min and avg, but always uses max */
 		if (rxhdr->power0 == 16 || rxhdr->power0 == 32)
