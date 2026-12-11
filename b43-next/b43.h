@@ -859,6 +859,15 @@ struct b43_stats {
  */
 struct b43_sta {
 	u8 ampdu_win[IEEE80211_NUM_TIDS];
+	/*
+	 * AC A-MPDUs (dma.c), per TID: the MPDUs queued again whose second
+	 * status has not come yet, and a BAR owed for an MPDU lost for good.
+	 * The BAR waits until no MPDU is queued again: its start sequence is
+	 * past the frame that carries it, and the recipient would drop an MPDU
+	 * still to be sent below it as old.
+	 */
+	u8 ampdu_resends[IEEE80211_NUM_TIDS];
+	bool ampdu_bar_owed[IEEE80211_NUM_TIDS];
 	/* Beamforming slot of the station plus one, 0 for none. */
 	u8 txbf_slot;
 	/* The A-MPDUs b43 builds, ampdu.c. */

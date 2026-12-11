@@ -1788,6 +1788,27 @@ epoch:
  * a lost MPDU is a lost TCP segment, and 256-QAM loses a few percent of
  * them (b43-next#53). Returns true when the frame was queued again.
  */
+/*
+ * The station and TID of an MPDU of an AC A-MPDU, for the BAR bookkeeping;
+ * NULL when the station is gone. Under the RCU read lock the TX status runs
+ * in (wl->mutex, the interrupt thread); before b43_fill_txstatus_report(),
+ * while info->control.vif is still valid.
+ */
+static struct b43_sta *b43_dma_ampdu_sta(struct ieee80211_tx_info *info,
+					 struct sk_buff *skb, u8 *tid)
+{
+	struct ieee80211_hdr *hdr = (struct ieee80211_hdr *)skb->data;
+	struct ieee80211_sta *sta;
+
+	if (!info->control.vif || !ieee80211_is_data_qos(hdr->frame_control))
+		return NULL;
+	sta = ieee80211_find_sta(info->control.vif, hdr->addr1);
+	if (!sta)
+		return NULL;
+	*tid = ieee80211_get_tid(hdr);
+	return (struct b43_sta *)sta->drv_priv;
+}
+
 static bool b43_dma_ampdu_resend(struct b43_wldev *dev, struct sk_buff *skb)
 {
 	struct ieee80211_tx_info *info = IEEE80211_SKB_CB(skb);
@@ -2309,8 +2330,10 @@ dma_handle_txstatus_one(struct b43_wldev *dev, struct b43_txstatus *status)
 	static const struct b43_txstatus fake; /* filled with 0 */
 	const struct b43_txstatus *txstat;
 	struct b43_txstatus mpdu;
+	struct b43_sta *bsta;
 	int slot, firstused;
 	bool frame_succeed;
+	u8 tid = 0;
 	int skip;
 	static u8 err_out1;
 
@@ -2362,6 +2385,8 @@ dma_handle_txstatus_one(struct b43_wldev *dev, struct b43_txstatus *status)
 	}
 
 	ops = ring->ops;
+	/* b43_dma_ampdu_sta() finds the station */
+	rcu_read_lock();
 	while (1) {
 		B43_WARN_ON(slot < 0 || slot >= ring->nr_slots);
 		/* get meta - ignore returned value */
@@ -2401,6 +2426,14 @@ dma_handle_txstatus_one(struct b43_wldev *dev, struct b43_txstatus *status)
 			 * sent (frame_count 0) and not acknowledged. An MPDU of
 			 * an A-MPDU is acknowledged by its block ack bit.
 			 */
+			bsta = NULL;
+			if (info->flags & IEEE80211_TX_CTL_AMPDU)
+				bsta = b43_dma_ampdu_sta(info, meta->skb, &tid);
+			/* A frame queued again has its second status now. */
+			if (bsta && bsta->ampdu_resends[tid] &&
+			    ieee80211_has_retry(((struct ieee80211_hdr *)
+						 meta->skb->data)->frame_control))
+				bsta->ampdu_resends[tid]--;
 			if (unlikely(skip)) {
 				txstat = &fake;
 			} else if (info->flags & IEEE80211_TX_CTL_AMPDU) {
@@ -2409,11 +2442,16 @@ dma_handle_txstatus_one(struct b43_wldev *dev, struct b43_txstatus *status)
 								     meta->skb);
 				if (!mpdu.acked &&
 				    b43_dma_ampdu_resend(dev, meta->skb)) {
+					if (bsta)
+						bsta->ampdu_resends[tid]++;
 					meta->skb = B43_DMA_PTR_POISON;
 					goto slot_done;
 				}
-				if (!mpdu.acked)
+				if (!mpdu.acked) {
 					mpdu.mpdus_lost = ++status->mpdus_lost;
+					if (bsta)
+						bsta->ampdu_bar_owed[tid] = true;
+				}
 				txstat = &mpdu;
 			} else {
 				txstat = status;
@@ -2422,15 +2460,23 @@ dma_handle_txstatus_one(struct b43_wldev *dev, struct b43_txstatus *status)
 			frame_succeed = b43_fill_txstatus_report(dev, info,
 								 txstat);
 			/*
-			 * An MPDU the block ack did not cover is not sent
-			 * again. Past the A-MPDU's last MPDU, have mac80211
-			 * send one BAR when one was lost, as ampdu.c does past
-			 * its last dropped MPDU, or the recipient's reorder
-			 * buffer holds the later MPDUs until its timeout.
+			 * An MPDU lost for good (a second miss) owes the
+			 * recipient a BAR, or its reorder buffer holds the
+			 * later MPDUs until its timeout. Have mac80211 send it
+			 * past an A-MPDU's last MPDU, as ampdu.c does past its
+			 * last dropped one, once no MPDU of the TID is queued
+			 * again: the BAR starts past the frame it rides on, and
+			 * an MPDU still to be sent below that would be dropped
+			 * as old. When the last MPDU is the one queued again,
+			 * the BAR waits for a later A-MPDU (b43-next#104).
 			 */
-			if (txstat == &mpdu && status->mpdus_lost &&
-			    status->mpdu_index + 1 == status->mpdus)
+			if (txstat == &mpdu && bsta &&
+			    bsta->ampdu_bar_owed[tid] &&
+			    !bsta->ampdu_resends[tid] &&
+			    status->mpdu_index + 1 == status->mpdus) {
 				info->flags |= IEEE80211_TX_STAT_AMPDU_NO_BACK;
+				bsta->ampdu_bar_owed[tid] = false;
+			}
 #ifdef CONFIG_B43_NEXT_DEBUG
 			if (frame_succeed)
 				ring->nr_succeed_tx_packets++;
@@ -2471,6 +2517,7 @@ slot_done:
 		if (skip > 0)
 			--skip;
 	}
+	rcu_read_unlock();
 	dma_tx_wake(dev, ring);
 
 	return ring;
