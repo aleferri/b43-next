@@ -2354,7 +2354,7 @@ static void handle_irq_tbtt_indication(struct b43_wldev *dev)
 {
 	if (b43_beacon_tbtt(dev)) {
 		/* An AP: the further APs' beacons are queued. */
-	} else if (dev->phy.nphy_ht &&
+	} else if (b43_ps_core(dev) &&
 		   b43_is_mode(dev->wl, NL80211_IFTYPE_STATION)) {
 		/* Stations only start the TBTT timer for power save. */
 		dev->irq_mask &= ~B43_IRQ_TBTT_INDI;
@@ -4311,7 +4311,7 @@ static int b43_ps_timeout(struct b43_wl *wl)
  * with PM announces power save, and in dynamic power save any other frame
  * wakes the station up and restarts the timeout. In static power save,
  * frames keep PM and the AP sends a buffered frame after a PS-Poll. Only
- * the N-PHY cores with HT (phy.nphy_ht) run power save.
+ * the cores of b43_ps_core() run power save.
  */
 void b43_tx_update_hwps(struct b43_wldev *dev, struct sk_buff *skb)
 {
@@ -4321,7 +4321,7 @@ void b43_tx_update_hwps(struct b43_wldev *dev, struct sk_buff *skb)
 	bool hwps, ps_poll;
 
 	/* TODO: opensource firmware */
-	if (!dev->phy.nphy_ht || !b43_is_mode(wl, NL80211_IFTYPE_STATION) ||
+	if (!b43_ps_core(dev) || !b43_is_mode(wl, NL80211_IFTYPE_STATION) ||
 	    info->flags & IEEE80211_TX_CTL_INJECTED ||
 	    !ether_addr_equal(hdr->addr1, wl->bssid))
 		return;
@@ -5670,7 +5670,7 @@ static int b43_op_config(struct ieee80211_hw *hw, int radio_idx, u32 changed)
 	/* With a listen interval the BCM43227's microcode listened to every
 	 * fifth beacon only in power save. */
 	if (changed & IEEE80211_CONF_CHANGE_LISTEN_INTERVAL &&
-	    !dev->phy.nphy_ht)
+	    !b43_ps_core(dev))
 		b43_set_beacon_listen_interval(dev, conf->listen_interval);
 
 	if (changed & IEEE80211_CONF_CHANGE_CHANNEL) {
@@ -5940,7 +5940,7 @@ static void b43_op_bss_info_changed(struct ieee80211_hw *hw,
 	if (changed & BSS_CHANGED_BEACON_INT)
 		b43_beacon_set_interval(dev, conf->beacon_int);
 
-	if (changed & BSS_CHANGED_BEACON_INFO && dev->phy.nphy_ht &&
+	if (changed & BSS_CHANGED_BEACON_INFO && b43_ps_core(dev) &&
 	    b43_is_mode(wl, NL80211_IFTYPE_STATION))
 		b43_shm_write16(dev, B43_SHM_SHARED, B43_SHM_SH_DTIMPER,
 				conf->dtim_period);
@@ -5963,7 +5963,7 @@ static void b43_op_bss_info_changed(struct ieee80211_hw *hw,
 
 	b43_mac_enable(dev);
 
-	if (changed & BSS_CHANGED_PS && dev->phy.nphy_ht &&
+	if (changed & BSS_CHANGED_PS && b43_ps_core(dev) &&
 	    b43_is_mode(wl, NL80211_IFTYPE_STATION))
 		b43_ps_update(dev, vif->cfg.ps);
 }
@@ -6698,7 +6698,7 @@ static void b43_set_synth_pu_delay(struct b43_wldev *dev, bool idle)
 	/* With less, the BCM43227's microcode wakes up too late for most
 	 * beacons in power save.
 	 */
-	if (dev->phy.nphy_ht)
+	if (b43_ps_core(dev))
 		pu_delay = 2048;
 
 	b43_shm_write16(dev, B43_SHM_SHARED, B43_SHM_SH_SPUWKUP, pu_delay);
@@ -8070,14 +8070,16 @@ static int b43_setup_bands(struct b43_wldev *dev,
 	if (dev->phy.nphy_ht) {
 		hw->wiphy->available_antennas_tx = dev->txchain;
 		hw->wiphy->available_antennas_rx = dev->rxchain;
-		/* Station power save, off by default (b43_ps_update()). */
-		ieee80211_hw_set(hw, SUPPORTS_PS);
-		ieee80211_hw_set(hw, SUPPORTS_DYNAMIC_PS);
-		hw->wiphy->flags &= ~WIPHY_FLAG_PS_ON_BY_DEFAULT;
 		/* Every frame's TX status says whether it was acknowledged,
 		 * also for each A-MPDU member.
 		 */
 		ieee80211_hw_set(hw, REPORTS_TX_ACK_STATUS);
+	}
+	if (b43_ps_core(dev)) {
+		/* Station power save, off by default (b43_ps_update()). */
+		ieee80211_hw_set(hw, SUPPORTS_PS);
+		ieee80211_hw_set(hw, SUPPORTS_DYNAMIC_PS);
+		hw->wiphy->flags &= ~WIPHY_FLAG_PS_ON_BY_DEFAULT;
 	}
 	/* An HT STA is a QoS STA. The shared legacy band templates stay
 	 * unchanged.
