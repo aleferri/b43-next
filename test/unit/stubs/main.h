@@ -7,6 +7,8 @@
 #define _STUB_MAIN_H
 #include "b43.h"
 
+void b43_controller_restart(struct b43_wldev *dev, const char *reason);
+
 static inline int b43_is_cck_rate(int rate)
 {
 	return (rate == B43_CCK_RATE_1MB ||

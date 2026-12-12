@@ -393,7 +393,7 @@ static void b43_phy_ac_tx_gain_bbmult_load(struct b43_wldev *dev);
 static bool b43_phy_ac_may_calibrate_tx(struct b43_wldev *dev);
 static void b43_phy_ac_radar_thresh(struct b43_wldev *dev);
 static void b43_phy_ac_radar_arm(struct b43_wldev *dev, bool on);
-static void b43_phy_ac_calibrate(struct b43_wldev *dev);
+static bool b43_phy_ac_calibrate(struct b43_wldev *dev);
 static void b43_phy_ac_loopback_radio_restore(struct b43_wldev *dev);
 
 /*
@@ -6067,7 +6067,8 @@ static void b43_phy_ac_bss_up(struct b43_wldev *dev)
 		b43_phy_ac_tempsense(dev);
 	b43_mac_enable(dev);
 
-	b43_phy_ac_calibrate(dev);
+	if (!b43_phy_ac_calibrate(dev))
+		return;
 
 	/*
 	 * The window latch and CRS block E close the calibrations but are not
@@ -6122,7 +6123,8 @@ static void b43_phy_ac_post_switch_calibrations(struct b43_wldev *dev)
 		return;
 	}
 
-	b43_phy_ac_calibrate(dev);
+	if (!b43_phy_ac_calibrate(dev))
+		return;
 	b43_phy_ac_post_bringup_tail(dev);
 }
 
@@ -6395,7 +6397,7 @@ static int b43_phy_ac_temp_delta(struct b43_wldev *dev)
 	return d > 64 ? 40 : d;
 }
 
-/* The calibration about to run takes the temperature of the last reading. */
+/* Record the last reading as the temperature of the completed calibration. */
 static void b43_phy_ac_temp_cal_mark(struct b43_phy_ac *ac)
 {
 	ac->temp_cal = ac->temp;
@@ -7020,18 +7022,24 @@ static void b43_phy_ac_cal_idle_tssi(struct b43_wldev *dev)
  * a second suspend would leave the refcount at 2, turning the pairs in
  * cal_restore() into no-ops.
  */
-static void b43_phy_ac_cal_mac_suspend(struct b43_wldev *dev)
+static bool b43_phy_ac_cal_mac_suspend(struct b43_wldev *dev)
 {
 	const struct b43_shm_layout *shm = dev->fw.layout.shm;
 
 	if (shm && !shm->cts_suspended)
 		b43_shm_write16(dev, B43_SHM_SHARED, B43_SHM_SH_CTS_DURATION,
 				shm->cts_duration);
-	if (!dev->mac_suspended)
-		b43_mac_suspend(dev);
+	if (!dev->mac_suspended && !b43_mac_try_suspend(dev)) {
+		/* RX is held and the first idle-TSSI pass has run. Recover the
+		 * partially programmed PHY through normal controller reinit.
+		 */
+		b43_controller_restart(dev, "AC-PHY calibration suspend timeout");
+		return false;
+	}
 	if (shm && shm->cts_suspended)
 		b43_shm_write16(dev, B43_SHM_SHARED, B43_SHM_SH_CTS_DURATION,
 				shm->cts_duration);
+	return true;
 }
 
 /*
@@ -7044,16 +7052,16 @@ static void b43_phy_ac_cal_mac_suspend(struct b43_wldev *dev)
  * [capture-ref: router-data/d6220/hot-sweep.zip!segmenti/01-up-ch36-bw20.txt;
  *   11142-11917]
  */
-static void b43_phy_ac_cal_idle_tssi_suspended(struct b43_wldev *dev)
+static bool b43_phy_ac_cal_idle_tssi_suspended(struct b43_wldev *dev)
 {
 	B43_AC_FN();
 	unsigned int c;
 
-	B43_PHY_AC_REQUIRE(dev,
+	B43_PHY_AC_REQUIRE_RET(dev,
 			   B43_PHY_AC_STATE_MAC_EN | B43_PHY_AC_STATE_RX_OFDM |
 			   B43_PHY_AC_STATE_RX_WAITED,
 			   B43_PHY_AC_STATE_RX_CCK | B43_PHY_AC_STATE_CCA_RESET |
-			   B43_PHY_AC_STATE_CLIP_ALL_DIS);
+			   B43_PHY_AC_STATE_CLIP_ALL_DIS, false);
 
 
 	/*
@@ -7073,7 +7081,8 @@ static void b43_phy_ac_cal_idle_tssi_suspended(struct b43_wldev *dev)
 	}
 
 	/* The caller expects the MAC suspended on return. */
-	b43_phy_ac_cal_mac_suspend(dev);
+	if (!b43_phy_ac_cal_mac_suspend(dev))
+		return false;
 
 	/* Diagnostic preamble: 0x0070, 0x?640 per wired chain, then 0x0070. */
 	b43_phy_read_log(dev, 0x0070);
@@ -7083,6 +7092,7 @@ static void b43_phy_ac_cal_idle_tssi_suspended(struct b43_wldev *dev)
 
 	b43_phy_ac_cal_rx_gate(dev);
 	b43_phy_ac_idle_tssi_meas(dev);
+	return true;
 }
 
 /*
@@ -9508,17 +9518,19 @@ static void b43_phy_ac_wd_stats_poll(struct b43_wldev *dev)
  * them on a live interface, where the channel allows it. The stock
  * driver's own trigger is not in a capture: none spans such a change.
  */
-static void b43_phy_ac_temp_recal(struct b43_wldev *dev)
+static bool b43_phy_ac_temp_recal(struct b43_wldev *dev)
 {
 	struct b43_phy_ac *ac = dev->phy.ac;
 
 	if (!b43_phy_ac_temp_recal_due(dev) ||
 	    !b43_phy_ac_may_calibrate_tx(dev))
-		return;
+		return true;
 	b43dbg(dev->wl, "AC-PHY: %d deg C, calibrated at %d: calibrating\n",
 	       ac->temp, ac->temp_cal);
-	b43_phy_ac_calibrate(dev);
+	if (!b43_phy_ac_calibrate(dev))
+		return false;
 	ac->crs_update_pending = true;
+	return true;
 }
 
 /*
@@ -9600,7 +9612,8 @@ static bool b43_phy_ac_wd_body(struct b43_wldev *dev, bool tempsense,
 			return false;
 		b43_phy_ac_tempsense(dev);
 		b43_mac_enable(dev);
-		b43_phy_ac_temp_recal(dev);
+		if (!b43_phy_ac_temp_recal(dev))
+			return false;
 		if (!b43_phy_ac_temp_throttle(dev))
 			return false;
 	}
@@ -9961,16 +9974,16 @@ static u16 b43_phy_ac_rxiqcal(struct b43_wldev *dev)
  * The LOFT LUTs are filled from the first TX calibration's LO result and
  * put back to their base after the second.
  */
-static void b43_phy_ac_calibrate(struct b43_wldev *dev)
+static bool b43_phy_ac_calibrate(struct b43_wldev *dev)
 {
 	B43_AC_FN();
 
 	b43_cal_begin(dev, B43_CAL_TXIQLO);
 	b43_cal_begin(dev, B43_CAL_RXIQ);
-	b43_phy_ac_temp_cal_mark(dev->phy.ac);
 
 	b43_phy_ac_cal_idle_tssi(dev);
-	b43_phy_ac_cal_idle_tssi_suspended(dev);
+	if (!b43_phy_ac_cal_idle_tssi_suspended(dev))
+		return false;
 	b43_phy_ac_txiqlo_cal(dev);
 	b43_phy_ac_loft_lut_fill(dev);
 	b43_phy_ac_txcal_restore(dev);
@@ -9978,7 +9991,9 @@ static void b43_phy_ac_calibrate(struct b43_wldev *dev)
 	b43_phy_ac_loft_lut_reset(dev);
 	b43_phy_ac_txcal_restore(dev);
 	b43_phy_ac_cal_restore(dev, b43_phy_ac_rxiqcal(dev));
+	b43_phy_ac_temp_cal_mark(dev->phy.ac);
 	b43_phy_ac_cal_readback(dev);
+	return true;
 }
 
 /*

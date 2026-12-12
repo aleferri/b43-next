@@ -1415,6 +1415,13 @@ void __wrap_b43_mac_suspend(struct b43_wldev *dev)
 }
 
 unsigned int b43_test_fail_suspend_at;
+unsigned int b43_test_restarts;
+
+void b43_controller_restart(struct b43_wldev *dev, const char *reason)
+{
+	b43_test_restarts++;
+}
+
 
 bool __wrap_b43_mac_try_suspend(struct b43_wldev *dev)
 {
