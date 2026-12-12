@@ -748,6 +748,7 @@ struct b43_txhdr_ctl {
 };
 
 static void b43_txhdr_ctl_get(struct b43_wldev *dev,
+			      const struct ieee80211_hdr *hdr,
 			      struct ieee80211_tx_info *info,
 			      struct b43_txhdr_ctl *c)
 {
@@ -755,8 +756,15 @@ static void b43_txhdr_ctl_get(struct b43_wldev *dev,
 	struct ieee80211_rate *rts_cts_rate;
 
 	c->ack = !(info->flags & IEEE80211_TX_CTL_NO_ACK);
-	/* use hardware sequence counter as the non-TID counter */
-	c->hwseq = info->flags & IEEE80211_TX_CTL_ASSIGN_SEQ;
+	/*
+	 * Use the hardware sequence counter as the non-TID counter. mac80211
+	 * numbers no QoS null frame, and they would all go out with sequence
+	 * number 0: a receiver that filters duplicates in hardware (the
+	 * MT7612U) drops a retry of one as a duplicate of the last, PM bit
+	 * and all, and still acknowledges it.
+	 */
+	c->hwseq = info->flags & IEEE80211_TX_CTL_ASSIGN_SEQ ||
+		   ieee80211_is_qos_nullfunc(hdr->frame_control);
 	c->first_frag = info->flags & IEEE80211_TX_CTL_FIRST_FRAGMENT;
 
 	/* Overwrite rates[0].count to make the retry calculation
@@ -1146,7 +1154,7 @@ static int b43_generate_txhdr_ac(struct b43_wldev *dev, u8 *_txhdr,
 	BUILD_BUG_ON(sizeof(struct b43_txhdr_ac) != 128);
 	BUILD_BUG_ON(B43_TXH_AC_RATES > IEEE80211_TX_MAX_RATES);
 
-	b43_txhdr_ctl_get(dev, info, &ctl);
+	b43_txhdr_ctl_get(dev, wlhdr, info, &ctl);
 
 	if (key)
 		len += key->icv_len;
@@ -1267,7 +1275,7 @@ static int b43_generate_txhdr_fw4(struct b43_wldev *dev,
 	/* Only the first A-MPDU member's protection precedes the PPDU. */
 	if (protect)
 		b43_tx_ht_protect(dev, info);
-	b43_txhdr_ctl_get(dev, info, &c);
+	b43_txhdr_ctl_get(dev, wlhdr, info, &c);
 
 	memset(txhdr, 0, sizeof(*txhdr));
 

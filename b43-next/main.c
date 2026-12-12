@@ -54,6 +54,7 @@
 #include "beacon.h"
 #include "lo.h"
 #include "sdio.h"
+#include "radio_2059.h"
 #include <linux/mmc/sdio_func.h>
 
 MODULE_DESCRIPTION("Broadcom B43 wireless driver");
@@ -2354,7 +2355,7 @@ static void handle_irq_tbtt_indication(struct b43_wldev *dev)
 {
 	if (b43_beacon_tbtt(dev)) {
 		/* An AP: the further APs' beacons are queued. */
-	} else if (dev->phy.nphy_ht &&
+	} else if (b43_ps_core(dev) &&
 		   b43_is_mode(dev->wl, NL80211_IFTYPE_STATION)) {
 		/* Stations only start the TBTT timer for power save. */
 		dev->irq_mask &= ~B43_IRQ_TBTT_INDI;
@@ -3727,6 +3728,8 @@ static void b43_bsinit_ac(struct b43_wldev *dev)
 	}
 }
 
+static void b43_set_synth_pu_delay(struct b43_wldev *dev, bool idle);
+
 static int b43_bsinit(struct b43_wldev *dev)
 {
 	unsigned int slot;
@@ -3741,10 +3744,17 @@ static int b43_bsinit(struct b43_wldev *dev)
 		for (slot = 0; slot < ARRAY_SIZE(b43_hostf_regs); slot++)
 			b43_mhf_write(dev, slot);
 	err = b43_upload_initvals_band(dev);
+	if (err)
+		return err;
+	/*
+	 * The band's initvals have their own SPUWKUP, so set it again, as
+	 * brcms_b_bsinit() does after them.
+	 */
+	b43_set_synth_pu_delay(dev, !dev->wl->operating);
 
-	if (!err && dev->phy.type == B43_PHYTYPE_AC)
+	if (dev->phy.type == B43_PHYTYPE_AC)
 		b43_bsinit_ac(dev);
-	return err;
+	return 0;
 }
 
 /* This is the opposite of b43_chip_init() */
@@ -4302,7 +4312,7 @@ static int b43_ps_timeout(struct b43_wl *wl)
  * with PM announces power save, and in dynamic power save any other frame
  * wakes the station up and restarts the timeout. In static power save,
  * frames keep PM and the AP sends a buffered frame after a PS-Poll. Only
- * the N-PHY cores with HT (phy.nphy_ht) run power save.
+ * the cores of b43_ps_core() run power save.
  */
 void b43_tx_update_hwps(struct b43_wldev *dev, struct sk_buff *skb)
 {
@@ -4312,7 +4322,7 @@ void b43_tx_update_hwps(struct b43_wldev *dev, struct sk_buff *skb)
 	bool hwps, ps_poll;
 
 	/* TODO: opensource firmware */
-	if (!dev->phy.nphy_ht || !b43_is_mode(wl, NL80211_IFTYPE_STATION) ||
+	if (!b43_ps_core(dev) || !b43_is_mode(wl, NL80211_IFTYPE_STATION) ||
 	    info->flags & IEEE80211_TX_CTL_INJECTED ||
 	    !ether_addr_equal(hdr->addr1, wl->bssid))
 		return;
@@ -5222,6 +5232,7 @@ static int b43_ac_switch_band(struct b43_wldev *dev, bool gmode)
 	if (err)
 		return err;
 	memset(&dev->tuned_chandef, 0, sizeof(dev->tuned_chandef));
+	dev->scan_detuned = false;
 
 	if (gmode)
 		b43_short_slot_timing_disable(dev);
@@ -5565,6 +5576,26 @@ static int b43_phy_recycle(struct b43_wldev *dev)
 }
 
 /*
+ * The recycle and calibrations a scan put off (b43_op_config()), once
+ * mac80211 has set the tuned channel again.
+ */
+static void b43_scan_retune(struct b43_wldev *dev)
+{
+	struct b43_phy *phy = &dev->phy;
+
+	if (!dev->scan_detuned ||
+	    !cfg80211_chandef_identical(&dev->tuned_chandef,
+					&dev->wl->hw->conf.chandef))
+		return;
+	dev->scan_detuned = false;
+	b43_mac_suspend(dev);
+	if (!b43_phy_recycle(dev) && phy->ops->channel_calibrate)
+		phy->ops->channel_calibrate(dev, false);
+	else
+		b43_mac_enable(dev);
+}
+
+/*
  * The channel availability check mutes the MAC, so that the BSS neither
  * transmits nor answers on a channel it may not use yet. Three things, in the
  * order the stock driver writes them at the bus:
@@ -5640,7 +5671,7 @@ static int b43_op_config(struct ieee80211_hw *hw, int radio_idx, u32 changed)
 	/* With a listen interval the BCM43227's microcode listened to every
 	 * fifth beacon only in power save. */
 	if (changed & IEEE80211_CONF_CHANGE_LISTEN_INTERVAL &&
-	    !dev->phy.nphy_ht)
+	    !b43_ps_core(dev))
 		b43_set_beacon_listen_interval(dev, conf->listen_interval);
 
 	if (changed & IEEE80211_CONF_CHANGE_CHANNEL) {
@@ -5678,6 +5709,27 @@ static int b43_op_config(struct ieee80211_hw *hw, int radio_idx, u32 changed)
 			if (retune)
 				dev->radar_arm =
 					b43_ac_radar_arm_wanted(wl, conf);
+		}
+
+		/*
+		 * wl visits a scan's channels with a tune only, and the
+		 * recycle with its calibrations (~200 ms a channel) waits for
+		 * the end of the scan (b43_scan_retune()). A scan while
+		 * associated returns to the tuned channel between the others,
+		 * and those returns are tunes as well: the tune leaves the
+		 * I/Q compensation of the tuned channel in place.
+		 */
+		if (phy->type == B43_PHYTYPE_HT && wl->cck_scanning &&
+		    dev->tuned_chandef.chan &&
+		    (dev->scan_detuned ||
+		     !cfg80211_chandef_identical(&dev->tuned_chandef,
+						 &conf->chandef))) {
+			b43_switch_channel(dev, phy->channel);
+			dev->scan_detuned = true;
+			retune = false;
+		} else if (dev->scan_detuned) {
+			dev->scan_detuned = false;
+			retune = true;
 		}
 
 		if (retune) {
@@ -5889,7 +5941,7 @@ static void b43_op_bss_info_changed(struct ieee80211_hw *hw,
 	if (changed & BSS_CHANGED_BEACON_INT)
 		b43_beacon_set_interval(dev, conf->beacon_int);
 
-	if (changed & BSS_CHANGED_BEACON_INFO && dev->phy.nphy_ht &&
+	if (changed & BSS_CHANGED_BEACON_INFO && b43_ps_core(dev) &&
 	    b43_is_mode(wl, NL80211_IFTYPE_STATION))
 		b43_shm_write16(dev, B43_SHM_SHARED, B43_SHM_SH_DTIMPER,
 				conf->dtim_period);
@@ -5912,7 +5964,7 @@ static void b43_op_bss_info_changed(struct ieee80211_hw *hw,
 
 	b43_mac_enable(dev);
 
-	if (changed & BSS_CHANGED_PS && dev->phy.nphy_ht &&
+	if (changed & BSS_CHANGED_PS && b43_ps_core(dev) &&
 	    b43_is_mode(wl, NL80211_IFTYPE_STATION))
 		b43_ps_update(dev, vif->cfg.ps);
 }
@@ -6543,6 +6595,7 @@ static void setup_struct_wldev_for_init(struct b43_wldev *dev)
 
 	/* The PHY init retunes, and its calibrations are owed again. */
 	memset(&dev->tuned_chandef, 0, sizeof(dev->tuned_chandef));
+	dev->scan_detuned = false;
 }
 
 static void b43_bluetooth_coext_enable(struct b43_wldev *dev)
@@ -6646,7 +6699,7 @@ static void b43_set_synth_pu_delay(struct b43_wldev *dev, bool idle)
 	/* With less, the BCM43227's microcode wakes up too late for most
 	 * beacons in power save.
 	 */
-	if (dev->phy.nphy_ht)
+	if (b43_ps_core(dev))
 		pu_delay = 2048;
 
 	b43_shm_write16(dev, B43_SHM_SHARED, B43_SHM_SH_SPUWKUP, pu_delay);
@@ -7514,6 +7567,7 @@ static void b43_op_sw_scan_complete_notifier(struct ieee80211_hw *hw,
 	guard(mutex)(&wl->mutex);
 	dev = wl->current_dev;
 	if (dev && (b43_status(dev) >= B43_STAT_INITIALIZED)) {
+		b43_scan_retune(dev);
 		/* Re-enable CFP update. */
 		b43_hf_write(dev, b43_hf_read(dev) & ~B43_HF_SKCFPUP);
 		wl->cck_scanning = false;
@@ -8017,14 +8071,16 @@ static int b43_setup_bands(struct b43_wldev *dev,
 	if (dev->phy.nphy_ht) {
 		hw->wiphy->available_antennas_tx = dev->txchain;
 		hw->wiphy->available_antennas_rx = dev->rxchain;
-		/* Station power save, off by default (b43_ps_update()). */
-		ieee80211_hw_set(hw, SUPPORTS_PS);
-		ieee80211_hw_set(hw, SUPPORTS_DYNAMIC_PS);
-		hw->wiphy->flags &= ~WIPHY_FLAG_PS_ON_BY_DEFAULT;
 		/* Every frame's TX status says whether it was acknowledged,
 		 * also for each A-MPDU member.
 		 */
 		ieee80211_hw_set(hw, REPORTS_TX_ACK_STATUS);
+	}
+	if (b43_ps_core(dev)) {
+		/* Station power save, off by default (b43_ps_update()). */
+		ieee80211_hw_set(hw, SUPPORTS_PS);
+		ieee80211_hw_set(hw, SUPPORTS_DYNAMIC_PS);
+		hw->wiphy->flags &= ~WIPHY_FLAG_PS_ON_BY_DEFAULT;
 	}
 	/* An HT STA is a QoS STA. The shared legacy band templates stay
 	 * unchanged.
@@ -8421,14 +8477,51 @@ static void b43_wireless_exit(struct b43_bus_dev *dev, struct b43_wl *wl)
 #endif
 
 /*
+ * The radio 2059 tunes only the channels and 40 MHz centres of its table
+ * (b43_phy_ht_get_channeltab_e_r2059()). cfg80211 allows 40 MHz on any two
+ * adjacent channels, such as 40 and 44 (centre 5210 MHz), and sets the HT40
+ * flags again on each regulatory change, before it calls the notifier: keep
+ * the HT-PHY's 5 GHz channels to the table's pairs here.
+ */
+static void b43_htphy_restrict_5ghz(struct b43_wl *wl)
+{
+#ifdef CONFIG_B43_NEXT_PHY_HT
+	struct ieee80211_supported_band *band =
+		wl->hw->wiphy->bands[NL80211_BAND_5GHZ];
+	struct b43_wldev *dev = wl->current_dev;
+	struct ieee80211_channel *c;
+	unsigned int i;
+
+	if (!dev || !band || band->channels != b43_5ghz_htphy_chantable)
+		return;
+	for (i = 0; i < band->n_channels; i++) {
+		c = &band->channels[i];
+		if (!b43_phy_ht_get_channeltab_e_r2059(dev, c->center_freq))
+			c->flags |= IEEE80211_CHAN_DISABLED;
+		if (!b43_phy_ht_get_channeltab_e_r2059(dev,
+						       c->center_freq + 10))
+			c->flags |= IEEE80211_CHAN_NO_HT40PLUS;
+		if (!b43_phy_ht_get_channeltab_e_r2059(dev,
+						       c->center_freq - 10))
+			c->flags |= IEEE80211_CHAN_NO_HT40MINUS;
+	}
+#endif
+}
+
+/*
  * cfg80211 calls this when the wiphy registers and on every change of the
- * regulatory domain: the radar types to match follow its DFS region.
+ * regulatory domain: the HT-PHY's 40 MHz pairs are restricted again, and
+ * the radar types to match follow its DFS region.
  */
 static void b43_reg_notifier(struct wiphy *wiphy,
 			     struct regulatory_request *request)
 {
 	struct b43_wl *wl = hw_to_b43_wl(wiphy_to_ieee80211_hw(wiphy));
 	u8 region;
+
+	b43_htphy_restrict_5ghz(wl);
+	if (!IS_ENABLED(CONFIG_B43_NEXT_DFS))
+		return;
 
 	switch (request->dfs_region) {
 	case NL80211_DFS_FCC:
@@ -8498,8 +8591,7 @@ static struct b43_wl *b43_wireless_init(struct b43_bus_dev *dev)
 	/* channel switch announcements: the beacon countdown, beacon.c */
 	if (IS_ENABLED(CONFIG_B43_NEXT_CSA))
 		hw->wiphy->flags |= WIPHY_FLAG_HAS_CHANNEL_SWITCH;
-	if (IS_ENABLED(CONFIG_B43_NEXT_DFS))
-		hw->wiphy->reg_notifier = b43_reg_notifier;
+	hw->wiphy->reg_notifier = b43_reg_notifier;
 
 	wiphy_ext_feature_set(hw->wiphy, NL80211_EXT_FEATURE_CQM_RSSI_LIST);
 

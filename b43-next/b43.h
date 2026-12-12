@@ -1102,6 +1102,11 @@ struct b43_wldev {
 	bool cac_pending;
 	struct cfg80211_chan_def tuned_chandef;
 	/*
+	 * HT PHY: a scan left the radio on another channel than
+	 * tuned_chandef, without the recycle and its calibrations.
+	 */
+	bool scan_detuned;
+	/*
 	 * AC PHY: the AP on the tuned channel detects radars, which arms the
 	 * detector on the PHY and keeps its work polling it. Set with the
 	 * tune, see b43_ac_radar_arm_wanted().
@@ -1338,6 +1343,15 @@ static inline bool b43_ht_enabled(struct b43_wldev *dev)
 	if (!band)
 		band = dev->wl->hw->wiphy->bands[NL80211_BAND_5GHZ];
 	return b43_ht_core(dev) && band && band->ht_cap.ht_supported;
+}
+
+/*
+ * A core whose station runs power save (b43_ps_work()): an N-PHY one of
+ * b43_nphy_ht_cores[] or an HT-PHY.
+ */
+static inline bool b43_ps_core(struct b43_wldev *dev)
+{
+	return dev->phy.nphy_ht || dev->phy.type == B43_PHYTYPE_HT;
 }
 
 /* HT on an N-PHY core, with what its microcode adds to it: A-MPDU, power
