@@ -133,6 +133,7 @@ void b43_tx_update_hwps(struct b43_wldev *dev, struct sk_buff *skb);
 
 void b43_wireless_core_phy_pll_reset(struct b43_wldev *dev);
 
+bool b43_mac_try_suspend(struct b43_wldev *dev);
 void b43_mac_suspend(struct b43_wldev *dev);
 void b43_mac_enable(struct b43_wldev *dev);
 void b43_mac_phy_clock_set(struct b43_wldev *dev, bool on);

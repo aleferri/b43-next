@@ -9336,24 +9336,28 @@ static void b43_phy_ac_noise_sample_request(struct b43_wldev *dev)
  * sweep and the mode change, while in steady state they come after both;
  * see docs/retrace-todo.md.
  */
-static void b43_phy_ac_wd_peek(struct b43_wldev *dev, bool arm_tone)
+static bool b43_phy_ac_wd_peek(struct b43_wldev *dev, bool arm_tone)
 {
-	b43_mac_suspend(dev);
+	if (!b43_mac_try_suspend(dev))
+		return false;
 	b43_phy_ac_probe_peek(dev);
 	if (arm_tone) {
 		b43_phy_write(dev, 0x0554, 0x0bb8);
 		b43_phy_write(dev, 0x0555, 0x0bb8);
 	}
 	b43_mac_enable(dev);
+	return true;
 }
 
 /* The mode change that closes the turn, separate for the same reason. */
-static void b43_phy_ac_wd_mode_next(struct b43_wldev *dev)
+static bool b43_phy_ac_wd_mode_next(struct b43_wldev *dev)
 {
-	b43_mac_suspend(dev);
+	if (!b43_mac_try_suspend(dev))
+		return false;
 	b43_phy_maskset(dev, 0x0520, (u16)~0x000c,
 			probe_mode_next(dev->phy.ac));
 	b43_mac_enable(dev);
+	return true;
 }
 
 /*
@@ -9380,14 +9384,14 @@ static void b43_phy_ac_wd_mode_next(struct b43_wldev *dev)
  *   26290-26473, 26660-26668, 26835-27070, 27793-27827, 27988-28022,
  *   28183-28217, 28384-28418]
  */
-static void b43_phy_ac_wd_sample_phase_opt(struct b43_wldev *dev, bool peek,
+static bool b43_phy_ac_wd_sample_phase_opt(struct b43_wldev *dev, bool peek,
 					   bool arm_tone)
 {
 	struct b43_phy_ac *ac = dev->phy.ac;
 	B43_AC_FN();
 
-	if (peek)
-		b43_phy_ac_wd_peek(dev, arm_tone);
+	if (peek && !b43_phy_ac_wd_peek(dev, arm_tone))
+		return false;
 
 	/*
 	 * The window clear arms the next sample (in brcmsmac the four
@@ -9399,7 +9403,7 @@ static void b43_phy_ac_wd_sample_phase_opt(struct b43_wldev *dev, bool peek,
 		b43_phy_ac_wd_stats_clear(dev);
 		b43_phy_ac_noise_sample_request(dev);
 	}
-	b43_phy_ac_wd_mode_next(dev);
+	return b43_phy_ac_wd_mode_next(dev);
 }
 
 /*
@@ -9550,22 +9554,24 @@ static int b43_phy_ac_temps_hysteresis(struct b43_wldev *dev)
 	return (h == 0 || h == 0xf) ? 5 : h;
 }
 
-static void b43_phy_ac_temp_throttle(struct b43_wldev *dev)
+static bool b43_phy_ac_temp_throttle(struct b43_wldev *dev)
 {
 	struct b43_phy_ac *ac = dev->phy.ac;
 	int thresh = b43_phy_ac_tempthresh(dev);
 	bool throttle = ac->thermal_throttled;
 
 	if (!ac->temp_valid)
-		return;
+		return true;
 	if (!throttle && ac->temp >= thresh)
 		throttle = true;
 	else if (throttle &&
 		 ac->temp <= thresh - b43_phy_ac_temps_hysteresis(dev))
 		throttle = false;
 	if (throttle == ac->thermal_throttled)
-		return;
+		return true;
 
+	if (!b43_mac_try_suspend(dev))
+		return false;
 	if (throttle)
 		b43warn(dev->wl,
 			"AC-PHY: %d deg C, threshold %d: TX on one chain\n",
@@ -9574,31 +9580,34 @@ static void b43_phy_ac_temp_throttle(struct b43_wldev *dev)
 		b43info(dev->wl, "AC-PHY: %d deg C: TX on every chain again\n",
 			ac->temp);
 	WRITE_ONCE(ac->thermal_throttled, throttle);
-	b43_mac_suspend(dev);
 	b43_phy_ac_bss_cc_update(dev, B43_PHY_AC_CHAIN_TXPWR);
 	b43_phy_ac_chainmask_block(dev, B43_PHY_AC_CHAIN_TXPWR);
 	b43_mac_enable(dev);
+	return true;
 }
 
 /*
  * The second half of a watchdog turn: statistics poll, optional
  * tempsense (@tempsense, MAC suspended), latch of the SHM window (@tail).
  */
-static void b43_phy_ac_wd_body(struct b43_wldev *dev, bool tempsense,
+static bool b43_phy_ac_wd_body(struct b43_wldev *dev, bool tempsense,
 			       bool tail)
 {
 	b43_phy_ac_wd_stats_poll(dev);
 
 	if (tempsense) {
-		b43_mac_suspend(dev);
+		if (!b43_mac_try_suspend(dev))
+			return false;
 		b43_phy_ac_tempsense(dev);
 		b43_mac_enable(dev);
 		b43_phy_ac_temp_recal(dev);
-		b43_phy_ac_temp_throttle(dev);
+		if (!b43_phy_ac_temp_throttle(dev))
+			return false;
 	}
 
 	if (tail)
 		b43_phy_ac_wd_stats_tail(dev);
+	return true;
 }
 
 /*
@@ -9676,7 +9685,8 @@ void b43_phy_ac_watchdog(struct b43_wldev *dev)
 		 * arrived and the window has counted. See b43_phy_ac_wd_peek().
 		 */
 		b43_phy_ac_wd_head_words(dev, true);
-		b43_phy_ac_wd_peek(dev, true);
+		if (!b43_phy_ac_wd_peek(dev, true))
+			return;
 		/*
 		 * The entry turn did the tone peek that turn 1 does in steady
 		 * state: the next turn is 2.
@@ -9705,7 +9715,8 @@ void b43_phy_ac_watchdog(struct b43_wldev *dev)
 			peek = false;
 			ac->peek_skip_one = false;
 		}
-		b43_phy_ac_wd_sample_phase_opt(dev, peek, k == 1);
+		if (!b43_phy_ac_wd_sample_phase_opt(dev, peek, k == 1))
+			return;
 
 		/*
 		 * On the 43 cold segments the stock driver emits it at turns
@@ -9717,10 +9728,11 @@ void b43_phy_ac_watchdog(struct b43_wldev *dev)
 		if (ac->wd_turns % 30 == 29)
 			b43_phy_ac_wd_region_dump(dev);
 
-		b43_phy_ac_wd_body(dev,
-				   ac->wd_turns % b43_phy_ac_temps_period(dev) ==
-				   b43_phy_ac_temps_period(dev) - 1u,
-				   false);
+		if (!b43_phy_ac_wd_body(dev,
+					ac->wd_turns % b43_phy_ac_temps_period(dev) ==
+					b43_phy_ac_temps_period(dev) - 1u,
+					false))
+			return;
 	}
 
 	if (!half_turn)
