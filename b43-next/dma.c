@@ -1796,6 +1796,8 @@ struct b43_dma_ampdu_sta {
 	u8 tid;
 	u16 queue;
 	bool looked_up;
+	/* the MPDUs of this status queued again, in ring order */
+	struct sk_buff_head resend;
 };
 
 static void b43_dma_ampdu_sta(struct b43_dma_ampdu_sta *a,
@@ -1901,7 +1903,8 @@ static void b43_ampdu_bar_try(struct ieee80211_vif *vif, u8 *ra, u8 tid,
 		b->hole = ssn;
 }
 
-static bool b43_dma_ampdu_resend(struct b43_wldev *dev, struct sk_buff *skb)
+static bool b43_dma_ampdu_resend(struct sk_buff_head *resend,
+				 struct sk_buff *skb)
 {
 	struct ieee80211_tx_info *info = IEEE80211_SKB_CB(skb);
 	struct ieee80211_hdr *hdr = (struct ieee80211_hdr *)skb->data;
@@ -1911,9 +1914,29 @@ static bool b43_dma_ampdu_resend(struct b43_wldev *dev, struct sk_buff *skb)
 	    queue >= B43_QOS_QUEUE_NUM || !info->control.vif)
 		return false;
 	hdr->frame_control |= cpu_to_le16(IEEE80211_FCTL_RETRY);
-	skb_queue_head(&dev->wl->tx_queue[queue], skb);
-	ieee80211_queue_work(dev->wl->hw, &dev->wl->tx_work);
+	__skb_queue_tail(resend, skb);
 	return true;
+}
+
+/*
+ * The MPDUs of one status queued again go to the head of their queue as one
+ * run, in the order the ring held them: queued at the head one by one they
+ * went out in reverse, a sequence number below the one before, and the
+ * next A-MPDU ended at each of them (b43-next#105 review).
+ */
+static void b43_dma_ampdu_resend_flush(struct b43_wldev *dev,
+				       struct sk_buff_head *resend)
+{
+	struct sk_buff_head *q;
+	unsigned long flags;
+
+	if (skb_queue_empty(resend))
+		return;
+	q = &dev->wl->tx_queue[skb_get_queue_mapping(skb_peek(resend))];
+	spin_lock_irqsave(&q->lock, flags);
+	skb_queue_splice_init(resend, q);
+	spin_unlock_irqrestore(&q->lock, flags);
+	ieee80211_queue_work(dev->wl->hw, &dev->wl->tx_work);
 }
 
 static int dma_tx_fragment(struct b43_dmaring *ring,
@@ -2536,7 +2559,7 @@ dma_handle_txstatus_one(struct b43_wldev *dev, struct b43_txstatus *status,
 								     meta->skb);
 				if (!mpdu.acked && (!bar ||
 				    bar->npend < B43_AMPDU_RESEND_MAX) &&
-				    b43_dma_ampdu_resend(dev, meta->skb)) {
+				    b43_dma_ampdu_resend(&a->resend, meta->skb)) {
 					if (bar)
 						b43_ampdu_bar_pend_add(bar, seq);
 					meta->skb = B43_DMA_PTR_POISON;
@@ -2614,6 +2637,7 @@ void b43_dma_handle_txstatus(struct b43_wldev *dev,
 	struct b43_dmaring *ring;
 
 	mpdu.mpdus_lost = 0;
+	__skb_queue_head_init(&a.resend);
 	rcu_read_lock();
 	for (mpdu.mpdu_index = 0; ; mpdu.mpdu_index++) {
 		ring = dma_handle_txstatus_one(dev, &mpdu, &a);
@@ -2622,6 +2646,7 @@ void b43_dma_handle_txstatus(struct b43_wldev *dev,
 			break;
 		mpdu.cookie = generate_cookie(ring, first_used_slot(ring));
 	}
+	b43_dma_ampdu_resend_flush(dev, &a.resend);
 	/*
 	 * A frame queued again can be freed without its second status (a key
 	 * gone in a rekey, a DMA error, a ring torn down), and its count would
