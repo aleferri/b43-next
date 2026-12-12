@@ -3064,6 +3064,9 @@ static void b43_phy_ac_rxcore_setstate(struct b43_wldev *dev, u8 coremask)
  *                     2.4 GHz radio of the R7000, the EA6900, the RT-AC66U B1
  *                     and the RT-N18U. No capture has this write; the table
  *                     is a read-back.
+ *   femctrl 3, sub 5  fc3_sub5_c0/c1/c2, plus b43_phy_ac_fem3_sub5_setup():
+ *                     the 2.4 GHz radio of the Archer C2300 v1. No capture;
+ *                     the table and the setup are from wlD6220.o (7.14.89).
  *
  * TODO: femctrl 2 sub 2 (femctrl2_sub2_c0 on core 0, femctrl2_sub2_c12 on
  * cores 1 and 2) needs a capture of a board with it.
@@ -3151,11 +3154,24 @@ static void b43_phy_ac_fem3_sub3_pre(struct b43_wldev *dev)
 	bcmn_cc_mask32(&dev->dev->bdev->bus->drv_cc, BCMN_CC_CHIPCTL, ~0x10u);
 }
 
+/*
+ * Sub 5 sets chipcommon chipcontrol bits 4 and 5 after the table:
+ * si_corereg(sih, 0, 0x28, 0x00fffffd, 0x30) in
+ * wlc_phy_set_tbl_on_reset_acphy() of wlD6220.o (7.14.89).
+ */
+static void b43_phy_ac_fem3_sub5_setup(struct b43_wldev *dev)
+{
+	b43_phy_ac_chipctl_set(dev, 0x00000030);
+}
+
 static const struct b43_phy_ac_fem b43_phy_ac_fems[] = {
 	{ 3, 3, { b43_actab_fem_fc3_sub3_c0, b43_actab_fem_fc3_sub3_c1,
 		  b43_actab_fem_fc3_sub3_c2 }, b43_phy_ac_fem3_sub3_pre, NULL },
 	{ 3, 0, { b43_actab_fem_fc3_sub0_c0, b43_actab_fem_fc3_sub0_c1,
 		  b43_actab_fem_fc3_sub0_c2 }, b43_phy_ac_fem3_sub0_pre, NULL },
+	{ 3, 5, { b43_actab_fem_fc3_sub5_c0, b43_actab_fem_fc3_sub5_c1,
+		  b43_actab_fem_fc3_sub5_c2 }, b43_phy_ac_fem3_pre,
+	  b43_phy_ac_fem3_sub5_setup },
 	{ 6, 0, { b43_actab_fem_femctrl6, b43_actab_fem_femctrl6,
 		  b43_actab_fem_femctrl6 }, NULL, NULL },
 	{ 2, 1, { b43_actab_fem_fem5516_fc1, b43_actab_fem_x29c_c1_fc2_sub1,
