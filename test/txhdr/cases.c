@@ -490,6 +490,42 @@ static void vht(void)
 				}
 }
 
+/* Keep the three-chain board out of the unrelated rate sweeps. */
+static void vht_rate_limits(void)
+{
+	struct dev_spec d = {
+		"ac-3tx", B43_PHYTYPE_AC, false, &b43_ac_hdr_784,
+		NL80211_BAND_5GHZ, 5180, 5210, NL80211_CHAN_WIDTH_80,
+		7, 7, true, true,
+	};
+
+	setup(&d);
+	run(&(struct tx_case){ .name = "80MHz 3ss MCS6 fallback",
+		.r = { { 0x27, VHT | W80 }, { 0x26, VHT | W80 } } });
+	run(&(struct tx_case){ .name = "80MHz 3ss MCS5 fallback control",
+		.r = { { 0x27, VHT | W80 }, { 0x25, VHT | W80 } } });
+	run(&(struct tx_case){ .name = "80MHz MCS6 one stream after throttle",
+		.r = { { 0x26, VHT | W80 } }, .throttled = true });
+
+	d.width = NL80211_CHAN_WIDTH_40;
+	d.center = d.freq + 10;
+	setup(&d);
+	run(&(struct tx_case){ .name = "80MHz narrowed to 40MHz",
+		.r = { { 0x26, VHT | W80 }, { 0x09, VHT | W80 } } });
+
+	d.width = NL80211_CHAN_WIDTH_20;
+	d.center = d.freq;
+	setup(&d);
+	run(&(struct tx_case){ .name = "20MHz 3ss MCS9",
+		.r = { { 0x29, VHT } } });
+	run(&(struct tx_case){ .name = "20MHz 3ss MCS9 throttled",
+		.r = { { 0x29, VHT }, { 0x19, VHT } }, .throttled = true });
+	run(&(struct tx_case){ .name = "80MHz narrowed to 20MHz",
+		.r = { { 0x19, VHT | W80 }, { 0x09, VHT | W40 } } });
+	run(&(struct tx_case){ .name = "20MHz MCS8 control",
+		.r = { { 0x18, VHT }, { 0x08, VHT } } });
+}
+
 static void ampdu_limits(void)
 {
 	struct ieee80211_tx_info *info = IEEE80211_SKB_CB(&skb);
@@ -618,5 +654,6 @@ void txhdr_run(void)
 			ampdu_limits();
 		rates_ok();
 	}
+	vht_rate_limits();
 	rx_rates();
 }
