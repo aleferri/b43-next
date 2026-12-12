@@ -1539,6 +1539,12 @@ static void lpphy_calibrate_rc(struct b43_wldev *dev)
 	}
 }
 
+/*
+ * wl keeps the HP 550's BCM4312 on antenna 0, though it has two on 2 GHz
+ * (aa2g 3): CRSGAIN_CTL bits 1:0 clear and no ANTDIVHELP, in the capture's
+ * attach and with 5.60.120.19 on the virtual chip. That is the default
+ * antenna here; diversity, and the microcode's help with it, only asked.
+ */
 static void b43_lpphy_op_set_rx_antenna(struct b43_wldev *dev, int antenna)
 {
 	if (dev->phy.rev >= 2)
@@ -1546,13 +1552,16 @@ static void b43_lpphy_op_set_rx_antenna(struct b43_wldev *dev, int antenna)
 
 	if (B43_WARN_ON(antenna > B43_ANTENNA_AUTO1))
 		return;
+	if (antenna == B43_ANTENNA_DEFAULT)
+		antenna = B43_ANTENNA0;
 
 	b43_hf_write(dev, b43_hf_read(dev) & ~B43_HF_ANTDIVHELP);
 
 	b43_phy_maskset(dev, B43_LPPHY_CRSGAIN_CTL, 0xFFFD, antenna & 0x2);
 	b43_phy_maskset(dev, B43_LPPHY_CRSGAIN_CTL, 0xFFFE, antenna & 0x1);
 
-	b43_hf_write(dev, b43_hf_read(dev) | B43_HF_ANTDIVHELP);
+	if (antenna & 0x2)
+		b43_hf_write(dev, b43_hf_read(dev) | B43_HF_ANTDIVHELP);
 
 	dev->phy.lp->antenna = antenna;
 }

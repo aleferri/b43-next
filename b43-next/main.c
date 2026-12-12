@@ -2452,6 +2452,9 @@ u16 b43_antenna_to_phyctl(struct b43_wldev *dev, int antenna)
 		/* brcmsmac's _brcms_c_stf_phy_txant_upd(), as wl writes it */
 		if (dev->phy.type == B43_PHYTYPE_LCN)
 			return B43_TXH_PHY_ANT_LCN_LAST;
+		/* wl's TX headers and ACK/CTS words on the HP 550: antenna 0 */
+		if (dev->phy.type == B43_PHYTYPE_LP && dev->phy.rev < 2)
+			return B43_TXH_PHY_ANT0;
 		return B43_TXH_PHY_ANT01AUTO;
 	}
 	B43_WARN_ON(1);
