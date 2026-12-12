@@ -857,17 +857,27 @@ struct b43_stats {
  * Per station, in ieee80211_sta::drv_priv: the window of each TID's block
  * ack session on TX, 0 without one.
  */
+/*
+ * An AC A-MPDU TID's resends and BAR (dma.c). pend[] holds the sequence
+ * numbers of the MPDUs queued again whose second status has not come yet;
+ * owed says an MPDU was lost for good: the BAR must release the recipient's
+ * reorder buffer up to target (the highest such MPDU + 1), but never past
+ * an MPDU still pending, or the recipient drops that one as old. hole is the
+ * lowest sequence number the BAR has not released yet.
+ */
+#define B43_AMPDU_RESEND_MAX	32
+struct b43_ampdu_bar {
+	u16 pend[B43_AMPDU_RESEND_MAX];
+	u8 npend;
+	bool owed;
+	u16 hole;
+	u16 target;
+};
+
 struct b43_sta {
 	u8 ampdu_win[IEEE80211_NUM_TIDS];
-	/*
-	 * AC A-MPDUs (dma.c), per TID: the MPDUs queued again whose second
-	 * status has not come yet, and a BAR owed for an MPDU lost for good.
-	 * The BAR waits until no MPDU is queued again: its start sequence is
-	 * past the frame that carries it, and the recipient would drop an MPDU
-	 * still to be sent below it as old.
-	 */
-	u8 ampdu_resends[IEEE80211_NUM_TIDS];
-	bool ampdu_bar_owed[IEEE80211_NUM_TIDS];
+	/* AC A-MPDUs (dma.c): the BAR bookkeeping, per TID */
+	struct b43_ampdu_bar ampdu_bar[IEEE80211_NUM_TIDS];
 	/* Beamforming slot of the station plus one, 0 for none. */
 	u8 txbf_slot;
 	/* The A-MPDUs b43 builds, ampdu.c. */

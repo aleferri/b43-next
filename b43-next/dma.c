@@ -1791,6 +1791,8 @@ epoch:
  */
 struct b43_dma_ampdu_sta {
 	struct b43_sta *bsta;
+	struct ieee80211_vif *vif;
+	u8 ra[ETH_ALEN];
 	u8 tid;
 	u16 queue;
 	bool looked_up;
@@ -1813,6 +1815,8 @@ static void b43_dma_ampdu_sta(struct b43_dma_ampdu_sta *a,
 		return;
 	a->tid = ieee80211_get_tid(hdr);
 	a->queue = skb_get_queue_mapping(skb);
+	a->vif = info->control.vif;
+	memcpy(a->ra, hdr->addr1, ETH_ALEN);
 	a->bsta = (struct b43_sta *)sta->drv_priv;
 }
 
@@ -1823,6 +1827,79 @@ static void b43_dma_ampdu_sta(struct b43_dma_ampdu_sta *a,
  * a lost MPDU is a lost TCP segment, and 256-QAM loses a few percent of
  * them (b43-next#53). Returns true when the frame was queued again.
  */
+static u16 b43_dma_skb_seq(struct sk_buff *skb)
+{
+	struct ieee80211_hdr *hdr = (struct ieee80211_hdr *)skb->data;
+
+	return IEEE80211_SEQ_TO_SN(le16_to_cpu(hdr->seq_ctrl));
+}
+
+/* An MPDU queued again: remembered until its second status. */
+static bool b43_ampdu_bar_pend_add(struct b43_ampdu_bar *b, u16 seq)
+{
+	if (b->npend >= B43_AMPDU_RESEND_MAX)
+		return false;
+	b->pend[b->npend++] = seq;
+	return true;
+}
+
+static void b43_ampdu_bar_pend_del(struct b43_ampdu_bar *b, u16 seq)
+{
+	unsigned int i;
+
+	for (i = 0; i < b->npend; i++)
+		if (b->pend[i] == seq) {
+			b->pend[i] = b->pend[--b->npend];
+			return;
+		}
+}
+
+/* An MPDU lost for good: the recipient's reorder buffer waits for it. */
+static void b43_ampdu_bar_lost(struct b43_ampdu_bar *b, u16 seq)
+{
+	u16 next = ieee80211_sn_inc(seq);
+
+	if (!b->owed) {
+		b->owed = true;
+		b->hole = seq;
+		b->target = next;
+		return;
+	}
+	if (ieee80211_sn_less(seq, b->hole))
+		b->hole = seq;
+	if (ieee80211_sn_less(b->target, next))
+		b->target = next;
+}
+
+/*
+ * Send the BAR that releases the lost MPDUs, at once: its start sequence is
+ * the target, or the lowest MPDU still queued again below it, so that the
+ * recipient never drops a resend as old. It goes out only when that start
+ * is past the hole; otherwise it waits for the pending resend's second
+ * status. b43-next#104 / #105: holding it back until no resend is pending
+ * kept it back for good under a steady load.
+ */
+static void b43_ampdu_bar_try(struct ieee80211_vif *vif, u8 *ra, u8 tid,
+			      struct b43_ampdu_bar *b)
+{
+	u16 ssn;
+	unsigned int i;
+
+	if (!b->owed || !vif)
+		return;
+	ssn = b->target;
+	for (i = 0; i < b->npend; i++)
+		if (ieee80211_sn_less(b->pend[i], ssn))
+			ssn = b->pend[i];
+	if (!ieee80211_sn_less(b->hole, ssn))
+		return;
+	ieee80211_send_bar(vif, ra, tid, ssn);
+	if (ssn == b->target)
+		b->owed = false;
+	else
+		b->hole = ssn;
+}
+
 static bool b43_dma_ampdu_resend(struct b43_wldev *dev, struct sk_buff *skb)
 {
 	struct ieee80211_tx_info *info = IEEE80211_SKB_CB(skb);
@@ -2345,10 +2422,10 @@ dma_handle_txstatus_one(struct b43_wldev *dev, struct b43_txstatus *status,
 	static const struct b43_txstatus fake; /* filled with 0 */
 	const struct b43_txstatus *txstat;
 	struct b43_txstatus mpdu;
-	struct b43_sta *bsta;
+	struct b43_ampdu_bar *bar;
+	u16 seq = 0;
 	int slot, firstused;
 	bool frame_succeed;
-	u8 tid = 0;
 	int skip;
 	static u8 err_out1;
 
@@ -2439,60 +2516,45 @@ dma_handle_txstatus_one(struct b43_wldev *dev, struct b43_txstatus *status,
 			 * sent (frame_count 0) and not acknowledged. An MPDU of
 			 * an A-MPDU is acknowledged by its block ack bit.
 			 */
-			bsta = NULL;
+			bar = NULL;
 			if (info->flags & IEEE80211_TX_CTL_AMPDU) {
 				b43_dma_ampdu_sta(a, info, meta->skb);
-				bsta = a->bsta;
-				tid = a->tid;
+				if (a->bsta)
+					bar = &a->bsta->ampdu_bar[a->tid];
+				seq = b43_dma_skb_seq(meta->skb);
 			}
 			/* A frame queued again has its second status now. */
-			if (bsta && bsta->ampdu_resends[tid] &&
-			    ieee80211_has_retry(((struct ieee80211_hdr *)
-						 meta->skb->data)->frame_control))
-				bsta->ampdu_resends[tid]--;
+			if (bar && ieee80211_has_retry(((struct ieee80211_hdr *)
+					meta->skb->data)->frame_control))
+				b43_ampdu_bar_pend_del(bar, seq);
 			if (unlikely(skip)) {
 				txstat = &fake;
 			} else if (info->flags & IEEE80211_TX_CTL_AMPDU) {
 				mpdu = *status;
 				mpdu.acked = b43_txstatus_mpdu_acked(status,
 								     meta->skb);
-				if (!mpdu.acked &&
+				if (!mpdu.acked && (!bar ||
+				    bar->npend < B43_AMPDU_RESEND_MAX) &&
 				    b43_dma_ampdu_resend(dev, meta->skb)) {
-					if (bsta)
-						bsta->ampdu_resends[tid]++;
+					if (bar)
+						b43_ampdu_bar_pend_add(bar, seq);
 					meta->skb = B43_DMA_PTR_POISON;
 					goto slot_done;
 				}
 				if (!mpdu.acked) {
 					mpdu.mpdus_lost = ++status->mpdus_lost;
-					if (bsta)
-						bsta->ampdu_bar_owed[tid] = true;
+					if (bar)
+						b43_ampdu_bar_lost(bar, seq);
 				}
 				txstat = &mpdu;
 			} else {
 				txstat = status;
 			}
+			if (bar)
+				b43_ampdu_bar_try(a->vif, a->ra, a->tid, bar);
 
 			frame_succeed = b43_fill_txstatus_report(dev, info,
 								 txstat);
-			/*
-			 * An MPDU lost for good (a second miss) owes the
-			 * recipient a BAR, or its reorder buffer holds the
-			 * later MPDUs until its timeout. Have mac80211 send it
-			 * past an A-MPDU's last MPDU, as ampdu.c does past its
-			 * last dropped one, once no MPDU of the TID is queued
-			 * again: the BAR starts past the frame it rides on, and
-			 * an MPDU still to be sent below that would be dropped
-			 * as old. When the last MPDU is the one queued again,
-			 * the BAR waits for a later A-MPDU (b43-next#104).
-			 */
-			if (txstat == &mpdu && bsta &&
-			    bsta->ampdu_bar_owed[tid] &&
-			    !bsta->ampdu_resends[tid] &&
-			    status->mpdu_index + 1 == status->mpdus) {
-				info->flags |= IEEE80211_TX_STAT_AMPDU_NO_BACK;
-				bsta->ampdu_bar_owed[tid] = false;
-			}
 #ifdef CONFIG_B43_NEXT_DEBUG
 			if (frame_succeed)
 				ring->nr_succeed_tx_packets++;
@@ -2566,10 +2628,12 @@ void b43_dma_handle_txstatus(struct b43_wldev *dev,
 	 * ring and the AC's queue both empty nothing can be pending: start the
 	 * count over.
 	 */
-	if (a.bsta && a.bsta->ampdu_resends[a.tid] && ring &&
+	if (a.bsta && a.bsta->ampdu_bar[a.tid].npend && ring &&
 	    !ring->used_slots && a.queue < B43_QOS_QUEUE_NUM &&
-	    skb_queue_empty(&dev->wl->tx_queue[a.queue]))
-		a.bsta->ampdu_resends[a.tid] = 0;
+	    skb_queue_empty(&dev->wl->tx_queue[a.queue])) {
+		a.bsta->ampdu_bar[a.tid].npend = 0;
+		b43_ampdu_bar_try(a.vif, a.ra, a.tid, &a.bsta->ampdu_bar[a.tid]);
+	}
 	rcu_read_unlock();
 }
 
