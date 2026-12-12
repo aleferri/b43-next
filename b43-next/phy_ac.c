@@ -3151,7 +3151,14 @@ static void b43_phy_ac_fem3_sub3_pre(struct b43_wldev *dev)
 	bcmn_cc_mask32(&dev->dev->bdev->bus->drv_cc, BCMN_CC_CHIPCTL, ~0x10u);
 }
 
+static void b43_phy_ac_fem3_sub5_setup(struct b43_wldev *dev)
+{
+	b43_phy_ac_fem3_pre(dev);
+	b43_phy_ac_chipctl_set(dev, 0x00000030);
+}
+
 static const struct b43_phy_ac_fem b43_phy_ac_fems[] = {
+	{ 3, 5, { b43_actab_fem_fc3_sub5_c0, b43_actab_fem_fc3_sub5_c1, b43_actab_fem_fc3_sub5_c2 }, b43_phy_ac_fem3_sub5_setup, NULL },
 	{ 3, 3, { b43_actab_fem_fc3_sub3_c0, b43_actab_fem_fc3_sub3_c1,
 		  b43_actab_fem_fc3_sub3_c2 }, b43_phy_ac_fem3_sub3_pre, NULL },
 	{ 3, 0, { b43_actab_fem_fc3_sub0_c0, b43_actab_fem_fc3_sub0_c1,
