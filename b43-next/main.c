@@ -3727,6 +3727,8 @@ static void b43_bsinit_ac(struct b43_wldev *dev)
 	}
 }
 
+static void b43_set_synth_pu_delay(struct b43_wldev *dev, bool idle);
+
 static int b43_bsinit(struct b43_wldev *dev)
 {
 	unsigned int slot;
@@ -3741,10 +3743,17 @@ static int b43_bsinit(struct b43_wldev *dev)
 		for (slot = 0; slot < ARRAY_SIZE(b43_hostf_regs); slot++)
 			b43_mhf_write(dev, slot);
 	err = b43_upload_initvals_band(dev);
+	if (err)
+		return err;
+	/*
+	 * The band's initvals have their own SPUWKUP, so set it again, as
+	 * brcms_b_bsinit() does after them.
+	 */
+	b43_set_synth_pu_delay(dev, !dev->wl->operating);
 
-	if (!err && dev->phy.type == B43_PHYTYPE_AC)
+	if (dev->phy.type == B43_PHYTYPE_AC)
 		b43_bsinit_ac(dev);
-	return err;
+	return 0;
 }
 
 /* This is the opposite of b43_chip_init() */
