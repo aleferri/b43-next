@@ -2840,6 +2840,45 @@ static void b43_do_interrupt_thread(struct b43_wldev *dev)
 
 /* Interrupt thread handler. Handles device interrupts in thread context. */
 /*
+ * A frame that went out after its station announced that it goes to sleep is
+ * not acknowledged. mac80211 drops such a frame if it belongs to a block ack
+ * session, as it leaves the retries in there to the driver. The AC microcode
+ * has given up on it, so hand it back as filtered: mac80211 holds it,
+ * announces it in the TIM and sends it again, with its sequence and packet
+ * number, when the station wakes up. The cores whose A-MPDUs b43 builds do
+ * that on their own (b43_ampdu_tx_sta_ps()).
+ */
+static void b43_tx_status_doze(struct b43_wl *wl, struct sk_buff *skb)
+{
+	struct b43_wldev *dev = READ_ONCE(wl->current_dev);
+	struct ieee80211_tx_info *info = IEEE80211_SKB_CB(skb);
+	struct ieee80211_hdr *hdr = (struct ieee80211_hdr *)skb->data;
+	struct ieee80211_sta *sta;
+
+	if (!dev || dev->phy.type != B43_PHYTYPE_AC ||
+	    info->flags & (IEEE80211_TX_CTL_NO_ACK |
+			   IEEE80211_TX_CTL_NO_PS_BUFFER |
+			   IEEE80211_TX_CTL_INJECTED) ||
+	    (info->flags & IEEE80211_TX_STAT_ACK &&
+	     !(info->flags & IEEE80211_TX_STAT_AMPDU_NO_BACK)) ||
+	    !ieee80211_is_data_present(hdr->frame_control) ||
+	    is_multicast_ether_addr(hdr->addr1))
+		return;
+
+	rcu_read_lock();
+	sta = ieee80211_find_sta_by_ifaddr(wl->hw, hdr->addr1, hdr->addr2);
+	if (sta && READ_ONCE(((struct b43_sta *)sta->drv_priv)->asleep)) {
+		/* No BAR past the frames that are held */
+		info->flags &= ~IEEE80211_TX_STAT_AMPDU_NO_BACK;
+		if (!(info->flags & IEEE80211_TX_STAT_ACK)) {
+			info->flags &= ~IEEE80211_TX_CTL_AMPDU;
+			info->flags |= IEEE80211_TX_STAT_TX_FILTERED;
+		}
+	}
+	rcu_read_unlock();
+}
+
+/*
  * Hand the frames b43_rx() queued to mac80211. This runs after the
  * interrupt thread has dropped wl->mutex: mac80211 passes each frame on
  * through the bridge or the IP stack from here, and with the mutex held
@@ -2863,12 +2902,18 @@ static void b43_rx_deliver(struct b43_wl *wl)
 	 * the softirqs that then run (the Ethernet NAPI poll, the bridge, the
 	 * next frames for b43) would otherwise run under wl->mutex as well.
 	 */
-	while ((skb = skb_dequeue(&wl->txstatus_queue)))
-		ieee80211_tx_status_skb(wl->hw, skb);
 	rcu_read_lock();
 	while ((skb = skb_dequeue(&wl->rx_queue)))
 		ieee80211_rx_list(wl->hw, NULL, skb, &list);
 	rcu_read_unlock();
+	/*
+	 * After the RX frames, as mac80211 asks: a frame that failed because
+	 * its station went to sleep must find the station asleep.
+	 */
+	while ((skb = skb_dequeue(&wl->txstatus_queue))) {
+		b43_tx_status_doze(wl, skb);
+		ieee80211_tx_status_skb(wl->hw, skb);
+	}
 	netif_receive_skb_list(&list);
 	local_bh_enable();
 }
@@ -7427,6 +7472,9 @@ static void b43_op_sta_notify(struct ieee80211_hw *hw,
 	B43_WARN_ON(!vif || (wl->vif != vif && b43_mbss_slot(wl, vif) < 0));
 	if (dev && b43_ampdu_tx_host(dev))
 		b43_ampdu_tx_sta_ps(wl, sta, notify_cmd == STA_NOTIFY_SLEEP);
+	else
+		WRITE_ONCE(((struct b43_sta *)sta->drv_priv)->asleep,
+			   notify_cmd == STA_NOTIFY_SLEEP);
 }
 
 static void b43_op_sta_pre_rcu_remove(struct ieee80211_hw *hw,
