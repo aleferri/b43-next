@@ -54,6 +54,7 @@
 #include "beacon.h"
 #include "lo.h"
 #include "sdio.h"
+#include "radio_2059.h"
 #include <linux/mmc/sdio_func.h>
 
 MODULE_DESCRIPTION("Broadcom B43 wireless driver");
@@ -8476,14 +8477,51 @@ static void b43_wireless_exit(struct b43_bus_dev *dev, struct b43_wl *wl)
 #endif
 
 /*
+ * The radio 2059 tunes only the channels and 40 MHz centres of its table
+ * (b43_phy_ht_get_channeltab_e_r2059()). cfg80211 allows 40 MHz on any two
+ * adjacent channels, such as 40 and 44 (centre 5210 MHz), and sets the HT40
+ * flags again on each regulatory change, before it calls the notifier: keep
+ * the HT-PHY's 5 GHz channels to the table's pairs here.
+ */
+static void b43_htphy_restrict_5ghz(struct b43_wl *wl)
+{
+#ifdef CONFIG_B43_NEXT_PHY_HT
+	struct ieee80211_supported_band *band =
+		wl->hw->wiphy->bands[NL80211_BAND_5GHZ];
+	struct b43_wldev *dev = wl->current_dev;
+	struct ieee80211_channel *c;
+	unsigned int i;
+
+	if (!dev || !band || band->channels != b43_5ghz_htphy_chantable)
+		return;
+	for (i = 0; i < band->n_channels; i++) {
+		c = &band->channels[i];
+		if (!b43_phy_ht_get_channeltab_e_r2059(dev, c->center_freq))
+			c->flags |= IEEE80211_CHAN_DISABLED;
+		if (!b43_phy_ht_get_channeltab_e_r2059(dev,
+						       c->center_freq + 10))
+			c->flags |= IEEE80211_CHAN_NO_HT40PLUS;
+		if (!b43_phy_ht_get_channeltab_e_r2059(dev,
+						       c->center_freq - 10))
+			c->flags |= IEEE80211_CHAN_NO_HT40MINUS;
+	}
+#endif
+}
+
+/*
  * cfg80211 calls this when the wiphy registers and on every change of the
- * regulatory domain: the radar types to match follow its DFS region.
+ * regulatory domain: the HT-PHY's 40 MHz pairs are restricted again, and
+ * the radar types to match follow its DFS region.
  */
 static void b43_reg_notifier(struct wiphy *wiphy,
 			     struct regulatory_request *request)
 {
 	struct b43_wl *wl = hw_to_b43_wl(wiphy_to_ieee80211_hw(wiphy));
 	u8 region;
+
+	b43_htphy_restrict_5ghz(wl);
+	if (!IS_ENABLED(CONFIG_B43_NEXT_DFS))
+		return;
 
 	switch (request->dfs_region) {
 	case NL80211_DFS_FCC:
@@ -8553,8 +8591,7 @@ static struct b43_wl *b43_wireless_init(struct b43_bus_dev *dev)
 	/* channel switch announcements: the beacon countdown, beacon.c */
 	if (IS_ENABLED(CONFIG_B43_NEXT_CSA))
 		hw->wiphy->flags |= WIPHY_FLAG_HAS_CHANNEL_SWITCH;
-	if (IS_ENABLED(CONFIG_B43_NEXT_DFS))
-		hw->wiphy->reg_notifier = b43_reg_notifier;
+	hw->wiphy->reg_notifier = b43_reg_notifier;
 
 	wiphy_ext_feature_set(hw->wiphy, NL80211_EXT_FEATURE_CQM_RSSI_LIST);
 
