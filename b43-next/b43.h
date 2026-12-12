@@ -1102,6 +1102,11 @@ struct b43_wldev {
 	bool cac_pending;
 	struct cfg80211_chan_def tuned_chandef;
 	/*
+	 * HT PHY: a scan left the radio on another channel than
+	 * tuned_chandef, without the recycle and its calibrations.
+	 */
+	bool scan_detuned;
+	/*
 	 * AC PHY: the AP on the tuned channel detects radars, which arms the
 	 * detector on the PHY and keeps its work polling it. Set with the
 	 * tune, see b43_ac_radar_arm_wanted().

@@ -5222,6 +5222,7 @@ static int b43_ac_switch_band(struct b43_wldev *dev, bool gmode)
 	if (err)
 		return err;
 	memset(&dev->tuned_chandef, 0, sizeof(dev->tuned_chandef));
+	dev->scan_detuned = false;
 
 	if (gmode)
 		b43_short_slot_timing_disable(dev);
@@ -5565,6 +5566,26 @@ static int b43_phy_recycle(struct b43_wldev *dev)
 }
 
 /*
+ * The recycle and calibrations a scan put off (b43_op_config()), once
+ * mac80211 has set the tuned channel again.
+ */
+static void b43_scan_retune(struct b43_wldev *dev)
+{
+	struct b43_phy *phy = &dev->phy;
+
+	if (!dev->scan_detuned ||
+	    !cfg80211_chandef_identical(&dev->tuned_chandef,
+					&dev->wl->hw->conf.chandef))
+		return;
+	dev->scan_detuned = false;
+	b43_mac_suspend(dev);
+	if (!b43_phy_recycle(dev) && phy->ops->channel_calibrate)
+		phy->ops->channel_calibrate(dev, false);
+	else
+		b43_mac_enable(dev);
+}
+
+/*
  * The channel availability check mutes the MAC, so that the BSS neither
  * transmits nor answers on a channel it may not use yet. Three things, in the
  * order the stock driver writes them at the bus:
@@ -5678,6 +5699,27 @@ static int b43_op_config(struct ieee80211_hw *hw, int radio_idx, u32 changed)
 			if (retune)
 				dev->radar_arm =
 					b43_ac_radar_arm_wanted(wl, conf);
+		}
+
+		/*
+		 * wl visits a scan's channels with a tune only, and the
+		 * recycle with its calibrations (~200 ms a channel) waits for
+		 * the end of the scan (b43_scan_retune()). A scan while
+		 * associated returns to the tuned channel between the others,
+		 * and those returns are tunes as well: the tune leaves the
+		 * I/Q compensation of the tuned channel in place.
+		 */
+		if (phy->type == B43_PHYTYPE_HT && wl->cck_scanning &&
+		    dev->tuned_chandef.chan &&
+		    (dev->scan_detuned ||
+		     !cfg80211_chandef_identical(&dev->tuned_chandef,
+						 &conf->chandef))) {
+			b43_switch_channel(dev, phy->channel);
+			dev->scan_detuned = true;
+			retune = false;
+		} else if (dev->scan_detuned) {
+			dev->scan_detuned = false;
+			retune = true;
 		}
 
 		if (retune) {
@@ -6543,6 +6585,7 @@ static void setup_struct_wldev_for_init(struct b43_wldev *dev)
 
 	/* The PHY init retunes, and its calibrations are owed again. */
 	memset(&dev->tuned_chandef, 0, sizeof(dev->tuned_chandef));
+	dev->scan_detuned = false;
 }
 
 static void b43_bluetooth_coext_enable(struct b43_wldev *dev)
@@ -7514,6 +7557,7 @@ static void b43_op_sw_scan_complete_notifier(struct ieee80211_hw *hw,
 	guard(mutex)(&wl->mutex);
 	dev = wl->current_dev;
 	if (dev && (b43_status(dev) >= B43_STAT_INITIALIZED)) {
+		b43_scan_retune(dev);
 		/* Re-enable CFP update. */
 		b43_hf_write(dev, b43_hf_read(dev) & ~B43_HF_SKCFPUP);
 		wl->cck_scanning = false;
