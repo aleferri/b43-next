@@ -6588,10 +6588,12 @@ static void b43_bluetooth_coext_enable(struct b43_wldev *dev)
 	 * setup and the MAC's BTCX registers, none of which b43 programs: the
 	 * flag alone would run the microcode's coexistence engine on
 	 * unconfigured inputs. The AC microcodes also take the host flags
-	 * from the PHY's shadow, which this write would bypass.
+	 * from the PHY's shadow, which this write would bypass. wl leaves it
+	 * off on the HP 550's LP-PHY too, whose boardflags have BTCOEXIST.
 	 */
 	if (dev->phy.type == B43_PHYTYPE_AC ||
-	    dev->phy.type == B43_PHYTYPE_LCN40)
+	    dev->phy.type == B43_PHYTYPE_LCN40 ||
+	    dev->phy.type == B43_PHYTYPE_LP)
 		return;
 	/*
 	 * The BCM4313's wl adds HOSTF3 0x0100 and the wires: the 3 wire only
