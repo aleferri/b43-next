@@ -183,7 +183,7 @@ void bcmn_core_chipcommon_early_init(struct bcmn_drv_cc *cc)
 	if (cc->capabilities & BCMN_CC_CAP_PMU)
 		bcmn_pmu_early_init(cc);
 
-	if (bus->hosttype == BCMN_HOSTTYPE_SOC)
+	if (bus->hosttype == BCMN_HOSTTYPE_SOC && !bcmn_cc_left_alone(bus))
 		bcmn_core_chipcommon_flash_detect(cc);
 
 	cc->early_setup_done = true;
@@ -198,6 +198,12 @@ void bcmn_core_chipcommon_init(struct bcmn_drv_cc *cc)
 		return;
 
 	bcmn_core_chipcommon_early_init(cc);
+
+	if (bcmn_cc_left_alone(cc->core->bus)) {
+		bcmn_info(cc->core->bus, "ChipCommon and PMU left as found\n");
+		cc->setup_done = true;
+		return;
+	}
 
 	if (cc->core->id.rev >= 20) {
 		u32 pullup = 0, pulldown = 0;

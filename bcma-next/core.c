@@ -68,6 +68,131 @@ int bcmn_core_enable(struct bcmn_device *core, u32 flags)
 	return 0;
 }
 
+/* The agent registers of one of a core's master wrappers */
+struct bcmn_agent {
+	const char *name;
+	u32 (*read)(struct bcmn_device *core, u16 offset);
+	void (*write)(struct bcmn_device *core, u16 offset, u32 value);
+};
+
+/*
+ * Cores whose every ioctrl write in a reset is followed by the value read
+ * back without FGC, and that leave reset with FGC pulsed.
+ */
+static const struct bcmn_core_revs {
+	u16 id;
+	u8 rev_min;
+	u8 rev_max;
+} bcmn_core_reset_fgc_pulse[] = {
+	{ BCMN_CORE_80211, 61, 61 },
+	{ BCMN_CORE_80211, 128, 132 },
+};
+
+static bool bcmn_core_reset_pulses_fgc(struct bcmn_device *core)
+{
+	unsigned int i;
+
+	for (i = 0; i < ARRAY_SIZE(bcmn_core_reset_fgc_pulse); i++) {
+		const struct bcmn_core_revs *c = &bcmn_core_reset_fgc_pulse[i];
+
+		if (core->id.id == c->id && core->id.rev >= c->rev_min &&
+		    core->id.rev <= c->rev_max)
+			return true;
+	}
+	return false;
+}
+
+/* Wait up to 300 us for the agent's backplane operations to drain. */
+static void bcmn_agent_wait_idle(struct bcmn_device *core,
+				 const struct bcmn_agent *agent)
+{
+	u32 status;
+
+	if (read_poll_timeout_atomic(agent->read, status, !status, 10, 300,
+				     false, core, BCMN_RESET_ST))
+		bcmn_warn(core->bus, "core 0x%03x %s: reset status 0x%08x\n",
+			  core->id.id, agent->name, status);
+}
+
+static void bcmn_agent_ioctl(struct bcmn_device *core,
+			     const struct bcmn_agent *agent, u32 value,
+			     bool fgc_pulse)
+{
+	agent->write(core, BCMN_IOCTL, value);
+	value = agent->read(core, BCMN_IOCTL);
+	if (fgc_pulse) {
+		udelay(1);
+		agent->write(core, BCMN_IOCTL, value & ~BCMN_IOCTL_FGC);
+	}
+}
+
+static int bcmn_agent_reset(struct bcmn_device *core,
+			    const struct bcmn_agent *agent, u32 bits,
+			    u32 resetbits, bool fgc_pulse)
+{
+	unsigned int tries = 10;
+
+	bcmn_agent_wait_idle(core, agent);
+	agent->write(core, BCMN_RESET_CTL, BCMN_RESET_CTL_RESET);
+	usleep_range(10, 20);
+	bcmn_agent_wait_idle(core, agent);
+
+	bcmn_agent_ioctl(core, agent,
+			 bits | resetbits | BCMN_IOCTL_FGC | BCMN_IOCTL_CLK,
+			 fgc_pulse);
+	bcmn_agent_wait_idle(core, agent);
+
+	while (agent->read(core, BCMN_RESET_CTL) && --tries) {
+		bcmn_agent_wait_idle(core, agent);
+		agent->write(core, BCMN_RESET_CTL, 0);
+		bcmn_agent_wait_idle(core, agent);
+	}
+
+	bcmn_agent_ioctl(core, agent,
+			 bits | (fgc_pulse ? BCMN_IOCTL_FGC : 0) | BCMN_IOCTL_CLK,
+			 fgc_pulse);
+	udelay(1);
+
+	if (!tries) {
+		bcmn_err(core->bus, "core 0x%03x %s: stays in reset\n",
+			 core->id.id, agent->name);
+		return -ETIMEDOUT;
+	}
+	return 0;
+}
+
+/*
+ * Reset a core and take it out of reset with its clock on: bits are the
+ * core's ioctrl bits during and after the reset, resetbits those set only
+ * while it is held. A core with a second master wrapper is reset through
+ * it first. Returns -ETIMEDOUT if a wrapper stays in reset. May sleep.
+ */
+int bcmn_core_reset(struct bcmn_device *core, u32 bits, u32 resetbits)
+{
+	const struct bcmn_host_ops *ops = core->bus->ops;
+	const struct bcmn_agent wrap = {
+		.name = "wrapper",
+		.read = ops->aread32,
+		.write = ops->awrite32,
+	};
+	const struct bcmn_agent wrap2 = {
+		.name = "second wrapper",
+		.read = ops->aread32_wrap2,
+		.write = ops->awrite32_wrap2,
+	};
+	bool fgc_pulse = bcmn_core_reset_pulses_fgc(core);
+	int err = 0;
+
+	if (core->wrap2) {
+		if (!wrap2.read || !wrap2.write)
+			return -EOPNOTSUPP;
+		err = bcmn_agent_reset(core, &wrap2, bits, resetbits,
+				       fgc_pulse);
+	}
+	return bcmn_agent_reset(core, &wrap, bits, resetbits, fgc_pulse) ?:
+	       err;
+}
+
 void bcmn_core_set_clockmode(struct bcmn_device *core,
 			     enum bcmn_clkmode clkmode)
 {

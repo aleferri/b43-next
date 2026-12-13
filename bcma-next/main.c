@@ -117,6 +117,8 @@ static void bcmn_release_core_dev(struct device *dev)
 		iounmap(core->io_addr);
 	if (core->io_wrap)
 		iounmap(core->io_wrap);
+	if (core->io_wrap2)
+		iounmap(core->io_wrap2);
 	kfree(core);
 }
 
@@ -348,7 +350,7 @@ static int bcmn_register_devices(struct bcmn_bus *bus)
 		return err;
 	}
 
-	if (bus->hosttype == BCMN_HOSTTYPE_SOC) {
+	if (bus->hosttype == BCMN_HOSTTYPE_SOC && !bcmn_cc_left_alone(bus)) {
 		err = bcmn_chipco_watchdog_register(&bus->drv_cc);
 		if (err)
 			bcmn_err(bus, "Error registering watchdog driver\n");
@@ -675,6 +677,11 @@ int __init bcmn_modinit(void)
 		pr_err("BCM6362 WLAN host initialization failed\n");
 		err = 0;
 	}
+	err = bcmn_host_soc_bca_register_driver();
+	if (err) {
+		pr_err("BCA WLAN host initialization failed\n");
+		err = 0;
+	}
 #ifdef CONFIG_BCMN_HOST_PCI
 	err = bcmn_host_pci_init();
 	if (err) {
@@ -691,6 +698,7 @@ void bcmn_modexit(void)
 #ifdef CONFIG_BCMN_HOST_PCI
 	bcmn_host_pci_exit();
 #endif
+	bcmn_host_soc_bca_unregister_driver();
 	bcmn_host_soc_bcm6362_unregister_driver();
 	bcmn_host_soc_unregister_driver();
 	bus_unregister(&bcmn_bus_type);
