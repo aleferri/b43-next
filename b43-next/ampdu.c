@@ -575,6 +575,9 @@ int b43_ampdu_action(struct ieee80211_hw *hw, struct ieee80211_vif *vif,
 				     !b43_using_pio_transfers(dev);
 			if (ok && !rx && b43_ampdu_tx_host(dev))
 				memset(t, 0, sizeof(*t));
+			if (ok && !rx)
+				memset(&bsta->ampdu_bar[params->tid], 0,
+				       sizeof(bsta->ampdu_bar[0]));
 		}
 		if (!ok)
 			return -EOPNOTSUPP;
