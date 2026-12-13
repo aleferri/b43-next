@@ -1414,6 +1414,23 @@ void __wrap_b43_mac_suspend(struct b43_wldev *dev)
 		b43_test_emit_mctrl(~B43_MACCTL_ENABLED, 0);
 }
 
+unsigned int b43_test_fail_suspend_at;
+unsigned int b43_test_restarts;
+
+void b43_controller_restart(struct b43_wldev *dev, const char *reason)
+{
+	b43_test_restarts++;
+}
+
+
+bool __wrap_b43_mac_try_suspend(struct b43_wldev *dev)
+{
+	if (b43_test_fail_suspend_at && !--b43_test_fail_suspend_at)
+		return false;
+	__wrap_b43_mac_suspend(dev);
+	return true;
+}
+
 void __wrap_b43_mac_suspend_enable(struct b43_wldev *dev) { (void)dev; }
 void __wrap_b43_mac_phy_clock_set(struct b43_wldev *dev, bool on)
 { (void)dev; (void)on; }

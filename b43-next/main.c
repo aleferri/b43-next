@@ -3176,6 +3176,17 @@ static void b43_gpio_cleanup(struct b43_wldev *dev)
 }
 
 /* http://bcm-specs.sipsolutions.net/EnableMac */
+static void b43_mac_resume(struct b43_wldev *dev)
+{
+	b43_macctl_maskset(dev, ~0, B43_MACCTL_ENABLED);
+	b43_write32(dev, B43_MMIO_GEN_IRQ_REASON,
+		    B43_IRQ_MAC_SUSPENDED);
+	/* Commit writes */
+	b43_read32(dev, B43_MMIO_MACCTL);
+	b43_read32(dev, B43_MMIO_GEN_IRQ_REASON);
+	b43_power_saving_ctl_bits(dev, 0);
+}
+
 void b43_mac_enable(struct b43_wldev *dev)
 {
 	if (b43_debug(dev, B43_DBG_FIRMWARE)) {
@@ -3193,19 +3204,12 @@ void b43_mac_enable(struct b43_wldev *dev)
 
 	dev->mac_suspended--;
 	B43_WARN_ON(dev->mac_suspended < 0);
-	if (dev->mac_suspended == 0) {
-		b43_macctl_maskset(dev, ~0, B43_MACCTL_ENABLED);
-		b43_write32(dev, B43_MMIO_GEN_IRQ_REASON,
-			    B43_IRQ_MAC_SUSPENDED);
-		/* Commit writes */
-		b43_read32(dev, B43_MMIO_MACCTL);
-		b43_read32(dev, B43_MMIO_GEN_IRQ_REASON);
-		b43_power_saving_ctl_bits(dev, 0);
-	}
+	if (dev->mac_suspended == 0)
+		b43_mac_resume(dev);
 }
 
 /* https://bcm-specs.sipsolutions.net/SuspendMAC */
-void b43_mac_suspend(struct b43_wldev *dev)
+static bool b43_mac_request_suspend(struct b43_wldev *dev)
 {
 	u32 tmp;
 
@@ -3229,9 +3233,29 @@ void b43_mac_suspend(struct b43_wldev *dev)
 		    read_poll_timeout(b43_read32, tmp,
 				      tmp & B43_IRQ_MAC_SUSPENDED,
 				      50, 100 * USEC_PER_MSEC, false, dev,
-				      B43_MMIO_GEN_IRQ_REASON))
+				      B43_MMIO_GEN_IRQ_REASON)) {
 			b43err(dev->wl, "MAC suspend failed\n");
+			return false;
+		}
 	}
+	return true;
+}
+
+bool b43_mac_try_suspend(struct b43_wldev *dev)
+{
+	if (!b43_mac_request_suspend(dev)) {
+		/* Cancel the request before returning to the running MAC. */
+		b43_mac_resume(dev);
+		return false;
+	}
+	dev->mac_suspended++;
+	return true;
+}
+
+void b43_mac_suspend(struct b43_wldev *dev)
+{
+	/* Existing callers always pair this operation with an enable. */
+	b43_mac_request_suspend(dev);
 	dev->mac_suspended++;
 }
 

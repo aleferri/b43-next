@@ -2357,6 +2357,28 @@ int main(int argc, char **argv)
 		 */
 		g_wldev.mac_suspended = 0;
 		run_switch_channel();
+	} else if (!strcmp(flow, "periodic-suspend-timeout")) {
+		unsigned int site;
+
+		/* Fail the peek, mode update temperature read and recalibration in turn. */
+		for (site = 1; site <= 4; site++) {
+			g_wldev.mac_suspended = 0;
+			g_ac.wd_turns = 9;
+			g_ac.wd_switch_turns = 9;
+			g_ac.status_mask = B43_PHY_AC_STATE_RX_WAITED |
+					   B43_PHY_AC_STATE_RX_OFDM;
+			g_ac.temp_cal = -100;
+			g_ac.temp_cal_valid = true;
+			g_wldev.dev->bus_sprom->phycal_tempdelta = 1;
+			b43_test_fail_suspend_at = site;
+			b43_phy_ac_watchdog(&g_wldev);
+			if (b43_test_fail_suspend_at || g_wldev.mac_suspended ||
+			    g_ac.wd_turns != 9 || g_ac.wd_switch_turns != 9 ||
+			    g_ac.temp_cal != -100 || b43_test_restarts != (site == 4)) {
+				fprintf(stderr, "timeout at suspend %u: FAIL\n", site);
+				return 1;
+			}
+		}
 	} else if (!strcmp(flow, "periodic")) {
 		/*
 		 * A steady-state watchdog tick, with the measure block round (noise

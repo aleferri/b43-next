@@ -43,7 +43,7 @@ WRAP_SYMS := \
     b43_radio_read b43_radio_write b43_radio_mask b43_radio_set \
     b43_radio_maskset \
     b43_read16 b43_write16 b43_write16f \
-    b43_mac_enable b43_mac_suspend b43_mac_suspend_enable \
+    b43_mac_enable b43_mac_try_suspend b43_mac_suspend b43_mac_suspend_enable \
     b43_mac_bw_set \
     b43_mac_phy_clock_set \
     b43_phyop_switch_analog_generic \
@@ -112,7 +112,17 @@ trace: $(BIN)
 	@echo "wrote trace.d6220.out ($$(wc -l < trace.d6220.out) lines)"
 
 # The self-tests of ac_trace, which fail with a non-zero exit.
-check: $(BIN)
+# Build the production helpers with a register model in place of the bus.
+build/mac_suspend.inc: $(B43)/main.c | build
+	sed -n '/^static void b43_mac_resume(/,/^void b43_mac_suspend(/{ /^void b43_mac_suspend(/!p; }' $< > $@
+
+build/mac_suspend_test: mac_suspend_test.c build/mac_suspend.inc $(B43)/b43.h
+	awk '/^#define B43_(MACCTL_ENABLED|IRQ_MAC_SUSPENDED|MMIO_MACCTL|MMIO_GEN_IRQ_REASON)[[:space:]]/' $(B43)/b43.h > build/mac_regs.h
+	$(CC) -Wall -Werror -Ibuild -include build/mac_regs.h $< -o $@
+
+check: $(BIN) build/mac_suspend_test
+	./build/mac_suspend_test
+	./$(BIN) periodic-suspend-timeout > /dev/null
 	./$(BIN) crsmin d6220 > /dev/null
 
 clean:
