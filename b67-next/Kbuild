@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: GPL-2.0
+#
+# b67: the 802.11ax cores of Broadcom's BCA SoCs. They are on the backplane
+# of b67-bcma, whose headers and symbols the build takes from B67_BCMA.
+
+# Without the kernel's configuration (make clean) there is nothing to check.
+ifneq ($(CONFIG_MODULES),)
+ifeq ($(CONFIG_MAC80211),)
+$(error b67: the kernel has no mac80211)
+endif
+ifeq ($(B67_BCMA),)
+$(error b67: B67_BCMA, the b67-bcma tree, is not set)
+endif
+endif
+
+ccflags-y += -I$(B67_BCMA)/include -include $(src)/compat.h
+
+obj-m += b67.o
+b67-y := main.o beacon.o xmit.o rx.o txrec.o rc.o plcp.o m2m.o debugfs.o \
+	 phy_common.o phy_ax.o phy_ax_cal.o radio_20704.o tables_phy_ax.o \
+	 tables_phy_ax_cal.o qmath.o radar.o phy_ax_watch.o bfgap.o
