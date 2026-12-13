@@ -489,40 +489,46 @@ static u8 b43_tx_ref_rate(const struct b43_tx_rate *r)
 	       r->ofdm->legacy : r->rate;
 }
 
+/*
+ * The rate a frame at @rate is answered at: the highest basic rate not above
+ * it of its own modulation class or, with none, a mandatory one of the class.
+ */
+u8 b43_response_rate(const struct ieee80211_supported_band *sband,
+		     u32 basic_rates, u8 rate)
+{
+	u8 response = 0;
+	int i;
+
+	for (i = 0; i < sband->n_bitrates; i++) {
+		u8 candidate = sband->bitrates[i].hw_value;
+
+		if ((basic_rates & BIT(i)) &&
+		    b43_is_ofdm_rate(candidate) == b43_is_ofdm_rate(rate) &&
+		    candidate <= rate && candidate > response)
+			response = candidate;
+	}
+	if (response)
+		return response;
+	if (b43_is_cck_rate(rate))
+		return rate;
+	if (rate >= B43_OFDM_RATE_24MB)
+		return B43_OFDM_RATE_24MB;
+	if (rate >= B43_OFDM_RATE_12MB)
+		return B43_OFDM_RATE_12MB;
+	return B43_OFDM_RATE_6MB;
+}
+
 static u8 b43_tx_response_rate(struct b43_wldev *dev,
 			       struct ieee80211_tx_info *info,
 			       const struct b43_tx_rate *r, bool protection)
 {
-	struct ieee80211_supported_band *sband =
-		dev->wl->hw->wiphy->bands[info->band];
 	struct ieee80211_vif *vif = info->control.vif;
-	u8 response = 0;
-	int i;
 	u8 target = b43_tx_ref_rate(r);
 
 	if (protection && vif && vif->bss_conf.use_cts_prot)
 		target = B43_CCK_RATE_11MB;
-	/* Keep the modulation class of the target, after ERP protection. */
-	for (i = 0; vif && i < sband->n_bitrates; i++) {
-		u8 candidate = sband->bitrates[i].hw_value;
-
-		if ((vif->bss_conf.basic_rates & BIT(i)) &&
-		    b43_is_ofdm_rate(candidate) == b43_is_ofdm_rate(target) &&
-		    candidate <= target && candidate > response)
-			response = candidate;
-	}
-	if (!response) {
-		/* No basic rate fits: a mandatory rate of the same class. */
-		if (b43_is_cck_rate(target))
-			response = target;
-		else if (target >= B43_OFDM_RATE_24MB)
-			response = B43_OFDM_RATE_24MB;
-		else if (target >= B43_OFDM_RATE_12MB)
-			response = B43_OFDM_RATE_12MB;
-		else
-			response = B43_OFDM_RATE_6MB;
-	}
-	return response;
+	return b43_response_rate(dev->wl->hw->wiphy->bands[info->band],
+				 vif ? vif->bss_conf.basic_rates : 0, target);
 }
 
 /* A response or protection frame, legacy, with the BSS's preamble. */

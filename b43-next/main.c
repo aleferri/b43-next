@@ -5797,6 +5797,7 @@ static void b43_update_basic_rates(struct b43_wldev *dev, u32 brates)
 	const struct ieee80211_rate *rate;
 	int i;
 	u16 basic, direct, offset, basic_offset, rateptr;
+	u8 response;
 
 	for (i = 0; i < sband->n_bitrates; i++) {
 		rate = &sband->bitrates[i];
@@ -5813,15 +5814,12 @@ static void b43_update_basic_rates(struct b43_wldev *dev, u32 brates)
 			offset &= 0xF;
 		}
 
-		rate = ieee80211_get_response_rate(sband, brates, rate->bitrate);
-
-		if (b43_is_cck_rate(rate->hw_value)) {
-			basic_offset = b43_plcp_get_ratecode_cck(rate->hw_value);
-			basic_offset &= 0xF;
-		} else {
-			basic_offset = b43_plcp_get_ratecode_ofdm(rate->hw_value);
-			basic_offset &= 0xF;
-		}
+		response = b43_response_rate(sband, brates, rate->hw_value);
+		if (b43_is_cck_rate(response))
+			basic_offset = b43_plcp_get_ratecode_cck(response);
+		else
+			basic_offset = b43_plcp_get_ratecode_ofdm(response);
+		basic_offset &= 0xF;
 
 		/*
 		 * Get the pointer that we need to point to

@@ -277,6 +277,8 @@ size_t b43_txhdr_size(struct b43_wldev *dev)
 }
 
 
+u8 b43_response_rate(const struct ieee80211_supported_band *sband,
+		     u32 basic_rates, u8 rate);
 bool b43_tx_rates_ok(struct b43_wldev *dev,
 		     const struct ieee80211_tx_info *info);
 bool b43_txstatus_mpdu_acked(const struct b43_txstatus *status,
