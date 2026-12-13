@@ -40,6 +40,14 @@ int bcmn_bus_scan(struct bcmn_bus *bus);
 int bcmn_sprom_get(struct bcmn_bus *bus);
 
 /* driver_chipcommon.c */
+/*
+ * The WLAN of the BCM63178 and the BCM6755: what its ChipCommon and PMU
+ * need is not known, so they are left as the boot loader set them up.
+ */
+static inline bool bcmn_cc_left_alone(struct bcmn_bus *bus)
+{
+	return bus->chipinfo.id == BCMN_CHIP_ID_BCM63178;
+}
 void bcmn_core_chipcommon_early_init(struct bcmn_drv_cc *cc);
 void bcmn_core_chipcommon_init(struct bcmn_drv_cc *cc);
 void bcmn_chipco_bcm4331_ext_pa_lines_ctl(struct bcmn_drv_cc *cc, bool enable);
@@ -130,6 +138,21 @@ static inline void bcmn_host_soc_bcm6362_unregister_driver(void)
 {
 }
 #endif /* CONFIG_BCMN_HOST_SOC_BCM6362 */
+
+/* host_soc_bca.c */
+#ifdef CONFIG_BCMN_HOST_SOC_BCA
+int __init bcmn_host_soc_bca_register_driver(void);
+void bcmn_host_soc_bca_unregister_driver(void);
+#else
+static inline int __init bcmn_host_soc_bca_register_driver(void)
+{
+	return 0;
+}
+
+static inline void bcmn_host_soc_bca_unregister_driver(void)
+{
+}
+#endif /* CONFIG_BCMN_HOST_SOC_BCA */
 
 /* driver_pci.c */
 #ifdef CONFIG_BCMN_DRIVER_PCI

@@ -1,0 +1,70 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+#ifndef B67_RX_H_
+#define B67_RX_H_
+
+#include <linux/nl80211.h>
+#include <linux/types.h>
+
+/* Indirect DMA queue select; queue 0x20 also owns the RX engine */
+#define B67_MMIO_INDQSEL		0x0C0
+#define  B67_INDQSEL_FIFO0		0x20
+
+struct bcmn_device;
+struct b67_wl;
+struct seq_file;
+struct sk_buff_head;
+struct b67_rx;
+
+/* The parts of receive that ax_rx_times times, for debugfs */
+enum b67_rx_part {
+	B67_RXT_RUN,		/* A poll's look: the rings, then mac80211 */
+	B67_RXT_EPISODE,	/* The rings: b67_rx_episode() */
+	B67_RXT_FRAME,		/* Of that, each buffer taken */
+	B67_RXT_STATUS,		/* Of that, its frame status word */
+	B67_RXT_COPY,		/* Its skb, made and filled */
+	B67_RXT_CRC,		/* The FCS, checked by the CRC */
+	B67_RXT_MAC80211,	/* ieee80211_rx_list() */
+	B67_RXT_STACK,		/* The network stack, forwarding included */
+	B67_RXT_PARTS,
+};
+
+/*
+ * The RX poll stopped at a frame status word not yet written polls again
+ * after this (IRQ.md 7): a starting value, not a hardware fact, since how
+ * far the word may lag CD is not known
+ */
+#define B67_RXB_REPOLL_US		20
+
+/*
+ * The RX poll takes at most B67_RX_POLL_CHUNK buffers at a time, and stops
+ * after B67_RX_POLL_US with its budget returned (IRQ.md 13): choices, not
+ * hardware facts. A threaded NAPI's kthread reschedules between polls, so a
+ * thread woken on its CPU waits for one poll at most: about B67_RX_POLL_US
+ * and a chunk.
+ */
+#define B67_RX_POLL_CHUNK		16
+#define B67_RX_POLL_US			500
+
+struct b67_rx *b67_rx_alloc(struct b67_wl *wl,
+			    enum nl80211_band band);
+void b67_rx_free(struct b67_rx *rx);
+int b67_rx_init(struct b67_rx *rx);
+void b67_rx_release(struct b67_rx *rx);
+void b67_rx_limit(struct b67_rx *rx);
+void b67_rx_keep_bad(struct b67_rx *rx, bool on);
+void b67_rx_status_init(struct b67_rx *rx);
+bool b67_rx_irq_ack(struct b67_rx *rx);
+void b67_rx_irq_mask(struct b67_rx *rx, bool mask);
+bool b67_rx_status_waits(const struct b67_rx *rx);
+struct bcmn_device *b67_rx_m2m(const struct b67_rx *rx);
+unsigned int b67_rx_episode(struct b67_rx *rx, struct sk_buff_head *frames,
+			    unsigned int budget);
+void b67_rx_summary(struct b67_rx *rx);
+void b67_rx_dump(struct b67_rx *rx, struct seq_file *s);
+u64 b67_rx_clock(void);
+void b67_rx_time(struct b67_rx *rx, enum b67_rx_part part, u64 since,
+		 unsigned int n);
+void b67_rx_status_stop(struct b67_rx *rx);
+void b67_rx_stop(struct b67_rx *rx);
+
+#endif /* B67_RX_H_ */
