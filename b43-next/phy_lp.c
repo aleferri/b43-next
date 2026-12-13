@@ -25,20 +25,44 @@ static const char *const lpphy_cal_rccal_fails[] = {
 	"iq_est", "rx_timeout", "tx_timeout",
 };
 static const char *const lpphy_cal_txiqlo_fails[] = { "functional", "timeout" };
+static const char *const lpphy_cal_txpctl_modes[] = {
+	[B43_LPPHY_TXPCTL_UNKNOWN]	= "unknown",
+	[B43_LPPHY_TXPCTL_OFF]		= "off",
+	[B43_LPPHY_TXPCTL_SW]		= "sw",
+	[B43_LPPHY_TXPCTL_HW]		= "hw",
+	[B43_LPPHY_TXPCTL_HW_NOCOEF]	= "hw_nocoef",
+};
 
 /* The entries of the calibration statistics, see lpphy_cal_entries[] */
 enum {
+	LP_CAL_RCCAL_LB_PWR,
 	LP_CAL_RCCAL_LOOPBACK,
 	LP_CAL_RCCAL_FAIL,
 	LP_CAL_RCCAL_PWR,
 	LP_CAL_RCCAL_ERR,
 	LP_CAL_RCCAL_CAP,
 	LP_CAL_RCCAL_TRIM,
-	LP_CAL_RXIQ_SEED,
+	LP_CAL_RCCAL_REGS,
 	LP_CAL_VCO,
+	LP_CAL_TXIQLO_TARGET,
+	LP_CAL_TXIQLO_POWER,
 	LP_CAL_TXIQLO_FAIL,
+	LP_CAL_TXIQLO_STEP,
 	LP_CAL_TXIQLO_COEF,
+	LP_CAL_TXIQLO_RESTORE,
+	LP_CAL_RXIQ_SEED,
+	LP_CAL_RXIQ_COMP,
+	LP_CAL_IDLE_TSSI_STAT,
+	LP_CAL_IDLE_TSSI,
+	LP_CAL_TXPWR_LIMIT,
+	LP_CAL_TXPWR_TARGET,
+	LP_CAL_TXPWR_EST,
+	LP_CAL_TXPWR_NPT,
+	LP_CAL_TXPWR_PCTL,
 };
+
+/* The RC calibration's tones, DDFS steps 5 to 25 */
+#define LPPHY_RCCAL_TONES	21
 
 
 static inline u16 channel2freq_lp(u8 channel)
@@ -726,16 +750,18 @@ static void lpphy_set_rc_cap(struct b43_wldev *dev)
 	struct b43_phy_lp *lpphy = dev->phy.lp;
 
 	u8 rc_cap = (lpphy->rc_cap & 0x1F) >> 1;
+	u8 rxbb = max_t(u8, lpphy->rc_cap - 4, 0x80);
+	u8 rxg = ((lpphy->rc_cap & 0x1F) >> 2) | 0x80;
 
 	/* Channel 14 has the wide TX filter and keeps the calibrated cap. */
 	if (dev->phy.rev == 1 && lpphy->channel != 14)
 		rc_cap = min_t(u8, rc_cap + 5, 15);
 
-	b43_radio_write(dev, B2062_N_RXBB_CALIB2,
-			max_t(u8, lpphy->rc_cap - 4, 0x80));
+	b43_radio_write(dev, B2062_N_RXBB_CALIB2, rxbb);
 	b43_radio_write(dev, B2062_N_TX_CTL_A, rc_cap | 0x80);
-	b43_radio_write(dev, B2062_S_RXG_CNT16,
-			((lpphy->rc_cap & 0x1F) >> 2) | 0x80);
+	b43_radio_write(dev, B2062_S_RXG_CNT16, rxg);
+	b43_cal_report(dev, LP_CAL_RCCAL_REGS, lpphy->rc_cap, rxbb,
+		       rc_cap | 0x80, rxg);
 }
 
 static u8 lpphy_get_bb_mult(struct b43_wldev *dev)
@@ -1067,9 +1093,12 @@ static int lpphy_loopback(struct b43_wldev *dev)
 	for (i = 0; i < 32; i++) {
 		lpphy_set_rx_gain_by_index(dev, i);
 		lpphy_run_ddfs(dev, 1, 1, 5, 5, 0);
-		if (!(lpphy_rx_iq_est(dev, 1000, 32, &iq_est)))
+		if (!(lpphy_rx_iq_est(dev, 1000, 32, &iq_est))) {
+			b43_cal_report(dev, LP_CAL_RCCAL_LB_PWR, i, 0, 0);
 			continue;
+		}
 		tmp = (iq_est.i_pwr + iq_est.q_pwr) / 1000;
+		b43_cal_report(dev, LP_CAL_RCCAL_LB_PWR, i, 1, tmp);
 		if ((tmp > 4000) && (tmp < 10000)) {
 			index = i;
 			break;
@@ -1215,6 +1244,9 @@ static bool lpphy_tx_power_targets(struct b43_wldev *dev)
 		b43_ppr_apply_max(&ppr, INT_TO_Q52(dev->phy.desired_txpower));
 	b43_ppr_add(&ppr, -6);
 	b43_ppr_apply_min(&ppr, LPPHY_TX_PWR_FLOOR);
+	b43_cal_begin(dev, B43_CAL_TXPWR);
+	b43_cal_report(dev, LP_CAL_TXPWR_LIMIT, chan->max_power, gain,
+		       dev->phy.desired_txpower, cck);
 
 	lo = LPPHY_TX_PWR_FLOOR;
 	changed = lo != old_lo;
@@ -1229,6 +1261,15 @@ static bool lpphy_tx_power_targets(struct b43_wldev *dev)
 
 		changed |= off != lpphy->tx_pwr_offset[i];
 		lpphy->tx_pwr_offset[i] = off;
+	}
+	if (b43_cal_on(dev)) {
+		u32 v[1 + ARRAY_SIZE(lpphy->tx_pwr_offset)];
+
+		v[0] = lo;
+		for (i = 0; i < ARRAY_SIZE(lpphy->tx_pwr_offset); i++)
+			v[1 + i] = lpphy->tx_pwr_offset[i];
+		b43_cal_report_values(dev, LP_CAL_TXPWR_TARGET, v,
+				      ARRAY_SIZE(v));
 	}
 	return changed;
 }
@@ -1247,7 +1288,7 @@ static void lpphy_tx_power_reset_npt(struct b43_wldev *dev)
 static void lpphy_tx_power_update_npt(struct b43_wldev *dev)
 {
 	struct b43_phy_lp *lpphy = dev->phy.lp;
-	u16 tx_total, npt;
+	u16 tx_total, npt, stat;
 
 	tx_total = b43_shm_read16(dev, B43_SHM_SHARED, 0xE0);
 	npt = (b43_phy_read(dev, B43_LPPHY_TX_PWR_CTL_NNUM) & 0x700) >> 8;
@@ -1261,8 +1302,10 @@ static void lpphy_tx_power_update_npt(struct b43_wldev *dev)
 				0xF8FF, npt << 8);
 	}
 	lpphy->tssi_npt = npt;
-	lpphy->tssi_idx = (b43_phy_read(dev, B43_LPPHY_TX_PWR_CTL_STAT) &
-			   0x7F00) >> 8;
+	stat = b43_phy_read(dev, B43_LPPHY_TX_PWR_CTL_STAT);
+	lpphy->tssi_idx = (stat & 0x7F00) >> 8;
+	b43_cal_report(dev, LP_CAL_TXPWR_NPT, tx_total, npt, lpphy->tssi_idx,
+		       stat);
 }
 
 static u8 lpphy_tx_pwr_table(struct b43_wldev *dev)
@@ -1285,6 +1328,7 @@ static void lpphy_tx_power_recalc_target(struct b43_wldev *dev)
 	u16 freq = dev->phy.chandef->chan->center_freq;
 	u8 table = lpphy_tx_pwr_table(dev);
 	u32 offset[ARRAY_SIZE(lpphy->tx_pwr_offset)];
+	u32 est[4 + 64];
 	const s16 *pa;
 	unsigned int i;
 
@@ -1301,9 +1345,15 @@ static void lpphy_tx_power_recalc_target(struct b43_wldev *dev)
 		else
 			pa = lpphy->txpah;
 		/* The TSSI to power table: wl's 64 entries on the BCM4312 */
-		for (i = 0; i < 64; i++)
-			b43_lptab_write(dev, B43_LPTAB32(table, i),
-					b43_ppr_est_pwr(pa[2], pa[0], pa[1], i));
+		est[0] = freq;
+		for (i = 0; i < 3; i++)
+			est[1 + i] = pa[i];
+		for (i = 0; i < 64; i++) {
+			est[4 + i] = b43_ppr_est_pwr(pa[2], pa[0], pa[1], i);
+			b43_lptab_write(dev, B43_LPTAB32(table, i), est[4 + i]);
+		}
+		b43_cal_report_values(dev, LP_CAL_TXPWR_EST, est,
+				      ARRAY_SIZE(est));
 		lpphy->tgt_tx_freq = freq;
 	}
 
@@ -1360,6 +1410,21 @@ static void lpphy_set_tx_power_control(struct b43_wldev *dev,
 	lpphy_write_tx_pctl_mode_to_hardware(dev);
 }
 
+static void lpphy_cal_report_pctl(struct b43_wldev *dev)
+{
+	if (!b43_cal_on(dev))
+		return;
+	B43_CAL_PEEK(dev, 1);
+	b43_cal_report(dev, LP_CAL_TXPWR_PCTL, dev->phy.lp->txpctl_mode,
+		       b43_phy_read(dev, B43_LPPHY_TX_PWR_CTL_CMD),
+		       b43_phy_read(dev, B43_LPPHY_TX_PWR_CTL_NNUM),
+		       b43_phy_read(dev, B43_LPPHY_TX_PWR_CTL_IDLETSSI),
+		       b43_phy_read(dev, B43_LPPHY_TX_PWR_CTL_TARGETPWR),
+		       b43_phy_read(dev, B43_LPPHY_TX_PWR_CTL_STAT),
+		       b43_phy_read(dev, B43_LPPHY_TX_PWR_CTL_DELTAPWR_LIMIT));
+	B43_CAL_PEEK(dev, 0);
+}
+
 static int b43_lpphy_op_switch_channel(struct b43_wldev *dev,
 				       unsigned int new_channel);
 
@@ -1381,6 +1446,7 @@ static void lpphy_rev0_1_rc_calib(struct b43_wldev *dev)
 	    old_rf2_ovr, old_rf2_ovrval, old_phy_ctl;
 	enum b43_lpphy_txpctl_mode old_txpctl;
 	u32 normal_pwr, ideal_pwr, mean_sq_pwr, tmp = 0, mean_sq_pwr_min = 0;
+	u32 pwr[1 + LPPHY_RCCAL_TONES];
 	int loopback, i, j, inner_sum;
 
 	b43_cal_begin(dev, B43_CAL_RCCAL);
@@ -1413,14 +1479,17 @@ static void lpphy_rev0_1_rc_calib(struct b43_wldev *dev)
 	for (i = 128; i <= 159; i++) {
 		b43_radio_write(dev, B2062_N_RXBB_CALIB2, i);
 		inner_sum = 0;
+		pwr[0] = i;
 		for (j = 5; j <= 25; j++) {
 			lpphy_run_ddfs(dev, 1, 1, j, j, 0);
 			if (!(lpphy_rx_iq_est(dev, 1000, 32, &iq_est))) {
+				b43_cal_report_values(dev, LP_CAL_RCCAL_PWR, pwr,
+						      j - 4);
 				b43_cal_report(dev, LP_CAL_RCCAL_FAIL, 0, i, j);
 				goto finish;
 			}
 			mean_sq_pwr = iq_est.i_pwr + iq_est.q_pwr;
-			b43_cal_report(dev, LP_CAL_RCCAL_PWR, i, j, mean_sq_pwr);
+			pwr[j - 4] = mean_sq_pwr;
 			if (j == 5)
 				tmp = mean_sq_pwr;
 			ideal_pwr = ((ideal_pwr_table[j-5] >> 3) + 1) >> 1;
@@ -1429,6 +1498,8 @@ static void lpphy_rev0_1_rc_calib(struct b43_wldev *dev)
 			mean_sq_pwr *= mean_sq_pwr;
 			inner_sum += mean_sq_pwr;
 		}
+		b43_cal_report_values(dev, LP_CAL_RCCAL_PWR, pwr,
+				      ARRAY_SIZE(pwr));
 		b43_cal_report(dev, LP_CAL_RCCAL_ERR, i, inner_sum);
 		if ((i == 128) || (inner_sum < mean_sq_pwr_min)) {
 			lpphy->rc_cap = i;
@@ -1694,7 +1765,7 @@ static void lpphy_set_tssi_mux(struct b43_wldev *dev, enum tssi_mux_mode mode)
 
 static void lpphy_tx_pctl_init_hw(struct b43_wldev *dev)
 {
-	u16 tmp;
+	u16 tmp, idle;
 	int i;
 
 	lpphy_clear_tx_power_offsets(dev);
@@ -1731,13 +1802,17 @@ static void lpphy_tx_pctl_init_hw(struct b43_wldev *dev)
 		lpphy_set_tx_power_by_index(dev, 0x7F);
 	}
 
+	b43_cal_begin(dev, B43_CAL_IDLE_TSSI);
 	b43_dummy_transmission(dev, true, true);
 
 	tmp = b43_phy_read(dev, B43_LPPHY_TX_PWR_CTL_STAT);
+	b43_cal_report(dev, LP_CAL_IDLE_TSSI_STAT, tmp);
 	b43_phy_mask(dev, B43_LPPHY_TX_PWR_CTL_DELTAPWR_LIMIT, 0x00FF);
 	if (tmp & 0x8000) {
-		b43_phy_maskset(dev, B43_LPPHY_TX_PWR_CTL_IDLETSSI,
-				0xFFC0, ((tmp & 0xFF) - 32) & 0x3F);
+		idle = ((tmp & 0xFF) - 32) & 0x3F;
+		b43_phy_maskset(dev, B43_LPPHY_TX_PWR_CTL_IDLETSSI, 0xFFC0,
+				idle);
+		b43_cal_report(dev, LP_CAL_IDLE_TSSI, idle);
 	}
 
 	b43_phy_mask(dev, B43_LPPHY_RF_OVERRIDE_0, 0xEFFF);
@@ -2002,10 +2077,10 @@ static bool lpphy_iqcal_wait(struct b43_wldev *dev)
 }
 
 /*
- * Whether the IQLO engine sees the loopback tone. Leaves the tone playing
- * and the receiver deaf.
+ * The power of the loopback tone the IQLO engine sees, 0 without it. Leaves
+ * the tone playing and the receiver deaf.
  */
-static bool lpphy_tx_iqlo_functional(struct b43_wldev *dev)
+static u16 lpphy_tx_iqlo_power(struct b43_wldev *dev)
 {
 	struct lpphy_tx_gains old_gains, new_gains = {
 		.gm = 6, .pga = 12, .pad = 12, .dac = 5,
@@ -2037,7 +2112,7 @@ static bool lpphy_tx_iqlo_functional(struct b43_wldev *dev)
 	lpphy_set_bb_mult(dev, bb_mult);
 	b43_radio_maskset(dev, B2062_N_IQ_CALIB_CTL0, 0xFF88, (ctl << 4) | ctl);
 
-	return power != 0;
+	return power;
 }
 
 struct lpphy_iqlo_step {
@@ -2076,10 +2151,9 @@ static void lpphy_tx_iqlo_cal(struct b43_wldev *dev,
 	unsigned int nsteps, i;
 	enum b43_lpphy_txpctl_mode old_pctl;
 	struct lpphy_tx_gains old_gains;
-	u16 coeffs[11], rssi_ctl, rssi_sel, iq_calib, diq = 0, tmp;
+	u16 coeffs[11], rssi_ctl, rssi_sel, iq_calib, diq = 0, tmp, power;
 	bool old_ovr;
 
-	b43_cal_begin(dev, B43_CAL_TXIQLO);
 	if (recal) {
 		steps = lpphy_iqlo_recal;
 		nsteps = ARRAY_SIZE(lpphy_iqlo_recal);
@@ -2119,7 +2193,11 @@ static void lpphy_tx_iqlo_cal(struct b43_wldev *dev,
 			     ARRAY_SIZE(lpphy_iqlo_ir_ladder),
 			     lpphy_iqlo_ir_ladder);
 
-	for (i = 1; !lpphy_tx_iqlo_functional(dev); i++) {
+	for (i = 1; ; i++) {
+		power = lpphy_tx_iqlo_power(dev);
+		b43_cal_report(dev, LP_CAL_TXIQLO_POWER, i, power);
+		if (power)
+			break;
 		if (i > 20) {
 			b43_cal_report(dev, LP_CAL_TXIQLO_FAIL, 0, 0);
 			goto cleanup;
@@ -2149,6 +2227,9 @@ static void lpphy_tx_iqlo_cal(struct b43_wldev *dev,
 		}
 		b43_lptab_read_bulk(dev, B43_LPTAB16(0, 96),
 				    ARRAY_SIZE(coeffs), coeffs);
+		b43_cal_report_vec16(dev, LP_CAL_TXIQLO_STEP,
+				     (const u32[]){ steps[i].cmd, steps[i].num },
+				     2, coeffs, ARRAY_SIZE(coeffs));
 		b43_lptab_write_bulk(dev, B43_LPTAB16(0, 64),
 				     ARRAY_SIZE(coeffs), coeffs);
 		if (type == 3 || type == 4)
@@ -2162,10 +2243,9 @@ static void lpphy_tx_iqlo_cal(struct b43_wldev *dev,
 			     lpphy->tx_iqloc_best_coeffs);
 	b43_lptab_write_bulk(dev, B43_LPTAB16(0, 85), 2,
 			     &lpphy->tx_iqloc_best_coeffs[5]);
-	b43_cal_report(dev, LP_CAL_TXIQLO_COEF, recal,
-		       lpphy->tx_iqloc_best_coeffs[0],
-		       lpphy->tx_iqloc_best_coeffs[1],
-		       lpphy->tx_iqloc_best_coeffs[5]);
+	b43_cal_report_vec16(dev, LP_CAL_TXIQLO_COEF, (const u32[]){ recal }, 1,
+			     lpphy->tx_iqloc_best_coeffs,
+			     ARRAY_SIZE(lpphy->tx_iqloc_best_coeffs));
 
 cleanup:
 	b43_phy_mask(dev, B43_LPPHY_SMPL_PLAY_COUNT, 0xF000);
@@ -2201,6 +2281,9 @@ static void lpphy_txpwrtbl_iqlo_cal(struct b43_wldev *dev, bool recal)
 			bb_mult = 0x96;
 		}
 	}
+	b43_cal_begin(dev, B43_CAL_TXIQLO);
+	b43_cal_report(dev, LP_CAL_TXIQLO_TARGET, recal, target.gm, target.pga,
+		       target.pad, target.dac, bb_mult);
 	lpphy_set_bb_mult(dev, bb_mult);
 	lpphy_set_pa_off_over(dev);
 
@@ -2221,6 +2304,16 @@ static u16 lpphy_loft_reg(s8 v)
 	return v < 0 ? 0xFF00 | (-v << 4) : v;
 }
 
+static void lpphy_cal_report_rx_iq_comp(struct b43_wldev *dev)
+{
+	if (!b43_cal_on(dev))
+		return;
+	B43_CAL_PEEK(dev, 1);
+	b43_cal_report(dev, LP_CAL_RXIQ_COMP,
+		       b43_phy_read(dev, B43_LPPHY_RX_COMP_COEFF_S));
+	B43_CAL_PEEK(dev, 0);
+}
+
 /*
  * The calibrations' results applied again after a core init, as wl does at
  * the interface's up on the BCM4312: the TX I/Q and LO coefficients, also
@@ -2232,6 +2325,10 @@ static void lpphy_restore_calibration(struct b43_wldev *dev)
 {
 	struct b43_phy_lp *lpphy = dev->phy.lp;
 	const u16 *best = lpphy->tx_iqloc_best_coeffs;
+	const u16 loft[] = {
+		lpphy_loft_reg(best[7] >> 8), lpphy_loft_reg(best[7]),
+		lpphy_loft_reg(best[9] >> 8), lpphy_loft_reg(best[9]),
+	};
 	u8 table = lpphy_tx_pwr_table(dev);
 	u32 val;
 	int i;
@@ -2245,11 +2342,15 @@ static void lpphy_restore_calibration(struct b43_wldev *dev)
 		b43_lptab_write(dev, B43_LPTAB32(table, 0x140 + i), val);
 		b43_lptab_write(dev, B43_LPTAB32(table, 0x1C0 + i), best[5]);
 	}
-	b43_radio_write(dev, B2062_N_TX_CTL3, lpphy_loft_reg(best[7] >> 8));
-	b43_radio_write(dev, B2062_N_TX_CTL4, lpphy_loft_reg(best[7]));
-	b43_radio_write(dev, B2062_N_TX_CTL5, lpphy_loft_reg(best[9] >> 8));
-	b43_radio_write(dev, B2062_N_TX_CTL6, lpphy_loft_reg(best[9]));
+	b43_radio_write(dev, B2062_N_TX_CTL3, loft[0]);
+	b43_radio_write(dev, B2062_N_TX_CTL4, loft[1]);
+	b43_radio_write(dev, B2062_N_TX_CTL5, loft[2]);
+	b43_radio_write(dev, B2062_N_TX_CTL6, loft[3]);
+	b43_cal_report_vec16(dev, LP_CAL_TXIQLO_RESTORE,
+			     (const u32[]){ best[0], best[1], best[5] }, 3,
+			     loft, ARRAY_SIZE(loft));
 	b43_phy_write(dev, B43_LPPHY_RX_COMP_COEFF_S, lpphy->rx_iq_comp);
+	lpphy_cal_report_rx_iq_comp(dev);
 }
 
 static void lpphy_papd_cal_txpwr(struct b43_wldev *dev)
@@ -2308,6 +2409,7 @@ static bool lpphy_set_rx_iq_comp(struct b43_wldev *dev)
 	b43_phy_maskset(dev, B43_LPPHY_RX_COMP_COEFF_S,
 			0x00FF, iqcomp->c0 << 8);
 	lpphy->rx_iq_comp = ((u8)iqcomp->c0 << 8) | (u8)iqcomp->c1;
+	lpphy_cal_report_rx_iq_comp(dev);
 	return true;
 }
 
@@ -2323,6 +2425,7 @@ static void lpphy_calibration(struct b43_wldev *dev)
 	}
 
 	b43_mac_suspend(dev);
+	lpphy_cal_report_pctl(dev);
 
 	lpphy_btcoex_override(dev);
 	if (dev->phy.rev >= 2)
@@ -3042,6 +3145,7 @@ static int b43_lpphy_op_switch_channel(struct b43_wldev *dev,
 		lpphy_tx_power_recalc_target(dev);
 		lpphy_set_tx_power_control(dev, B43_LPPHY_TXPCTL_HW);
 	}
+	lpphy_cal_report_pctl(dev);
 
 	return 0;
 }
@@ -3099,6 +3203,7 @@ static void b43_lpphy_op_adjust_txpower(struct b43_wldev *dev)
 {
 	b43_mac_suspend(dev);
 	lpphy_tx_power_recalc_target(dev);
+	lpphy_cal_report_pctl(dev);
 	b43_mac_enable(dev);
 }
 
@@ -3127,29 +3232,67 @@ static void b43_lpphy_op_pwork_15sec(struct b43_wldev *dev)
 }
 
 B43_CAL_TABLE(lpphy_cal_entries) = {
+	B43_CAL_ENTRY(LP_CAL_RCCAL_LB_PWR, RCCAL, "lb_pwr", SAMPLED, 32,
+		      B43_CAL_U(gain_idx), B43_CAL_U(done), B43_CAL_U(pwr)),
 	B43_CAL_ENTRY(LP_CAL_RCCAL_LOOPBACK, RCCAL, "loopback", EVALUATED, 1,
 		      B43_CAL_S(gain_idx)),
 	B43_CAL_ENTRY(LP_CAL_RCCAL_FAIL, RCCAL, "fail", EVALUATED, 2,
 		      B43_CAL_E(reason, lpphy_cal_rccal_fails), B43_CAL_S(cap),
 		      B43_CAL_S(tone)),
 	B43_CAL_ENTRY(LP_CAL_RCCAL_PWR, RCCAL, "pwr", SAMPLED, 32,
-		      B43_CAL_U(cap), B43_CAL_U(tone), B43_CAL_U(pwr)),
+		      B43_CAL_U(cap), B43_CAL_UV(pwr, LPPHY_RCCAL_TONES)),
 	B43_CAL_ENTRY(LP_CAL_RCCAL_ERR, RCCAL, "err", EVALUATED, 32,
 		      B43_CAL_U(cap), B43_CAL_S(err)),
 	B43_CAL_ENTRY(LP_CAL_RCCAL_CAP, RCCAL, "cap", COMPUTED, 1,
 		      B43_CAL_U(rc_cap)),
 	B43_CAL_ENTRY(LP_CAL_RCCAL_TRIM, RCCAL, "trim", READBACK, 1,
 		      B43_CAL_X(rx_bb_sp8, 2), B43_CAL_X(tx_bb_sp3, 2)),
-	B43_CAL_ENTRY(LP_CAL_RXIQ_SEED, RXIQ, "seed", EVALUATED, 1,
-		      B43_CAL_X(c0, 2), B43_CAL_X(c1, 2)),
+	B43_CAL_ENTRY(LP_CAL_RCCAL_REGS, RCCAL, "regs", COMPUTED, 3,
+		      B43_CAL_U(rc_cap), B43_CAL_X(rxbb_calib2, 2),
+		      B43_CAL_X(tx_ctl_a, 2), B43_CAL_X(rxg_cnt16, 2)),
 	B43_CAL_ENTRY(LP_CAL_VCO, VCOCAL, "lock", SAMPLED, 2,
 		      B43_CAL_U(try), B43_CAL_U(unlocked)),
+	B43_CAL_ENTRY(LP_CAL_TXIQLO_TARGET, TXIQLO, "target", EVALUATED, 2,
+		      B43_CAL_U(recal), B43_CAL_U(gm), B43_CAL_U(pga),
+		      B43_CAL_U(pad), B43_CAL_U(dac), B43_CAL_U(bb_mult)),
+	B43_CAL_ENTRY(LP_CAL_TXIQLO_POWER, TXIQLO, "power", SAMPLED, 21,
+		      B43_CAL_U(try), B43_CAL_U(power)),
 	B43_CAL_ENTRY(LP_CAL_TXIQLO_FAIL, TXIQLO, "fail", EVALUATED, 2,
 		      B43_CAL_E(reason, lpphy_cal_txiqlo_fails),
 		      B43_CAL_X(cmd, 4)),
+	B43_CAL_ENTRY(LP_CAL_TXIQLO_STEP, TXIQLO, "step", SAMPLED, 7,
+		      B43_CAL_X(cmd, 4), B43_CAL_X(num, 4),
+		      B43_CAL_XV(coefs, 4, 11)),
 	B43_CAL_ENTRY(LP_CAL_TXIQLO_COEF, TXIQLO, "coef", COMPUTED, 2,
-		      B43_CAL_U(recal), B43_CAL_X(a, 4), B43_CAL_X(b, 4),
-		      B43_CAL_X(didq, 4)),
+		      B43_CAL_U(recal), B43_CAL_XV(coefs, 4, 11)),
+	B43_CAL_ENTRY(LP_CAL_TXIQLO_RESTORE, TXIQLO, "restore", COMPUTED, 1,
+		      B43_CAL_X(a, 4), B43_CAL_X(b, 4), B43_CAL_X(didq, 4),
+		      B43_CAL_XV(loft, 4, 4)),
+	B43_CAL_ENTRY(LP_CAL_RXIQ_SEED, RXIQ, "seed", EVALUATED, 1,
+		      B43_CAL_X(c0, 2), B43_CAL_X(c1, 2)),
+	B43_CAL_ENTRY(LP_CAL_RXIQ_COMP, RXIQ, "comp", READBACK, 2,
+		      B43_CAL_X(comp, 4)),
+	B43_CAL_ENTRY(LP_CAL_IDLE_TSSI_STAT, IDLE_TSSI, "stat", SAMPLED, 3,
+		      B43_CAL_X(stat, 4)),
+	B43_CAL_ENTRY(LP_CAL_IDLE_TSSI, IDLE_TSSI, "idle", COMPUTED, 3,
+		      B43_CAL_U(tssi)),
+	B43_CAL_ENTRY(LP_CAL_TXPWR_LIMIT, TXPWR, "limit", EVALUATED, 3,
+		      B43_CAL_U(max_power), B43_CAL_S(ant_gain),
+		      B43_CAL_U(user), B43_CAL_U(cck_locale)),
+	B43_CAL_ENTRY(LP_CAL_TXPWR_TARGET, TXPWR, "target", COMPUTED, 3,
+		      B43_CAL_U(base),
+		      B43_CAL_UV(offset,
+				 B43_PPR_CCK_RATES + B43_PPR_OFDM_RATES)),
+	B43_CAL_ENTRY(LP_CAL_TXPWR_EST, TXPWR, "est", COMPUTED, 1,
+		      B43_CAL_U(freq), B43_CAL_SV(pa, 3), B43_CAL_SV(est, 64)),
+	B43_CAL_ENTRY(LP_CAL_TXPWR_NPT, TXPWR, "npt", SAMPLED, 4,
+		      B43_CAL_U(tx_total), B43_CAL_U(npt), B43_CAL_U(tssi_idx),
+		      B43_CAL_X(stat, 4)),
+	B43_CAL_ENTRY(LP_CAL_TXPWR_PCTL, TXPWR, "pctl", READBACK, 4,
+		      B43_CAL_E(mode, lpphy_cal_txpctl_modes),
+		      B43_CAL_X(cmd, 4), B43_CAL_X(nnum, 4),
+		      B43_CAL_X(idletssi, 4), B43_CAL_X(targetpwr, 4),
+		      B43_CAL_X(stat, 4), B43_CAL_X(deltapwr, 4)),
 };
 
 const struct b43_phy_operations b43_phyops_lp = {
