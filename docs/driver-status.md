@@ -1,11 +1,13 @@
 # Driver status
 
-What each PHY family does in this tree, and how the two that b43 does not
-have, the AC-PHY and the LCN40-PHY, are put together. What is open is in
+What each PHY family does in this tree, what the LP-PHY does once retraced
+against wl, and how the two that b43 does not have, the AC-PHY and the
+LCN40-PHY, are put together. What is open is in
 [`retrace-todo.md`](retrace-todo.md) for the AC-PHY,
 [`n-retrace-todo.md`](n-retrace-todo.md) and
 [`ht-retrace-todo.md`](ht-retrace-todo.md) for the N-PHY and the HT-PHY,
-[`lcn-retrace-todo.md`](lcn-retrace-todo.md) for the LCN-PHY; the
+[`lcn-retrace-todo.md`](lcn-retrace-todo.md) for the LCN-PHY,
+[`lp-retrace-todo.md`](lp-retrace-todo.md) for the LP-PHY; the
 AC-PHY's measurements are in [`ac-phy.md`](ac-phy.md), the others' in the
 READMEs of their suites under `test/`.
 
@@ -18,12 +20,49 @@ is refused at the probe as an unsupported PHY.
 | family | bus | what b43-next takes | status |
 |---|---|---|---|
 | G | SSB | rev 9 or lower, radio 2050 | b43's |
-| LP | SSB | rev 2 or lower, radio 2062 or 2063 | b43's |
+| LP | SSB | rev 2 or lower, radio 2062 or 2063 | b43's, retraced against wl on the BCM4312, see [below](#the-lp-phy) |
 | N | SSB, BCMA | below rev 19, radio 2055, 2056, or 2057 rev 8, 9, 14 | b43's, retraced against wl on the BCM43217 |
 | HT | BCMA | rev 1 or lower, radio 2059 | b43's, retraced against wl on the BCM4331 |
 | LCN | BCMA | rev 1 or lower, radio 2064 | b43's, retraced against wl on the BCM4313 ([`test/phy_lcn`](../test/phy_lcn/README.md)) |
 | LCN40 | BCMA | rev 3, radio 2065 rev 0: the BCM43142 | partial, see [below](#the-lcn40-phy) |
 | AC | BCMA | rev 1 or lower, radio 2069 | BCM4352 and BCM4360 only, see [below](#the-ac-phy) |
+
+## The LP-PHY
+
+The BCM4312 (core rev 15, PHY rev 1, radio 2062 rev 2) on 2.4 GHz, from
+wl's bus traffic on the HP 550; other boards, and PHY revs 0 and 2, from wl
+on b43-tools' virtual HP 550 (`vboard.sh`). The scores are in
+[`test/phy_lp/README.md`](../test/phy_lp/README.md).
+
+### What works and what does not
+
+- On hardware, the HP 550's BCM4312: about 19 Mbit/s either way, at legacy
+  rates (the LP-PHY has no HT).
+- Init, channel switch and the init at an up as wl's on that board: channel
+  7, the RC calibration, then the operating channel; the TX I/Q-LO
+  calibration on rev 0/1; the RX I/Q compensation from the board's table,
+  as wl, which measures none. At an up rev 0/1 apply the kept results
+  instead of calibrating. `op_init` leaves the calibration, or the
+  applying, and the TX power control init to the tune `b43_phy_init()`
+  runs after it.
+- TX power: hardware control on every board, without the idle TSSI where
+  NOPA is set. The per-rate targets are brcmsmac's chain over the SROM's
+  limits: wl's CCK limit (17 dBm on channels 1-11), the regulatory and
+  user limits, less 1.5 dB, at least wl's floor, 9 dBm, the hardware's base.
+- Antenna 0 on rev 0/1, as wl: no diversity. No Bluetooth coexistence.
+- 2.4 GHz only: `b43_wireless_core_attach()` turns 5 GHz off on the
+  LP-PHY, and the 5 GHz paths of `phy_lp.c` are the specs' and have never
+  run.
+- The periodic calibration every 120 s from the 15 s work, where wl's
+  comes every 123 s: the TX I/Q-LO recalibration and the RX I/Q
+  compensation from the table, as wl.
+- Rev 2 (radio 2063) has wl's order and PLL words from the virtual board,
+  and none of wl's rev 2 calibrations: about 20% of wl's bus.
+
+The core does for it what wl does around the PHY on the BCM4312: its
+shared memory words (`b43_wireless_core_init()`), the TX FIFO sizes
+(`b43_txfifo_init_ht()`), the PHY control words without the power field
+(`b43_set_phytxctl_defaults()`).
 
 ## The LCN40-PHY
 
