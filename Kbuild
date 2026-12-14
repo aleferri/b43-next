@@ -22,14 +22,15 @@ endif
 ssbn-opts := SPROM BLOCKIO PCIHOST B43_PCI_BRIDGE DRIVER_PCICORE
 bcmn-opts := HOST_PCI DRIVER_PCI BLOCKIO
 
-# The PHY families each bus carries, as b43's Kconfig has them.
+# The PHY families each bus carries, as b43's Kconfig has them; ax is the
+# b67 driver (b67-next/), on BCMA.
 b43n-on-SSB	:= g n lp
-b43n-on-BCMA	:= n ht lcn lcn40 ac
+b43n-on-BCMA	:= n ht lcn lcn40 ac ax
 b43n-phys-all	:= $(sort $(b43n-on-SSB) $(b43n-on-BCMA))
 
 # B43_NEXT_PHYS: the PHY families to build, separated by spaces or commas.
 ifeq ($(origin B43_NEXT_PHYS),undefined)
-b43n-phys := g n lp ht lcn lcn40 ac
+b43n-phys := g n lp ht lcn lcn40 ac ax
 else
 b43n-phys := $(sort $(shell echo '$(subst $(comma), ,$(B43_NEXT_PHYS))' | tr A-Z a-z))
 endif
@@ -39,6 +40,15 @@ endif
 ifeq ($(B43_NEXT_KERNEL_BUS),y)
 b43n-opts := PCI_AUTOSELECT KERNEL_BUS
 b43n-buses := $(if $(CONFIG_SSB),SSB) $(if $(CONFIG_BCMA),BCMA)
+# The AX cores are on bcma-next's BCA host, which the kernel's bcma lacks.
+ifneq ($(CONFIG_MODULES),)
+ifneq ($(origin B43_NEXT_PHYS),undefined)
+ifneq ($(filter ax,$(b43n-phys)),)
+$(error b43-next: B43_NEXT_PHYS: 'ax' needs bcma-next, not the kernel's bcma)
+endif
+endif
+endif
+b43n-on-BCMA := $(filter-out ax,$(b43n-on-BCMA))
 else
 b43n-opts := PCI_AUTOSELECT
 b43n-buses := SSB BCMA
@@ -76,6 +86,11 @@ endif
 ifneq ($(CONFIG_BMIPS_GENERIC),)
 ifneq ($(CONFIG_OF),)
 bcmn-opts += HOST_SOC_BCM6362
+endif
+endif
+ifneq ($(CONFIG_OF),)
+ifneq ($(filter ax,$(b43n-phys-built)),)
+bcmn-opts += HOST_SOC_BCA
 endif
 endif
 ifneq ($(CONFIG_MAC80211_LEDS),)
@@ -149,6 +164,7 @@ b43-next-y += $(addprefix bcma-next/, \
 b43-next-$(CONFIG_BCMN_DRIVER_PCI) += bcma-next/driver_pci.o bcma-next/driver_pcie2.o
 b43-next-$(CONFIG_BCMN_HOST_PCI) += bcma-next/host_pci.o
 b43-next-$(CONFIG_BCMN_HOST_SOC_BCM6362) += bcma-next/host_soc_bcm6362.o
+b43-next-$(CONFIG_BCMN_HOST_SOC_BCA) += bcma-next/host_soc_bca.o
 endif
 
 b43-next-$(CONFIG_BCM47XX_NVRAM) += nvram/bcm47xx_sprom.o
@@ -169,3 +185,6 @@ b43-next-$(CONFIG_B43_NEXT_LEDS) += $(call b43n-obj,$(b43n-leds))
 b43-next-$(CONFIG_B43_NEXT_SDIO) += $(call b43n-obj,$(b43n-sdio))
 b43-next-$(CONFIG_B43_NEXT_DEBUG) += $(call b43n-obj,$(b43n-debugfs))
 b43-next-$(CONFIG_B43_NEXT_CALSTAT) += $(call b43n-obj,$(b43n-calstat))
+
+include $(src)/b67-next/files.mk
+b43-next-$(CONFIG_B43_NEXT_PHY_AX) += $(addprefix b67-next/,$(b67n-src:.c=.o))

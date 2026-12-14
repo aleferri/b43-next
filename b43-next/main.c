@@ -55,6 +55,9 @@
 #include "lo.h"
 #include "sdio.h"
 #include <linux/mmc/sdio_func.h>
+#ifdef CONFIG_B43_NEXT_PHY_AX
+#include "../b67-next/driver.h"
+#endif
 
 MODULE_DESCRIPTION("Broadcom B43 wireless driver");
 MODULE_AUTHOR("Martin Langer");
@@ -8844,6 +8847,9 @@ static const struct b43_init_step {
 #endif
 #ifdef CONFIG_B43_NEXT_SSB
 	{ b43_ssb_driver_init, b43_ssb_driver_exit },
+#endif
+#ifdef CONFIG_B43_NEXT_PHY_AX
+	{ b67_driver_init, b67_driver_exit },
 #endif
 };
 

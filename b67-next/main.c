@@ -50,6 +50,7 @@
 
 #include "b67.h"
 #include "bfgap.h"
+#include "driver.h"
 #include "main.h"
 #include "phy_common.h"
 #include "phy_ax.h"
@@ -61,13 +62,6 @@
 #include "tables_phy_ax.h"
 #include "txrec.h"
 
-MODULE_DESCRIPTION("Broadcom 802.11ax wireless driver");
-MODULE_AUTHOR("Martin Langer");
-MODULE_AUTHOR("Stefano Brivio");
-MODULE_AUTHOR("Michael Buesch");
-MODULE_AUTHOR("Gábor Stefanik");
-MODULE_AUTHOR("Rafał Miłecki");
-MODULE_LICENSE("GPL");
 MODULE_FIRMWARE("b67/ucode_mu130_1.fw");
 MODULE_FIRMWARE("b67/ucodex_mu130_1.fw");
 MODULE_FIRMWARE("b67/ax51initvals130_1.fw");
@@ -8590,13 +8584,21 @@ static void b67_remove(struct bcmn_device *core)
 }
 
 static struct bcmn_driver b67_bcma_driver = {
-	.name		= KBUILD_MODNAME,
+	.name		= "b67",
 	.id_table	= b67_bcma_tbl,
 	.probe		= b67_probe,
 	.remove		= b67_remove,
 };
 
-module_driver(b67_bcma_driver, bcmn_driver_register, bcmn_driver_unregister);
+int __init b67_driver_init(void)
+{
+	return bcmn_driver_register(&b67_bcma_driver);
+}
+
+void b67_driver_exit(void)
+{
+	bcmn_driver_unregister(&b67_bcma_driver);
+}
 
 /*
  * The 802.11ax cores of the BCA SoCs (rev 128 on): up and down

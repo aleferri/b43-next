@@ -21,7 +21,7 @@ jobs:
           make -j4 KSRC=$(echo /lib/modules/*/build) KCFLAGS=-Werror \
             BUILD=build-ssb B43_NEXT_PHYS=g,lp
           make -j4 KSRC=$(echo /lib/modules/*/build) KCFLAGS=-Werror \
-            BUILD=build-bcma B43_NEXT_PHYS=lcn,lcn40,ac
+            BUILD=build-bcma B43_NEXT_PHYS=lcn,lcn40,ac,ax
 
   tests:
     runs-on: ubuntu-latest
