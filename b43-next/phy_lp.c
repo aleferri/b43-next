@@ -1433,7 +1433,6 @@ static void lpphy_rev0_1_rc_calib(struct b43_wldev *dev)
 {
 	struct b43_phy_lp *lpphy = dev->phy.lp;
 	struct lpphy_iq_est iq_est = {};
-	struct lpphy_tx_gains tx_gains;
 	static const u32 ideal_pwr_table[21] = {
 		0x10000, 0x10557, 0x10e2d, 0x113e0, 0x10f22, 0x0ff64,
 		0x0eda2, 0x0e5d4, 0x0efd1, 0x0fbe8, 0x0b7b8, 0x04b35,
@@ -1454,7 +1453,7 @@ static void lpphy_rev0_1_rc_calib(struct b43_wldev *dev)
 	old_txg_ovr = !!(b43_phy_read(dev, B43_LPPHY_AFE_CTL_OVR) & 0x40);
 	old_bbmult = lpphy_get_bb_mult(dev);
 	if (old_txg_ovr)
-		tx_gains = lpphy_get_tx_gains(dev);
+		lpphy_get_tx_gains(dev);
 	old_rf_ovr = b43_phy_read(dev, B43_LPPHY_RF_OVERRIDE_0);
 	old_rf_ovrval = b43_phy_read(dev, B43_LPPHY_RF_OVERRIDE_VAL_0);
 	old_afe_ovr = b43_phy_read(dev, B43_LPPHY_AFE_CTL_OVR);
@@ -1519,16 +1518,12 @@ finish:
 	b43_phy_write(dev, B43_LPPHY_LP_PHY_CTL, old_phy_ctl);
 
 	lpphy_set_bb_mult(dev, old_bbmult);
-	if (old_txg_ovr) {
-		/*
-		 * SPEC FIXME: The specs say "get_tx_gains" here, which is
-		 * illogical. According to lwfinger, vendor driver v4.150.10.5
-		 * has a Set here, while v4.174.64.19 has a Get - regression in
-		 * the vendor driver? This should be tested this once the code
-		 * is testable.
-		 */
-		lpphy_set_tx_gains(dev, tx_gains);
-	}
+	/*
+	 * wl on the BCM4312 reads the gains here and at the start, and sets
+	 * none: the specs' get, not a restore
+	 */
+	if (old_txg_ovr)
+		lpphy_get_tx_gains(dev);
 	lpphy_set_tx_power_control(dev, old_txpctl);
 	if (lpphy->rc_cap) {
 		b43_cal_report(dev, LP_CAL_RCCAL_CAP, lpphy->rc_cap);
