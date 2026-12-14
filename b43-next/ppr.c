@@ -82,6 +82,31 @@ void b43_ppr_apply_max(struct b43_ppr *ppr, u8 max)
 		ppr->__all[i] = min(ppr->__all[i], max);
 }
 
+static void b43_ppr_cap(u8 *rates, unsigned int n, u8 max)
+{
+	unsigned int i;
+
+	for (i = 0; i < n; i++)
+		rates[i] = min(rates[i], max);
+}
+
+void b43_ppr_cap_cck(struct b43_ppr *ppr, u8 max)
+{
+	b43_ppr_cap(ppr->cck, B43_PPR_CCK_RATES, max);
+}
+
+void b43_ppr_cap_ofdm(struct b43_ppr *ppr, enum b43_ppr_bw bw,
+		      enum b43_ppr_mode mode, u8 max)
+{
+	b43_ppr_cap(ppr->ofdm[bw][mode], B43_PPR_OFDM_RATES, max);
+}
+
+void b43_ppr_cap_mcs(struct b43_ppr *ppr, enum b43_ppr_bw bw,
+		     enum b43_ppr_mode mode, u8 max)
+{
+	b43_ppr_cap(ppr->mcs[bw][mode], B43_PPR_MCS_RATES, max);
+}
+
 void b43_ppr_apply_min(struct b43_ppr *ppr, u8 min)
 {
 	unsigned int g, i, n;
@@ -267,12 +292,13 @@ static u8 *b43_ppr_load_mcs(struct b43_ppr *ppr, enum b43_ppr_bw bw,
 
 u8 b43_ppr_load_sprom_legacy(struct b43_ppr *ppr,
 			     const struct ssbn_sprom *sprom,
-			     enum b43_band band, bool ht)
+			     enum b43_band band, unsigned int flags)
 {
 	u8 maxp, *ofdm, *mcs;
 	u32 ofdm_po;
 	const u16 *mcs_po;
 	unsigned int i;
+	bool opo;
 
 	b43_ppr_clear(ppr);
 
@@ -304,11 +330,14 @@ u8 b43_ppr_load_sprom_legacy(struct b43_ppr *ppr,
 
 	if (band == B43_BAND_2G)
 		b43_ppr_load_cck(ppr, maxp, sprom->cck2gpo);
+	opo = (flags & B43_PPR_LEGACY_OPO) && band == B43_BAND_2G &&
+	      (!sprom->cck2gpo || sprom->cck2gpo == 0xFFFF);
 	ofdm = b43_ppr_load_ofdm(ppr, B43_PPR_BW_20, B43_PPR_SISO);
 	for (i = 0; i < B43_PPR_OFDM_RATES; i++)
-		ofdm[i] = b43_ppr_sub(maxp, b43_ppr_off(ofdm_po, i));
+		ofdm[i] = b43_ppr_sub(maxp, opo ? sprom->opo :
+						  b43_ppr_off(ofdm_po, i));
 
-	if (ht) {
+	if (flags & B43_PPR_LEGACY_MCS) {
 		ppr->mcs_num = 8;
 		mcs = b43_ppr_load_mcs(ppr, B43_PPR_BW_20, B43_PPR_SISO);
 		for (i = 0; i < 8; i++)

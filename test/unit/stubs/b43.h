@@ -199,6 +199,7 @@ struct ssbn_sprom {
 	/* Single-chain maxima and rate offsets of rev 8 and before (ppr.c). */
 	u8 maxpwr_bg, maxpwr_al, maxpwr_a, maxpwr_ah;
 	u16 cck2gpo;
+	u8 opo;
 	u32 ofdm2gpo, ofdm5glpo, ofdm5gpo, ofdm5ghpo;
 	u16 mcs2gpo[8], mcs5glpo[8], mcs5gpo[8], mcs5ghpo[8];
 	u16 cddpo, stbcpo, bw40po;
