@@ -20,6 +20,7 @@
 #include <linux/types.h>
 
 #include "phy_common.h"
+#include "phy_ac.h"
 #include "phy_ax.h"
 #include "rc.h"
 #include "txrec.h"
@@ -1463,6 +1464,7 @@ struct b67_wl {
 	u8 rx_algo[B67_RX_KEYS];
 	u8 rx_mic[B67_RX_KEYS];
 	const struct firmware *fw[B67_NR_FW];
+	struct b67_phy_ac ac;
 	struct b67_phy_ax ax;
 	u16 chanspec;
 	int power;			/* Its limit in dBm, INT_MAX if none */
