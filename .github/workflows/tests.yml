@@ -52,6 +52,10 @@ jobs:
           scripts/config --module B43
           make -j4 olddefconfig modules_prepare
       - run: make -j4 -C test/txhdr check
+      - name: b67_phy_ac
+        run: |
+          test/linked.sh TRACES bcm43664-rev4/askey-rtv1907/traces/efw-full
+          make -j4 -C test/b67_phy_ac check
       - name: phy_ht
         run: |
           test/linked.sh TRACES bcm4331-rev2/r6400v1
