@@ -24,6 +24,7 @@
 #include "data_load.h"
 #include "synth_srom.h"
 #include "ssbn_sprom.h"
+#include <ssb-next/ssbn_regs.h>
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -31,7 +32,7 @@
 #include <stdarg.h>
 #include <inttypes.h>
 
-extern void run_extract_r11(struct bcmn_bus *bus, const u16 *sprom);
+extern void run_extract_r11(struct bcmn_bus *bus, const u16 *sprom, u8 revision);
 
 static int g_pass = 0, g_fail = 0, g_info = 0;
 
@@ -160,8 +161,8 @@ static void check_u16_list_hard(const struct nvram *nv, const char *key,
 		info_note(display_name, "nvram key '%s' missing", key);
 		return;
 	}
-	u16 want[16];
-	int got_n = parse_u16_list(raw, want, 16);
+	u16 want[32];
+	int got_n = parse_u16_list(raw, want, 32);
 	if (got_n != n) {
 		hard_fail(display_name, "nvram %s has %d items, expected %d",
 			  key, got_n, n);
@@ -262,8 +263,13 @@ int main(int argc, char **argv)
 		return 2;
 	printf("loaded %zu NVRAM entries\n\n", nv.n);
 
+	/* Rev 13 if its last word says so, rev 11 otherwise */
+	u8 rev = (srom[SSBN_SPROMSIZE_WORDS_R13 - 1] & 0xff) == 13 ? 13 : 11;
+	int chains = rev == 13 ? 4 : 3;
+	printf("SROM revision %u\n", rev);
+
 	struct bcmn_bus bus = {0};
-	run_extract_r11(&bus, srom);
+	run_extract_r11(&bus, srom, rev);
 
 	/* === Header (HARD where SROM is authoritative) =============== */
 	printf("[ Header ]\n");
@@ -329,7 +335,7 @@ int main(int argc, char **argv)
 	check_u_hard(&nv, "pdoffset40ma2", bus.sprom.pdoffset40ma[2], "pdoffset40ma[2]");
 
 	/* === Per-chain power info blocks ============================== */
-	for (int chain = 0; chain < 3; chain++) {
+	for (int chain = 0; chain < chains; chain++) {
 		printf("\n[ Chain %d power info ]\n", chain);
 		struct ssbn_sprom_core_pwr_info *p = &bus.sprom.core_pwr_info[chain];
 		char key[32], name[64];
@@ -340,15 +346,36 @@ int main(int argc, char **argv)
 
 		snprintf(key,  sizeof(key),  "pa2ga%d", chain);
 		snprintf(name, sizeof(name), "pa2ga[%d]", chain);
-		check_u16_list_hard(&nv, key, p->pa2ga, 3, name);
+		check_u16_list_hard(&nv, key, p->pa2ga, rev == 13 ? 4 : 3, name);
 
-		snprintf(key,  sizeof(key),  "maxp5ga%d", chain);
-		snprintf(name, sizeof(name), "maxp5ga[%d]", chain);
-		check_u8_list_hard(&nv, key, p->maxp5ga, 4, name);
+		if (rev == 13) {
+			/* One key per sub-band: maxp5gb<band>a<chain> */
+			for (int b = 0; b < 5; b++) {
+				snprintf(key,  sizeof(key),  "maxp5gb%da%d", b, chain);
+				snprintf(name, sizeof(name), "maxp5ga[%d][%d]", chain, b);
+				check_u_hard(&nv, key, p->maxp5ga[b], name);
+			}
+		} else {
+			snprintf(key,  sizeof(key),  "maxp5ga%d", chain);
+			snprintf(name, sizeof(name), "maxp5ga[%d]", chain);
+			check_u8_list_hard(&nv, key, p->maxp5ga, 4, name);
+		}
 
 		snprintf(key,  sizeof(key),  "pa5ga%d", chain);
 		snprintf(name, sizeof(name), "pa5ga[%d]", chain);
-		check_u16_list_hard(&nv, key, p->pa5ga, 12, name);
+		check_u16_list_hard(&nv, key, p->pa5ga, rev == 13 ? 20 : 12, name);
+
+		if (rev == 13) {
+			snprintf(key,  sizeof(key),  "pa2g40a%d", chain);
+			snprintf(name, sizeof(name), "pa2g40a[%d]", chain);
+			check_u16_list_hard(&nv, key, p->pa2g40a, 4, name);
+			snprintf(key,  sizeof(key),  "pa5g40a%d", chain);
+			snprintf(name, sizeof(name), "pa5g40a[%d]", chain);
+			check_u16_list_hard(&nv, key, p->pa5g40a, 20, name);
+			snprintf(key,  sizeof(key),  "pa5g80a%d", chain);
+			snprintf(name, sizeof(name), "pa5g80a[%d]", chain);
+			check_u16_list_hard(&nv, key, p->pa5g80a, 20, name);
+		}
 
 		/* rxgains: 4 sub-bands × 3 fields = 12 keys per chain.
 		 * NVRAM "rxgains5g..." (without l/m/h) is the UNII-1 sub-band,

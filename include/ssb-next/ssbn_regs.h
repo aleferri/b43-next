@@ -173,6 +173,7 @@
 #define SSBN_SPROMSIZE_BYTES_R4		(SSBN_SPROMSIZE_WORDS_R4 * sizeof(u16))
 #define SSBN_SPROMSIZE_WORDS_R10		230
 #define SSBN_SPROMSIZE_WORDS_R11		234
+#define SSBN_SPROMSIZE_WORDS_R13		590
 #define SSBN_SPROM_BASE1			0x1000
 #define SSBN_SPROM_BASE31		0x0800
 #define SSBN_SPROM_REVISION		0x007E
@@ -654,6 +655,31 @@
 #define SSBN_SPROM11_SB40AND80LR5GHPO	0x01B0
 #define SSBN_SPROM11_DOT11AGDUPHRPO	0x01B2
 #define SSBN_SPROM11_DOT11AGDUPLRPO	0x01B4
+
+/*
+ * SROM rev 13 keeps every rev 11 field outside the per-chain blocks where rev
+ * 11 has it. The blocks move, one more chain, and grow to 0x90 bytes; the 5
+ * GHz mid and high rx gains leave them.
+ */
+#define SSBN_SPROM13_PWR_INFO_CORE0	0x0200
+#define SSBN_SPROM13_PWR_INFO_CORE1	0x0290
+#define SSBN_SPROM13_PWR_INFO_CORE2	0x0320
+#define SSBN_SPROM13_PWR_INFO_CORE3	0x0400
+
+#define SSBN_SPROM13_PWR_MAXP		0x0000	/* maxp2ga (lo), maxp5ga[4] (hi) */
+#define SSBN_SPROM13_PWR_PA2GA		0x0002	/* 4 x u16 */
+#define SSBN_SPROM13_PWR_RXGAINS	0x000A	/* 2g (lo) / 5gl (hi) */
+#define SSBN_SPROM13_PWR_MAXP5GA		0x000C	/* 2 x u16 -> maxp5ga[0..3] */
+#define SSBN_SPROM13_PWR_PA5GA		0x0010	/* 5 sub-bands x 4 u16 */
+#define SSBN_SPROM13_PWR_PA2G40A		0x0038	/* 4 x u16 */
+#define SSBN_SPROM13_PWR_PA5G40A		0x0040	/* 5 sub-bands x 4 u16 */
+#define SSBN_SPROM13_PWR_PA5G80A		0x0068	/* 5 sub-bands x 4 u16 */
+
+/* 5gm (lo) / 5gh (hi) rx gains of each chain */
+#define SSBN_SPROM13_RXGAINS5GMH_CORE0	0x03C6
+#define SSBN_SPROM13_RXGAINS5GMH_CORE1	0x03C8
+#define SSBN_SPROM13_RXGAINS5GMH_CORE2	0x03CA
+#define SSBN_SPROM13_RXGAINS5GMH_CORE3	0x00C2
 
 /* Values for boardflags_lo read from SPROM */
 #define SSBN_BFL_BTCOEXIST		0x0001	/* implements Bluetooth coexistance */
