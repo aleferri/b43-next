@@ -3221,9 +3221,21 @@ static void b43_lpphy_op_switch_analog(struct b43_wldev *dev, bool on)
        }
 }
 
+/*
+ * wl's periodic calibration on the BCM4312 comes every 123 s; here every
+ * eighth turn of the 15 s work. Its first turn runs as the core starts,
+ * right after the init's calibration, and counts as that one's.
+ */
+#define LPPHY_CAL_TURNS		8
+
 static void b43_lpphy_op_pwork_15sec(struct b43_wldev *dev)
 {
-	//TODO
+	struct b43_phy_lp *lpphy = dev->phy.lp;
+
+	if (lpphy->cal_turns++ < LPPHY_CAL_TURNS)
+		return;
+	lpphy->cal_turns = 1;
+	lpphy_calibration(dev);
 }
 
 B43_CAL_TABLE(lpphy_cal_entries) = {
@@ -3305,6 +3317,5 @@ const struct b43_phy_operations b43_phyops_lp = {
 	.recalc_txpower		= b43_lpphy_op_recalc_txpower,
 	.adjust_txpower		= b43_lpphy_op_adjust_txpower,
 	.pwork_15sec		= b43_lpphy_op_pwork_15sec,
-	.pwork_60sec		= lpphy_calibration,
 	B43_CAL_OPS(lpphy_cal_entries)
 };

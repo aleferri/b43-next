@@ -880,6 +880,8 @@ struct b43_phy_lp {
 
 	/* Full calibration channel */
 	u8 full_calib_chan;
+	/* Turns of the 15 s work since the last calibration, its own included */
+	u8 cal_turns;
 
 	/* Transmit iqlocal best coeffs */
 	bool tx_iqloc_best_coeffs_valid;
