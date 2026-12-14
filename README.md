@@ -9,14 +9,14 @@ It starts from Linux 6.18's b43, bcma and ssb, and carries the AC-PHY port
 for the BCM4352 and BCM4360 (radio 2069) developed in b43-ac-wip: see
 [`docs/ac-phy.md`](docs/ac-phy.md). It adds the LCN40-PHY of the BCM43142
 (radio 2065), which upstream does not have, and retraces the LCN-PHY of the
-BCM4313 against wl: see below.
+BCM4313 and the LP-PHY of the BCM4312 against wl: see below.
 
 ## PHY families
 
 | PHY | tested | state |
 |---|---|---|
 | G | TBT | legacy rates, as upstream |
-| LP | TBT | legacy rates, as upstream |
+| LP | yes | legacy rates on 2.4 GHz, about 19 Mbit/s both ways on the BCM4312 |
 | N | yes | HT, A-MPDUs and A-MSDUs both ways on the BCM43227, BCM43217 and BCM4716/4718; legacy rates on the others, as upstream |
 | HT | yes | HT at 20 and 40 MHz on both bands, A-MPDUs both ways, RX A-MSDUs |
 | LCN | yes | HT20, A-MPDUs both ways, RX A-MSDUs |

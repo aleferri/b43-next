@@ -2,6 +2,8 @@
 #ifndef LINUX_B43_PHY_LP_H_
 #define LINUX_B43_PHY_LP_H_
 
+#include "ppr.h"
+
 /* Definitions for the LP-PHY */
 
 
@@ -252,6 +254,7 @@
 #define   B43_LPPHY_TX_PWR_CTL_CMD_MODE_OFF	0x0000 /* TX power control is OFF */
 #define   B43_LPPHY_TX_PWR_CTL_CMD_MODE_SW	0x8000 /* TX power control is SOFTWARE */
 #define   B43_LPPHY_TX_PWR_CTL_CMD_MODE_HW	0xE000 /* TX power control is HARDWARE */
+#define   B43_LPPHY_TX_PWR_CTL_CMD_MODE_HW_NOCOEF 0xC000 /* HARDWARE, its coefficients unused */
 #define B43_LPPHY_TX_PWR_CTL_NNUM		B43_PHY_OFDM(0xA5) /* TX Power Control Nnum */
 #define B43_LPPHY_TX_PWR_CTL_IDLETSSI		B43_PHY_OFDM(0xA6) /* TX Power Control IdleTssi */
 #define B43_LPPHY_TX_PWR_CTL_TARGETPWR		B43_PHY_OFDM(0xA7) /* TX Power Control TargetPower */
@@ -820,6 +823,7 @@ enum b43_lpphy_txpctl_mode {
 	B43_LPPHY_TXPCTL_OFF,	/* TX power control is OFF */
 	B43_LPPHY_TXPCTL_SW,	/* TX power control is set to Software */
 	B43_LPPHY_TXPCTL_HW,	/* TX power control is set to Hardware */
+	B43_LPPHY_TXPCTL_HW_NOCOEF, /* Hardware, without its coefficients: reads back as HW */
 };
 
 struct b43_phy_lp {
@@ -833,18 +837,8 @@ struct b43_phy_lp {
 	/* Transmit isolation high band */
 	u8 tx_isolation_hi_band;
 
-	/* Max transmit power medium band */
-	u16 max_tx_pwr_med_band;
-	/* Max transmit power low band */
-	u16 max_tx_pwr_low_band;
-	/* Max transmit power high band */
-	u16 max_tx_pwr_hi_band;
-
-	/* FIXME What are these used for? */
-	/* FIXME Is 15 the correct array size? */
-	u16 tx_max_rate[15];
-	u16 tx_max_ratel[15];
-	u16 tx_max_rateh[15];
+	/* Per-rate maximum transmit power: 2.4 GHz, or the 5 GHz sub-bands */
+	struct b43_ppr tx_max_ppr[B43_BAND_NUM];
 
 	/* Transmit power arrays */
 	s16 txpa[3], txpal[3], txpah[3];
@@ -854,16 +848,23 @@ struct b43_phy_lp {
 
 	/* TSSI transmit count */
 	u16 tssi_tx_count;
-	/* TSSI index */
-	u16 tssi_idx; /* FIXME initial value? */
-	/* TSSI npt */
-	u16 tssi_npt; /* FIXME initial value? */
+	/* TSSI index and npt, set by lpphy_tx_power_reset_npt() */
+	u16 tssi_idx;
+	u16 tssi_npt;
 
-	/* Target TX frequency */
-	u16 tgt_tx_freq; /* FIXME initial value? */
+	/* The frequency the TSSI to power table was written for, 0 for none */
+	u16 tgt_tx_freq;
 
-	/* Transmit power index override */
-	s8 tx_pwr_idx_over; /* FIXME initial value? */
+	/*
+	 * Hardware TX power control: the lowest per-rate target (qdBm) and
+	 * each rate's distance above it, CCK then OFDM; 0 until a channel's
+	 * targets are computed.
+	 */
+	u8 tx_pwr_min;
+	u8 tx_pwr_offset[B43_PPR_CCK_RATES + B43_PPR_OFDM_RATES];
+
+	/* Transmit power index override, -1 when no index is forced */
+	s8 tx_pwr_idx_over;
 
 	/* RSSI vf */
 	u8 rssi_vf;
@@ -879,10 +880,26 @@ struct b43_phy_lp {
 
 	/* Full calibration channel */
 	u8 full_calib_chan;
+	/* Turns of the 15 s work since the last calibration, its own included */
+	u8 cal_turns;
 
 	/* Transmit iqlocal best coeffs */
 	bool tx_iqloc_best_coeffs_valid;
-	u8 tx_iqloc_best_coeffs[11];
+	u16 tx_iqloc_best_coeffs[11];
+
+	/* The RX I/Q compensation last written, c0 << 8 | c1 */
+	u16 rx_iq_comp;
+
+	/*
+	 * What b43_lpphy_op_init() leaves to the tune b43_phy_init() runs
+	 * after it: a calibration (the first init) or applying the kept ones
+	 * (an up), then the TX power control.
+	 */
+	enum {
+		LPPHY_INIT_DONE,
+		LPPHY_INIT_CALIBRATE,
+		LPPHY_INIT_RESTORE,
+	} init_tail;
 
 	/* Used for "Save/Restore Dig Filt State" */
 	u16 dig_flt_state[9];

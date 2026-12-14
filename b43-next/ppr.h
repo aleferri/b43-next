@@ -74,6 +74,12 @@ void b43_ppr_clear(struct b43_ppr *ppr);
 void b43_ppr_add(struct b43_ppr *ppr, int diff);
 void b43_ppr_apply_max(struct b43_ppr *ppr, u8 max);
 void b43_ppr_apply_min(struct b43_ppr *ppr, u8 min);
+/* The cap of one group: the CCK rates, the OFDM or MCS ones of @bw and @mode */
+void b43_ppr_cap_cck(struct b43_ppr *ppr, u8 max);
+void b43_ppr_cap_ofdm(struct b43_ppr *ppr, enum b43_ppr_bw bw,
+		      enum b43_ppr_mode mode, u8 max);
+void b43_ppr_cap_mcs(struct b43_ppr *ppr, enum b43_ppr_bw bw,
+		     enum b43_ppr_mode mode, u8 max);
 u8 b43_ppr_get_max(const struct b43_ppr *ppr);
 u8 b43_ppr_get_min(const struct b43_ppr *ppr);
 /* The same over the OFDM and MCS rates of one bandwidth, CCK left out. */
@@ -123,8 +129,11 @@ bool b43_ppr_band(const struct ieee80211_channel *chan, enum b43_band *band);
  *
  * _legacy reads the single-chain fields, maxpwr_bg/al/a/ah, and the CCK and
  * OFDM offsets of rev 8 (zero in older layouts): the G-PHY, the LP-PHY and
- * the LCN-PHY. @ht also loads the 20 MHz MCS of one stream, from the first
- * two words of mcs*po, for the LCN-PHY.
+ * the LCN-PHY. B43_PPR_LEGACY_MCS also loads the 20 MHz MCS of one stream,
+ * from the first two words of mcs*po, for the LCN-PHY. B43_PPR_LEGACY_OPO
+ * puts every OFDM rate opo under the maximum on 2 GHz when the SROM has no
+ * CCK offsets (cck2gpo 0 or unprogrammed), as wl on the LP-PHY's BCM4312
+ * and the specs' ReadBandSrom.
  *
  * _r8 reads the per-core maxima of rev 8 to 10, at the lowest over
  * @coremask, and the OFDM and 20 MHz MCS offsets of every mode of rev 8: the
@@ -142,9 +151,11 @@ bool b43_ppr_band(const struct ieee80211_channel *chan, enum b43_band *band);
  *
  * _r11 is in the comments of ppr.c, by the SROM layout.
  */
+#define B43_PPR_LEGACY_MCS	BIT(0)
+#define B43_PPR_LEGACY_OPO	BIT(1)
 u8 b43_ppr_load_sprom_legacy(struct b43_ppr *ppr,
 			     const struct ssbn_sprom *sprom,
-			     enum b43_band band, bool ht);
+			     enum b43_band band, unsigned int flags);
 
 u8 b43_ppr_sprom_r8_maxpwr(const struct ssbn_sprom *sprom, enum b43_band band,
 			   u8 coremask);

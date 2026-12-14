@@ -2599,7 +2599,7 @@ b43_phy_lcn_op_recalc_txpower(struct b43_wldev *dev, bool ignore_tssi)
 	if (!lcn->hw_pwr_ctl_capable || chan->band != NL80211_BAND_2GHZ)
 		return B43_TXPWR_RES_DONE;
 
-	b43_ppr_load_sprom_legacy(&ppr, sprom, B43_BAND_2G, true);
+	b43_ppr_load_sprom_legacy(&ppr, sprom, B43_BAND_2G, B43_PPR_LEGACY_MCS);
 	if (chan->max_power)
 		b43_ppr_apply_max(&ppr, max_t(int, INT_TO_Q52(chan->max_power) -
 					     sprom->antenna_gain.a0, 0));
@@ -2608,12 +2608,10 @@ b43_phy_lcn_op_recalc_txpower(struct b43_wldev *dev, bool ignore_tssi)
 
 	limit = locale ? b43_ppr_locale_limit(locale->cck, locale->n_cck,
 					      chan->hw_value) : 0;
-	for (i = 0; i < B43_PPR_CCK_RATES; i++) {
-		cck[i] = b43_ppr_get_cck(&ppr, i);
-		if (limit)
-			cck[i] = min(cck[i], limit);
-		cck[i] = max_t(int, cck[i] - backoff, 0);
-	}
+	if (limit)
+		b43_ppr_cap_cck(&ppr, limit);
+	for (i = 0; i < B43_PPR_CCK_RATES; i++)
+		cck[i] = max_t(int, b43_ppr_get_cck(&ppr, i) - backoff, 0);
 
 	limit = locale ? b43_ppr_locale_limit(locale->ofdm, locale->n_ofdm,
 					      chan->hw_value) : 0;
