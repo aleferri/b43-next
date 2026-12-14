@@ -138,11 +138,14 @@ struct ssbn_sprom_core_pwr_info {
 	u8 itssi_2g, itssi_5g;
 	u8 maxpwr_2g, maxpwr_5gl, maxpwr_5g, maxpwr_5gh;
 	u16 pa_2g[4], pa_5gl[4], pa_5g[4], pa_5gh[4];
-	/* rev 11 additions */
+	/* rev 11 and 13 */
 	u8 maxp2ga;
-	u8 maxp5ga[4];
-	u16 pa2ga[3];
-	u16 pa5ga[12];
+	u8 maxp5ga[5];
+	u16 pa2ga[4];
+	u16 pa5ga[20];
+	u16 pa2g40a[4];
+	u16 pa5g40a[20];
+	u16 pa5g80a[20];
 };
 
 /*
@@ -152,9 +155,9 @@ struct ssbn_sprom_core_pwr_info {
  * derivation consumes are mirrored here.
  */
 struct ssbn_sprom_rxgains {
-	u8 elnagain[3];
-	u8 triso[3];
-	u8 trelnabyp[3];
+	u8 elnagain[4];
+	u8 triso[4];
+	u8 trelnabyp[4];
 };
 
 /*

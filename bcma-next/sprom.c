@@ -141,7 +141,7 @@ static int bcmn_sprom_valid(struct bcmn_bus *bus, const u16 *sprom,
 		return err;
 
 	revision = sprom[words - 1] & SSBN_SPROM_REVISION_REV;
-	if (revision < 8 || revision > 12 ||
+	if (revision < 8 || revision > 13 ||
 	    (revision == 12 && (words != SSBN_SPROMSIZE_WORDS_R12 ||
 				 bus->chipinfo.id != BCMN_CHIP_ID_BCM43602))) {
 		pr_err("Unsupported SPROM revision: %d\n", revision);
@@ -464,7 +464,8 @@ static void bcmn_sprom_unpack_rxgains(struct ssbn_sprom_rxgains *out,
 	out->elnagain[chain]  =  packed       & 0x07;
 }
 
-static void bcmn_sprom_extract_r11(struct bcmn_bus *bus, const u16 *sprom)
+static void bcmn_sprom_extract_r11_paths(struct bcmn_bus *bus,
+					 const u16 *sprom)
 {
 	static const u16 pwr_info_offset[] = {
 		SSBN_SPROM11_PWR_INFO_CORE0,
@@ -476,6 +477,96 @@ static void bcmn_sprom_extract_r11(struct bcmn_bus *bus, const u16 *sprom)
 
 	BUILD_BUG_ON(ARRAY_SIZE(pwr_info_offset) >
 		     ARRAY_SIZE(bus->sprom.core_pwr_info));
+
+	for (i = 0; i < ARRAY_SIZE(pwr_info_offset); i++) {
+		struct ssbn_sprom_core_pwr_info *p = &bus->sprom.core_pwr_info[i];
+		u16 base = pwr_info_offset[i];
+
+		p->maxp2ga = sprom[SPOFF(base + SSBN_SPROM11_PWR_MAXP2GA)] & 0xff;
+
+		for (j = 0; j < 3; j++)
+			p->pa2ga[j] = sprom[SPOFF(base + SSBN_SPROM11_PWR_PA2GA) + j];
+
+		v = sprom[SPOFF(base + SSBN_SPROM11_PWR_MAXP5GA)];
+		p->maxp5ga[0] = v & 0xff;
+		p->maxp5ga[1] = (v >> 8) & 0xff;
+		v = sprom[SPOFF(base + SSBN_SPROM11_PWR_MAXP5GA) + 1];
+		p->maxp5ga[2] = v & 0xff;
+		p->maxp5ga[3] = (v >> 8) & 0xff;
+
+		for (j = 0; j < 12; j++)
+			p->pa5ga[j] = sprom[SPOFF(base + SSBN_SPROM11_PWR_PA5GA) + j];
+
+		v = sprom[SPOFF(base + SSBN_SPROM11_PWR_RXGAINS0)];
+		bcmn_sprom_unpack_rxgains(&bus->sprom.rxgains_5gm, i,  v       & 0xff);
+		bcmn_sprom_unpack_rxgains(&bus->sprom.rxgains_5gh, i, (v >> 8) & 0xff);
+		v = sprom[SPOFF(base + SSBN_SPROM11_PWR_RXGAINS1)];
+		bcmn_sprom_unpack_rxgains(&bus->sprom.rxgains_2g,  i,  v       & 0xff);
+		bcmn_sprom_unpack_rxgains(&bus->sprom.rxgains_5gl, i, (v >> 8) & 0xff);
+	}
+}
+
+static void bcmn_sprom_extract_r13_paths(struct bcmn_bus *bus,
+					 const u16 *sprom)
+{
+	static const u16 pwr_info_offset[] = {
+		SSBN_SPROM13_PWR_INFO_CORE0,
+		SSBN_SPROM13_PWR_INFO_CORE1,
+		SSBN_SPROM13_PWR_INFO_CORE2,
+		SSBN_SPROM13_PWR_INFO_CORE3,
+	};
+	static const u16 rxgains5gmh_offset[] = {
+		SSBN_SPROM13_RXGAINS5GMH_CORE0,
+		SSBN_SPROM13_RXGAINS5GMH_CORE1,
+		SSBN_SPROM13_RXGAINS5GMH_CORE2,
+		SSBN_SPROM13_RXGAINS5GMH_CORE3,
+	};
+	u16 v;
+	int i, j;
+
+	BUILD_BUG_ON(ARRAY_SIZE(pwr_info_offset) >
+		     ARRAY_SIZE(bus->sprom.core_pwr_info));
+	BUILD_BUG_ON(ARRAY_SIZE(pwr_info_offset) >
+		     ARRAY_SIZE(bus->sprom.rxgains_2g.elnagain));
+
+	for (i = 0; i < ARRAY_SIZE(pwr_info_offset); i++) {
+		struct ssbn_sprom_core_pwr_info *p = &bus->sprom.core_pwr_info[i];
+		const u16 *b = &sprom[SPOFF(pwr_info_offset[i])];
+
+		v = b[SPOFF(SSBN_SPROM13_PWR_MAXP)];
+		p->maxp2ga = v & 0xff;
+		p->maxp5ga[4] = v >> 8;
+		v = b[SPOFF(SSBN_SPROM13_PWR_MAXP5GA)];
+		p->maxp5ga[0] = v & 0xff;
+		p->maxp5ga[1] = v >> 8;
+		v = b[SPOFF(SSBN_SPROM13_PWR_MAXP5GA) + 1];
+		p->maxp5ga[2] = v & 0xff;
+		p->maxp5ga[3] = v >> 8;
+
+		for (j = 0; j < ARRAY_SIZE(p->pa2ga); j++) {
+			p->pa2ga[j] = b[SPOFF(SSBN_SPROM13_PWR_PA2GA) + j];
+			p->pa2g40a[j] = b[SPOFF(SSBN_SPROM13_PWR_PA2G40A) + j];
+		}
+		for (j = 0; j < ARRAY_SIZE(p->pa5ga); j++) {
+			p->pa5ga[j] = b[SPOFF(SSBN_SPROM13_PWR_PA5GA) + j];
+			p->pa5g40a[j] = b[SPOFF(SSBN_SPROM13_PWR_PA5G40A) + j];
+			p->pa5g80a[j] = b[SPOFF(SSBN_SPROM13_PWR_PA5G80A) + j];
+		}
+
+		v = b[SPOFF(SSBN_SPROM13_PWR_RXGAINS)];
+		bcmn_sprom_unpack_rxgains(&bus->sprom.rxgains_2g,  i,  v       & 0xff);
+		bcmn_sprom_unpack_rxgains(&bus->sprom.rxgains_5gl, i, (v >> 8) & 0xff);
+		v = sprom[SPOFF(rxgains5gmh_offset[i])];
+		bcmn_sprom_unpack_rxgains(&bus->sprom.rxgains_5gm, i,  v       & 0xff);
+		bcmn_sprom_unpack_rxgains(&bus->sprom.rxgains_5gh, i, (v >> 8) & 0xff);
+	}
+}
+
+/* The fields of rev 11, where rev 13 keeps them too; then the chains' */
+static void bcmn_sprom_extract_r11(struct bcmn_bus *bus, const u16 *sprom)
+{
+	u16 v;
+	int i;
 
 	/* Revision 11 keeps other fields at the offset of revisions 8 to 10 */
 	memset(bus->sprom.rxgainerr2ga, 0xff, sizeof(bus->sprom.rxgainerr2ga));
@@ -531,34 +622,6 @@ static void bcmn_sprom_extract_r11(struct bcmn_bus *bus, const u16 *sprom)
 	for (i = 0; i < 4; i++)
 		SPEX(tssifloor5g[i], SSBN_SPROM11_TSSIFLOOR_5GL + i * 2,
 		     SSBN_SPROM11_TSSIFLOOR_MASK);
-
-	/* Per-chain power info. */
-	for (i = 0; i < ARRAY_SIZE(pwr_info_offset); i++) {
-		struct ssbn_sprom_core_pwr_info *p = &bus->sprom.core_pwr_info[i];
-		u16 base = pwr_info_offset[i];
-
-		p->maxp2ga = sprom[SPOFF(base + SSBN_SPROM11_PWR_MAXP2GA)] & 0xff;
-
-		for (j = 0; j < 3; j++)
-			p->pa2ga[j] = sprom[SPOFF(base + SSBN_SPROM11_PWR_PA2GA) + j];
-
-		v = sprom[SPOFF(base + SSBN_SPROM11_PWR_MAXP5GA)];
-		p->maxp5ga[0] = v & 0xff;
-		p->maxp5ga[1] = (v >> 8) & 0xff;
-		v = sprom[SPOFF(base + SSBN_SPROM11_PWR_MAXP5GA) + 1];
-		p->maxp5ga[2] = v & 0xff;
-		p->maxp5ga[3] = (v >> 8) & 0xff;
-
-		for (j = 0; j < 12; j++)
-			p->pa5ga[j] = sprom[SPOFF(base + SSBN_SPROM11_PWR_PA5GA) + j];
-
-		v = sprom[SPOFF(base + SSBN_SPROM11_PWR_RXGAINS0)];
-		bcmn_sprom_unpack_rxgains(&bus->sprom.rxgains_5gm, i,  v       & 0xff);
-		bcmn_sprom_unpack_rxgains(&bus->sprom.rxgains_5gh, i, (v >> 8) & 0xff);
-		v = sprom[SPOFF(base + SSBN_SPROM11_PWR_RXGAINS1)];
-		bcmn_sprom_unpack_rxgains(&bus->sprom.rxgains_2g,  i,  v       & 0xff);
-		bcmn_sprom_unpack_rxgains(&bus->sprom.rxgains_5gl, i, (v >> 8) & 0xff);
-	}
 
 	SPEX(rpcal2g, SSBN_SPROM11_RPCAL_2G, 0xFFFF);
 	SPEX(rpcal5gb[0], SSBN_SPROM11_RPCAL_5GL, 0xFFFF);
@@ -645,6 +708,11 @@ static void bcmn_sprom_extract_r11(struct bcmn_bus *bus, const u16 *sprom)
 		ssbn_sprom_antgain_qdb(sprom[SPOFF(SSBN_SPROM11_AGBG10)] >> 8);
 	bus->sprom.antenna_gain_qdb[1] =
 		ssbn_sprom_antgain_qdb(sprom[SPOFF(SSBN_SPROM11_AGBG2A0)] & 0xff);
+
+	if (bus->sprom.revision == 13)
+		bcmn_sprom_extract_r13_paths(bus, sprom);
+	else
+		bcmn_sprom_extract_r11_paths(bus, sprom);
 }
 
 /* The common fields retain their rev 11 offsets. In particular,
@@ -957,6 +1025,7 @@ int bcmn_sprom_get(struct bcmn_bus *bus)
 		SSBN_SPROMSIZE_WORDS_R10,
 		SSBN_SPROMSIZE_WORDS_R11,
 		SSBN_SPROMSIZE_WORDS_R12,
+		SSBN_SPROMSIZE_WORDS_R13,
 	};
 	int i, err = 0;
 
@@ -998,7 +1067,7 @@ int bcmn_sprom_get(struct bcmn_bus *bus)
 
 		if (words == SSBN_SPROMSIZE_WORDS_R12 &&
 		    bus->chipinfo.id != BCMN_CHIP_ID_BCM43602)
-			break;
+			continue;
 
 		sprom = kzalloc_objs(*sprom, words);
 		if (!sprom)
@@ -1022,7 +1091,7 @@ int bcmn_sprom_get(struct bcmn_bus *bus)
 	} else {
 		if (bus->sprom.revision == 12)
 			bcmn_sprom_extract_r12(bus, sprom);
-		else if (bus->sprom.revision == 11)
+		else if (bus->sprom.revision >= 11)
 			bcmn_sprom_extract_r11(bus, sprom);
 		else
 			bcmn_sprom_extract_r8(bus, sprom);

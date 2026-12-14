@@ -83,13 +83,15 @@ static void check_list(const char *key, const uint64_t *got, int n)
 	check_list(key, &v_, 1);					\
 } while (0)
 
-#define CHECK_LIST(key, arr) do {					\
+/* The first n of arr */
+#define CHECK_LIST_N(key, arr, n) do {					\
 	uint64_t v_[ARRAY_SIZE(arr)];					\
 	size_t i_;							\
-	for (i_ = 0; i_ < ARRAY_SIZE(arr); i_++)			\
+	for (i_ = 0; i_ < (n); i_++)					\
 		v_[i_] = (arr)[i_];					\
-	check_list(key, v_, ARRAY_SIZE(arr));				\
+	check_list(key, v_, (n));					\
 } while (0)
+#define CHECK_LIST(key, arr) CHECK_LIST_N(key, arr, ARRAY_SIZE(arr))
 
 #define KEY(fmt, ...) (snprintf(key, sizeof(key), fmt, __VA_ARGS__), key)
 
@@ -216,9 +218,10 @@ int main(int argc, char **argv)
 
 		printf("\n[ Chain %d ]\n", c);
 		CHECK(KEY("maxp2ga%d", c), p->maxp2ga);
-		CHECK_LIST(KEY("pa2ga%d", c), p->pa2ga);
-		CHECK_LIST(KEY("maxp5ga%d", c), p->maxp5ga);
-		CHECK_LIST(KEY("pa5ga%d", c), p->pa5ga);
+		/* The lists of rev 11 */
+		CHECK_LIST_N(KEY("pa2ga%d", c), p->pa2ga, 3);
+		CHECK_LIST_N(KEY("maxp5ga%d", c), p->maxp5ga, 4);
+		CHECK_LIST_N(KEY("pa5ga%d", c), p->pa5ga, 12);
 		CHECK(KEY("pdoffset40ma%d", c), sprom.pdoffset40ma[c]);
 		CHECK(KEY("pdoffset80ma%d", c), sprom.pdoffset80ma[c]);
 		for (b = 0; b < ARRAY_SIZE(bands); b++) {

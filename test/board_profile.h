@@ -760,29 +760,29 @@ static inline void board_profile_to_sprom(const struct board_profile *p,
 	s->gpio3 = p->ledbh[3];
 	memcpy(s->gpio_ext, &p->ledbh[4], sizeof(s->gpio_ext));
 	memcpy(s->rxgains_5gl.elnagain, p->rxgains_5gl_elnagain,
-	       sizeof(s->rxgains_5gl.elnagain));
+	       sizeof(p->rxgains_5gl_elnagain));
 	memcpy(s->rxgains_5gl.triso, p->rxgains_5gl_triso,
-	       sizeof(s->rxgains_5gl.triso));
+	       sizeof(p->rxgains_5gl_triso));
 	memcpy(s->rxgains_5gh.elnagain, p->rxgains_5gh_elnagain,
-	       sizeof(s->rxgains_5gh.elnagain));
+	       sizeof(p->rxgains_5gh_elnagain));
 	memcpy(s->rxgains_5gh.triso, p->rxgains_5gh_triso,
-	       sizeof(s->rxgains_5gh.triso));
+	       sizeof(p->rxgains_5gh_triso));
 	memcpy(s->rxgains_5gh.trelnabyp, p->rxgains_5gh_trelnabyp,
-	       sizeof(s->rxgains_5gh.trelnabyp));
+	       sizeof(p->rxgains_5gh_trelnabyp));
 	memcpy(s->rxgains_2g.elnagain, p->rxgains_2g_elnagain,
-	       sizeof(s->rxgains_2g.elnagain));
+	       sizeof(p->rxgains_2g_elnagain));
 	memcpy(s->rxgains_2g.triso, p->rxgains_2g_triso,
-	       sizeof(s->rxgains_2g.triso));
+	       sizeof(p->rxgains_2g_triso));
 	memcpy(s->rxgains_2g.trelnabyp, p->rxgains_2g_trelnabyp,
-	       sizeof(s->rxgains_2g.trelnabyp));
+	       sizeof(p->rxgains_2g_trelnabyp));
 
 	for (c = 0; c < 3; c++) {
 		memcpy(s->core_pwr_info[c].pa5ga, p->pa5ga[c],
-		       sizeof(s->core_pwr_info[c].pa5ga));
+		       sizeof(p->pa5ga[c]));
 		memcpy(s->core_pwr_info[c].maxp5ga, p->maxp5ga[c],
-		       sizeof(s->core_pwr_info[c].maxp5ga));
+		       sizeof(p->maxp5ga[c]));
 		memcpy(s->core_pwr_info[c].pa2ga, p->pa2ga[c],
-		       sizeof(s->core_pwr_info[c].pa2ga));
+		       sizeof(p->pa2ga[c]));
 		s->core_pwr_info[c].maxp2ga = p->maxp2ga[c];
 	}
 	s->mcsbw202gpo = p->mcsbw2g_po[0];

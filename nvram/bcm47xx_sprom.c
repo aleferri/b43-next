@@ -658,13 +658,13 @@ static void bcm47xx_fill_sprom_path_r11(struct ssbn_sprom *sprom,
 		snprintf(postfix, sizeof(postfix), "%i", i);
 		nvram_read_u8(prefix, postfix, "maxp2ga",
 			      &pwr_info->maxp2ga, 0, fallback);
+		/* The lists of rev 11: rev 13's are longer */
 		nvram_read_u16_array(prefix, postfix, "pa2ga", pwr_info->pa2ga,
-				     ARRAY_SIZE(pwr_info->pa2ga), fallback);
+				     3, fallback);
 		nvram_read_u8_array(prefix, postfix, "maxp5ga",
-				    pwr_info->maxp5ga,
-				    ARRAY_SIZE(pwr_info->maxp5ga), fallback);
+				    pwr_info->maxp5ga, 4, fallback);
 		nvram_read_u16_array(prefix, postfix, "pa5ga", pwr_info->pa5ga,
-				     ARRAY_SIZE(pwr_info->pa5ga), fallback);
+				     12, fallback);
 		nvram_read_u16(prefix, postfix, "pdoffset40ma",
 			       &sprom->pdoffset40ma[i], 0, fallback);
 		nvram_read_u16(prefix, postfix, "pdoffset80ma",
