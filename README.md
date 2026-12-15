@@ -107,6 +107,13 @@ also drives, the BCM4313 and the BCM4322x, are handed to b43-next too, and
 b43-next drives them whether the kernel has brcmsmac or not
 (`allhwsupport=1`).
 
+## Contributing
+
+Read [`docs/hitchhikers-guide.md`](docs/hitchhikers-guide.md) first: how a
+chip is captured, emulated and compared with the stock driver, and what a
+pull request contains. [`CONTRIBUTING.md`](CONTRIBUTING.md) says where to
+start.
+
 ## Layout
 
 ```
@@ -121,7 +128,8 @@ compat/compat.h      included before every source: kernel version differences
 Kbuild, Makefile     the build; dkms.conf, modprobe.d/, udev/ the installation
 scripts/             rename-upstream.sh, for upstream sources and patches
 test/                the test suites; test/README.md
-docs/                technical notes; ac-phy.md for the AC-PHY port
+docs/                technical notes; hitchhikers-guide.md for the method,
+                     ac-phy.md for the AC-PHY port
 ```
 
 Upstream fixes come through `scripts/rename-upstream.sh`, which translates a
