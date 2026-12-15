@@ -146,13 +146,18 @@ static int b67_phy_ac_rfseq(struct b67_wl *wl, u16 trigger)
 	return err;
 }
 
-/* The index a core's TX power loop starts from: that of its estimate */
+/*
+ * The index a core's TX power loop starts from: that of its estimate, at an
+ * init its own
+ */
 static u16 b67_phy_ac_tpc_start(const struct b67_phy_ac_tune *t,
 				unsigned int core)
 {
 	return B67_PHY_AC_TPC_START_SET |
 	       FIELD_PREP(B67_PHY_AC_TPC_START_INDEX,
-			  FIELD_GET(B67_PHY_AC_TPC_EST_INDEX, t->tpc_est[core]));
+			  b67_phy_ac_sel(t, B67_PHY_AC_TPC_START_INIT,
+					 FIELD_GET(B67_PHY_AC_TPC_EST_INDEX,
+						   t->tpc_est[core])));
 }
 
 /* A read of a register, and a write of what it read */
@@ -429,7 +434,7 @@ static void b67_radio_ac_rccal(struct b67_wl *wl)
 	b67_radio_rmw(wl, B67_RADIO_AC_RCCAL_CFG0, 0x0018, 0x0008);
 	b67_radio_rmw(wl, B67_RADIO_AC_RCCAL_CFG1, 0x1800, 0x0800);
 	b67_radio_rmw(wl, B67_RADIO_AC_RCCAL_CFG2, 0x01c4, 0x0104);
-	b67_radio_ac_rewrite(wl, 0xc31);
+	b67_radio_clear(wl, 0xc31, 0x0001);
 	b67_radio_set(wl, 0xc3e, 0x0008);
 	b67_radio_ac_rccal_run(wl, 3);
 	b67_radio_clear(wl, 0xc3e, 0x0008);
@@ -609,25 +614,43 @@ static void b67_phy_ac_override_set(struct b67_wl *wl)
 	b67_phy_set(wl, B67_PHY_AC_UNK_173, 0x0040);
 }
 
+/* The classifier's CCK and OFDM off, then OFDM alone on */
+static void b67_phy_ac_classifier(struct b67_wl *wl, bool on)
+{
+	if (on)
+		b67_phy_set(wl, B67_PHY_AC_CLASSCTL, B67_PHY_AC_CLASSCTL_OFDMEN);
+	else
+		b67_phy_clear(wl, B67_PHY_AC_CLASSCTL,
+			      B67_PHY_AC_CLASSCTL_CCKEN |
+			      B67_PHY_AC_CLASSCTL_OFDMEN);
+}
+
+/* Each core's clip detection, as b43's b43_phy_ac_clip_det() */
+static void b67_phy_ac_clip_det(struct b67_wl *wl, bool on)
+{
+	u16 co;
+
+	for_each_core(co)
+		b67_phy_rmw(wl, 0x06d4 + co, B67_PHY_AC_CLIP_OFF,
+			    on ? 0 : B67_PHY_AC_CLIP_OFF);
+}
+
 /*
  * The carrier search of the classifier and of each core, the clip
- * detection and the CCA, as the AX-PHY's b67_phy_ax_carrier_search()
+ * detection and the CCA, as the AX-PHY's b67_phy_ax_carrier_search(): the
+ * classifier's CCK and OFDM off, then OFDM alone on
  */
-static void b67_phy_ac_carrier_search(struct b67_wl *wl, bool on,
-				      u16 classctl)
+static void b67_phy_ac_carrier_search(struct b67_wl *wl, bool on)
 {
 	static const u16 regs[] = { 0x167d, 0x167c, 0x167f, 0x167e };
 	unsigned int i;
 	u16 co;
 
-	b67_phy_read(wl, B67_PHY_AC_CLASSCTL);
-	b67_phy_write(wl, B67_PHY_AC_CLASSCTL, classctl);
+	b67_phy_ac_classifier(wl, on);
 	for_each_core(co)
 		for (i = 0; i < ARRAY_SIZE(regs); i++)
 			b67_phy_rmw(wl, regs[i] + co, 0x0010, on ? 0x0010 : 0);
-	for_each_core(co)
-		b67_phy_rmw(wl, 0x06d4 + co, B67_PHY_AC_CLIP_OFF,
-			    on ? 0 : B67_PHY_AC_CLIP_OFF);
+	b67_phy_ac_clip_det(wl, on);
 	b67_phy_write(wl, B67_PHY_AC_CCA_OFF, on ? 0x0fff : 0);
 }
 
@@ -668,7 +691,7 @@ static void b67_phy_ac_chanspec_begin(struct b67_wl *wl,
 	b67_phy_read(wl, B67_PHY_AC_TBL_GATE);
 	b67_phy_set(wl, B67_PHY_AC_TBL_GATE, B67_PHY_AC_TBL_GATE_BIT0);
 	b67_phy_set(wl, B67_PHY_AC_BANDCTL, B67_PHY_AC_BANDCTL_5GHZ);
-	b67_phy_ac_carrier_search(wl, false, 0x0df4);
+	b67_phy_ac_carrier_search(wl, false);
 	b67_phy_ac_reset_cca(wl);
 	if (t->sw)
 		b67_phy_ac_tpc_save(wl, t);
@@ -871,7 +894,7 @@ static void b67_phy_ac_regs_on_reset(struct b67_wl *wl)
 		b67_phy_rmw(wl, 0x167e + co, 0x0020, 0x0000);
 		b67_phy_rmw(wl, 0x167f + co, 0x0020, 0x0000);
 		b67_phy_rmw(wl, 0x1668 + co, 0x0018, 0x0010);
-		b67_phy_ac_rewrite(wl, 0x1669 + co);
+		b67_phy_rmw(wl, 0x1669 + co, 0x0018, 0x0010);
 		b67_phy_rmw(wl, 0x166a + co, 0x0018, 0x0010);
 		b67_phy_rmw(wl, 0x166b + co, 0x0018, 0x0010);
 		b67_phy_rmw(wl, 0x1674 + co, 0x0d00, 0x0500);
@@ -1447,9 +1470,12 @@ static void b67_phy_ac_rxcore_setstate(struct b67_wl *wl)
 static void b67_phy_ac_crs_min_pwr(struct b67_wl *wl,
 				   const struct b67_phy_ac_tune *t)
 {
-	static const u16 regs_071x[] = {
-		0x0710, 0x0710, 0x0712, 0x0712, 0x0711, 0x0711, 0x0713, 0x0713,
+	static const u16 regs_071x[][2] = {
+		{ 0x0710, 0x0300 }, { 0x0710, 0x0003 }, { 0x0712, 0x0300 },
+		{ 0x0712, 0x0003 }, { 0x0711, 0x0003 }, { 0x0711, 0x0300 },
+		{ 0x0713, 0x0003 }, { 0x0713, 0x0300 },
 	};
+	unsigned int i;
 	u16 co;
 
 	for_each_core(co) {
@@ -1464,7 +1490,8 @@ static void b67_phy_ac_crs_min_pwr(struct b67_wl *wl,
 	b67_phy_rmw(wl, 0x0336, 0x007e, t->c->phy_0324);
 	b67_phy_rmw(wl, 0x0327, 0x007e, t->c->phy_0324);
 	b67_phy_rmw(wl, 0x0333, 0x007e, t->c->phy_0324);
-	b67_phy_ac_rewrite_list(wl, 0, regs_071x, ARRAY_SIZE(regs_071x));
+	for (i = 0; i < ARRAY_SIZE(regs_071x); i++)
+		b67_phy_clear(wl, regs_071x[i][0], regs_071x[i][1]);
 	b67_phy_rmw(wl, 0x0910, 0x0800, t->c->phy_0910);
 	b67_phy_rmw(wl, 0x0910, 0x0008, t->c->phy_0910_2);
 	b67_phy_rmw(wl, 0x0912, 0x0800, t->c->phy_0910);
@@ -2025,6 +2052,12 @@ static void b67_phy_ac_agc_copy(struct b67_wl *wl)
 	static const u16 list1[] = {
 		0x02d1, 0x02d1, 0x02d1, 0x02d1, 0x02d2, 0x02d2, 0x02d2, 0x02d2,
 	};
+	static const u16 regs[] = {
+		0x06ed, 0x06ef, 0x06ee, 0x06dc, 0x06dd, 0x06de, 0x06df, 0x06e0,
+		0x06e1, 0x06e2, 0x06e3, 0x06e4, 0x06e5, 0x079b, 0x06fe, 0x06e8,
+		0x06d0, 0x06d1, 0x06d3, 0x06d7, 0x06ea, 0x06f2, 0x06f0, 0x06e6,
+	};
+	unsigned int i;
 	u16 co;
 
 	b67_phy_write(wl, 0x1246, 0x3344);
@@ -2033,56 +2066,10 @@ static void b67_phy_ac_agc_copy(struct b67_wl *wl)
 	b67_phy_read(wl, B67_PHY_AC_TBL_GATE);
 	b67_phy_ac_mac_check(wl);
 	b67_phy_set(wl, B67_PHY_AC_TBL_GATE, B67_PHY_AC_TBL_GATE_LOCK);
-	for_each_core(co) {
-		b67_phy_read(wl, 0x06ed + co);
-		b67_phy_write(wl, 0x1720 + co, 0x000a);
-		b67_phy_read(wl, 0x06ef + co);
-		b67_phy_write(wl, 0x1721 + co, 0x0e0f);
-		b67_phy_read(wl, 0x06ee + co);
-		b67_phy_write(wl, 0x1722 + co, 0x0e12);
-		b67_phy_read(wl, 0x06dc + co);
-		b67_phy_write(wl, 0x1723 + co, 0x0398);
-		b67_phy_read(wl, 0x06dd + co);
-		b67_phy_write(wl, 0x1724 + co, 0x3204);
-		b67_phy_read(wl, 0x06de + co);
-		b67_phy_write(wl, 0x1725 + co, 0x0386);
-		b67_phy_read(wl, 0x06df + co);
-		b67_phy_write(wl, 0x1726 + co, 0x0204);
-		b67_phy_read(wl, 0x06e0 + co);
-		b67_phy_write(wl, 0x1727 + co, 0x0382);
-		b67_phy_read(wl, 0x06e1 + co);
-		b67_phy_write(wl, 0x1728 + co, 0x0204);
-		b67_phy_read(wl, 0x06e2 + co);
-		b67_phy_write(wl, 0x1729 + co, 0x0384);
-		b67_phy_read(wl, 0x06e3 + co);
-		b67_phy_write(wl, 0x172a + co, 0x0208);
-		b67_phy_read(wl, 0x06e4 + co);
-		b67_phy_write(wl, 0x172b + co, 0x0384);
-		b67_phy_read(wl, 0x06e5 + co);
-		b67_phy_write(wl, 0x172c + co, 0x0208);
-		b67_phy_read(wl, 0x079b + co);
-		b67_phy_write(wl, 0x172d + co, 0x0004);
-		b67_phy_read(wl, 0x06fe + co);
-		b67_phy_write(wl, 0x172e + co, 0x6400);
-		b67_phy_read(wl, 0x06e8 + co);
-		b67_phy_write(wl, 0x172f + co, 0x649f);
-		b67_phy_read(wl, 0x06d0 + co);
-		b67_phy_write(wl, 0x1730 + co, 0x0e0e);
-		b67_phy_read(wl, 0x06d1 + co);
-		b67_phy_write(wl, 0x1731 + co, 0x1717);
-		b67_phy_read(wl, 0x06d3 + co);
-		b67_phy_write(wl, 0x1732 + co, 0x1717);
-		b67_phy_read(wl, 0x06d7 + co);
-		b67_phy_write(wl, 0x1733 + co, 0x1717);
-		b67_phy_read(wl, 0x06ea + co);
-		b67_phy_write(wl, 0x1734 + co, 0xa30e);
-		b67_phy_read(wl, 0x06f2 + co);
-		b67_phy_write(wl, 0x1735 + co, 0x0000);
-		b67_phy_read(wl, 0x06f0 + co);
-		b67_phy_write(wl, 0x1736 + co, 0x0000);
-		b67_phy_read(wl, 0x06e6 + co);
-		b67_phy_write(wl, 0x1737 + co, 0x0018);
-	}
+	for_each_core(co)
+		for (i = 0; i < ARRAY_SIZE(regs); i++)
+			b67_phy_write(wl, 0x1720 + i + co,
+				      b67_phy_read(wl, regs[i] + co));
 	b67_actab_peek(wl, 0x15, 0x000, 16, 7);
 	b67_actab_write_bulk(wl, 0x39, 0x000, 16, 7, b67_actab_39_000);
 	b67_actab_peek(wl, 0x15, 0x008, 16, 7);
@@ -2428,7 +2415,8 @@ static void b67_phy_ac_tssi_setup(struct b67_wl *wl, struct b67_phy_ac_tune *t)
 		b67_radio_rmw(wl, 0x06a + co, 0x0008, 0x0008);
 		b67_radio_rmw(wl, 0x068 + co, 0x0004, 0x0004);
 	}
-	b67_phy_rmw(wl, B67_PHY_AC_TPC, 0xe000, 0xe000);	if (t->sw)
+	b67_phy_rmw(wl, B67_PHY_AC_TPC, 0xe000, 0xe000);
+	if (t->sw)
 		b67_phy_ac_tpc_start_write(wl, t);
 	b67_phy_read(wl, B67_PHY_AC_TPC);
 	for_each_core(co)
@@ -2849,7 +2837,7 @@ static void b67_phy_ac_tx_setup(struct b67_wl *wl, struct b67_phy_ac_tune *t)
 /* The carrier search, the clip detection and the CCA on again */
 static void b67_phy_ac_rx_on(struct b67_wl *wl)
 {
-	b67_phy_ac_carrier_search(wl, true, 0x0df6);
+	b67_phy_ac_carrier_search(wl, true);
 	b67_phy_ac_06ba_pulse(wl);
 }
 
