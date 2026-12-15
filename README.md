@@ -85,11 +85,25 @@ dkms add .                 # or through DKMS: dkms.conf builds the module
 ```
 
 The firmware is b43's, in `/lib/firmware/b43/`, as `b43-fwcutter` writes it,
-and b67's, in `/lib/firmware/b67/`, with the board's NVRAM as
-`b67/<board>.txt`, `<board>` the device tree root's first compatible with `/`
-as `-` (`netgear,rax50-v2.txt`): the stock firmware's NVRAM file as it is
-(`/etc/wlan/nvram/RAX50v2.nvm`). Of a core's slice, `sb/<bus>/` (WLAN0's
-`sb/0/` at 2.4 GHz, WLAN1's `sb/1/` at 5 GHz), b67 takes the FEM switch map
+and b67's, in `/lib/firmware/b67/`. The board's NVRAM is the stock
+firmware's file as it is (`/etc/wlan/nvram/RAX50v2.nvm`), under
+`/lib/firmware`, named by the device tree; each WLAN slice's node has the
+prefix of its keys, as the stock firmware's (WLAN0's `sb/0/` at 2.4 GHz,
+WLAN1's `sb/1/` at 5 GHz), and its MAC address in the usual properties
+(`mac-address`, `nvmem-cells`):
+
+```dts
+nvram {
+	compatible = "brcm,bca-nvram";
+	firmware-name = "brcm/netgear,rax50-v2.nvm";
+};
+
+&wlan0 {
+	brcm,nvram-prefix = "sb/0/";
+};
+```
+
+Of its slice b67 takes the FEM switch map
 (`swctrlmap4_*`), the TSSI detectors' Av and Vmid (`AvVmid_c0`, `_c1`, with
 `boardflags3` bit 30), the PAs' estimated power (`pa2ga*`, `pa2g40a*`,
 `pa2g20ccka*`; `pa5ga*`, `pa5g40a*`, `pa5g80a*`), the PD offsets
@@ -97,7 +111,8 @@ as `-` (`netgear,rax50-v2.txt`): the stock firmware's NVRAM file as it is
 each rate (`maxp2ga*`, `maxp5gb*`, and the rates' offsets, `*po` and
 `mcs*poexp`, those of 20 MHz in 40 and 80 and of 40 in 80 too), at 20, 40 and
 80 MHz: the board's limits alone, as wl has them under its locale ALL, the
-country's being Linux's regulatory limit. Without it, or for values wl's
+country's being Linux's regulatory limit. Without it (no NVRAM, no prefix,
+or no `sromrev` under it), or for values wl's
 model is not known for (a `maxp` of 128 or more, eLNA gains outside 2 to 4),
 b67 has the values of the board it was traced on, under that board's locale.
 

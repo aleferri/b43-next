@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * The board's data, from the firmware file b67/<board>.txt: the stock
- * NVRAM's key=value entries, one a line or NUL-terminated as in the stock
- * firmware's own file (the RAX50v2's /etc/wlan/nvram/RAX50v2.nvm), <board>
- * the first compatible of the device tree's root with '/' as '-'. A core's
- * slice is sb/<its bus>/: sb/0/ of WLAN0, 2.4 GHz, sb/1/ of WLAN1, 5 GHz.
- * Without the file, or for a key it lacks, the defaults: the values of the
- * board b67 was traced on.
+ * The board's data, from the board's NVRAM (bca_nvram_getenv()), the keys of
+ * the core's slice under the prefix its bus's device tree node has in
+ * brcm,nvram-prefix (the stock firmware's sb/0/ of WLAN0, 2.4 GHz, sb/1/ of
+ * WLAN1, 5 GHz). Without the NVRAM, the prefix or the slice's sromrev, or
+ * for a key it lacks, the defaults: the values of the board b67 was traced
+ * on.
  *
  * The values are wl's (17.10.188, the RAX50v2's) under its locale ALL, as
  * pmap's map of the NVRAM has them in the virtual RAX50v2 (b43-tools vchip),
@@ -16,13 +15,14 @@
 
 #include <linux/bitfield.h>
 #include <linux/device.h>
-#include <linux/firmware.h>
 #include <linux/kernel.h>
 #include <linux/limits.h>
 #include <linux/minmax.h>
 #include <linux/of.h>
 #include <linux/stddef.h>
 #include <linux/string.h>
+
+#include <bca_nvram.h>
 
 #include "b67.h"
 #include "board.h"
@@ -34,11 +34,10 @@ static_assert(B67_POWER_SHM_2958 ==
 static_assert(B67_POWER_MCS ==
 	      2 * sizeof_field(struct b67_phy_ax_chandata, shmx_1878) / sizeof(u16));
 
-/* The file and the core's slice of it */
+/* The core's slice of the NVRAM */
 struct b67_nvram {
-	const struct firmware *fw;
 	struct device *dev;
-	char prefix[8];
+	char prefix[16];
 	bool is_5g;
 };
 
@@ -47,50 +46,27 @@ static const char *const b67_subband_names[B67_SUBBANDS] = {
 	"l", "m", "h", "x1", "x2",
 };
 
-/* The end of the entry at @p: its newline or NUL, else @end */
-static const char *b67_nvram_end(const char *p, const char *end)
-{
-	while (p < end && *p != '\n' && *p)
-		p++;
-	return p;
-}
-
 /*
  * The first @n numbers of @key's comma list under the slice's prefix,
- * false if the file lacks the key or the list is shorter
+ * false if the NVRAM lacks the key or the list is shorter
  */
 static bool b67_nvram_list(const struct b67_nvram *nv, const char *key,
 			   u32 *vals, unsigned int n)
 {
-	const char *p = (const char *)nv->fw->data, *end = p + nv->fw->size;
-	size_t plen = strlen(nv->prefix), klen = strlen(key);
-	const char *nl, *v, *c;
-	char buf[16];
+	char name[48], buf[256], *v = buf, *tok;
 	unsigned int i;
-	size_t len;
+	int len;
 
-	for (; p < end; p = nl + 1) {
-		nl = b67_nvram_end(p, end);
-		if ((size_t)(nl - p) <= plen + klen ||
-		    memcmp(p, nv->prefix, plen) ||
-		    memcmp(p + plen, key, klen) || p[plen + klen] != '=')
-			continue;
-		v = p + plen + klen + 1;
-		if (nl > v && nl[-1] == '\r')
-			nl--;
-		for (i = 0; i < n; i++, v = c + 1) {
-			c = memchr(v, ',', nl - v) ?: nl;
-			len = c - v;
-			if (v > nl || !len || len >= sizeof(buf))
-				return false;
-			memcpy(buf, v, len);
-			buf[len] = '\0';
-			if (kstrtou32(buf, 0, &vals[i]))
-				return false;
-		}
-		return true;
+	snprintf(name, sizeof(name), "%s%s", nv->prefix, key);
+	len = bca_nvram_getenv(name, buf, sizeof(buf));
+	if (len < 0 || len >= sizeof(buf))
+		return false;
+	for (i = 0; i < n; i++) {
+		tok = strsep(&v, ",");
+		if (!tok || kstrtou32(tok, 0, &vals[i]))
+			return false;
 	}
-	return false;
+	return true;
 }
 
 static __printf(3, 4) bool b67_nvram_u32(const struct b67_nvram *nv,
@@ -844,15 +820,15 @@ static void b67_board_pdoffset(struct b67_board *b, const struct b67_nvram *nv)
 
 int b67_board_load(struct b67_wl *wl)
 {
+	struct device_node *np = wl->core->bus->dev->of_node;
 	struct b67_board *b = &wl->board;
 	struct b67_nvram nv = {
 		.dev = &wl->core->dev,
 		.is_5g = !b67_band_2g(wl),
 	};
-	const char *board;
-	char name[96], *s;
+	const char *prefix;
 	unsigned int c, i;
-	int err;
+	u32 rev;
 
 	for (c = 0; c < B67_PHY_AX_CORES; c++) {
 		memcpy(b->fem[c], nv.is_5g ? b67_axtab_0x0a_5g :
@@ -866,28 +842,21 @@ int b67_board_load(struct b67_wl *wl)
 	b->rxgain_valid = false;
 	b->pdoffset_valid = false;
 
-	if (of_property_read_string(of_root, "compatible", &board))
-		return 0;
-	snprintf(name, sizeof(name), "b67/%s.txt", board);
-	for (s = name + strlen("b67/"); *s; s++)
-		if (*s == '/')
-			*s = '-';
-	err = firmware_request_nowarn(&nv.fw, name, nv.dev);
-	if (err == -ENOENT) {
-		dev_info_once(nv.dev, "no %s: the defaults' board data\n", name);
+	if (of_property_read_string(np, "brcm,nvram-prefix", &prefix)) {
+		dev_info_once(nv.dev, "no brcm,nvram-prefix: the defaults' board data\n");
 		return 0;
 	}
-	if (err) {
-		dev_err(nv.dev, "%s: request failed (%d)\n", name, err);
-		return err;
+	if (strscpy(nv.prefix, prefix, sizeof(nv.prefix)) < 0 ||
+	    !b67_nvram_u32(&nv, &rev, "sromrev")) {
+		dev_info_once(nv.dev, "no %ssromrev in the NVRAM: the defaults' board data\n",
+			      prefix);
+		return 0;
 	}
-	snprintf(nv.prefix, sizeof(nv.prefix), "sb/%u/", wl->core->bus->num);
 	b67_board_fem(b, &nv);
 	b67_board_avvmid(b, &nv);
 	b67_board_est(b, &nv);
 	b67_board_power(b, &nv);
 	b67_board_rxgain(b, &nv);
 	b67_board_pdoffset(b, &nv);
-	release_firmware(nv.fw);
 	return 0;
 }

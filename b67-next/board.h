@@ -73,7 +73,7 @@ struct b67_board_power {
 };
 
 /*
- * The board's data of the core's band, b67/<board>.txt (b67_board_load()),
+ * The board's data of the core's band, from its NVRAM (b67_board_load()),
  * else the defaults. At 2.4 GHz each subband array has its first alone.
  */
 struct b67_board {
