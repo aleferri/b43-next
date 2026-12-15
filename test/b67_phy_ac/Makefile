@@ -8,7 +8,7 @@
 # reads from the capture.
 #
 #   make check     every segment of SEGMENTS, scored; fails under MIN
-#   make gen       phy_ac.c's steps and tables_phy_ac.[ch] from the capture
+#   make gen       tables_phy_ac.[ch] from the capture
 #   make b67-phy-ac
 
 include ../paths.mk
