@@ -11245,6 +11245,8 @@ int b67_prepare(struct b67_wl *wl)
 	err = b67_chanspec(wl);
 	if (!err)
 		err = b67_request_all_fw(wl);
+	if (!err)
+		err = b67_board_load(wl);
 	if (err)
 		goto out;
 	wl->rx = b67_rx_alloc(wl, b67_band_2g(wl) ?

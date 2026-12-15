@@ -1805,13 +1805,16 @@ static const u32 b67_phy_ax_t148[] = {
 static void b67_phy_ax_band_tables(struct b67_wl *wl,
 				   const struct b67_phy_ax_tune *t)
 {
-	const u16 *t0a = t->is_5g ? b67_axtab_0x0a_5g : b67_axtab_0x0a_2g;
+	const u16 *t0a[] = {
+		t->is_5g ? b67_axtab_0x0a_5g : wl->board.fem_2g[0],
+		t->is_5g ? b67_axtab_0x0a_5g : wl->board.fem_2g[1],
+	};
 
 	if (t->is_5g)
 		fsleep(45);
-	b67_axtab_write_bulk_locked(wl, 0x0a, 0x000, 16, 32, t0a);
+	b67_axtab_write_bulk_locked(wl, 0x0a, 0x000, 16, 32, t0a[0]);
 	fsleep(t->is_5g ? 46 : 41);
-	b67_axtab_write_bulk_locked(wl, 0x0a, 0x100, 16, 32, t0a);
+	b67_axtab_write_bulk_locked(wl, 0x0a, 0x100, 16, 32, t0a[1]);
 	fsleep(t->is_5g ? 51 : 46);
 	b67_axtab_write_bulk_locked(wl, 0x07, 0x020, 16, 16,
 				    b67_axtab_0x07_0x020);
