@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0
 """
-The steps of b67-next/phy_ac.c, and the tables of tables_phy_ac.[ch], from
-the BCM4366c0's own firmware (b43-next-traces bcm43664-rev4/askey-rtv1907,
-traces/efw-full).
+The tables of b67-next/tables_phy_ac.[ch] and the rows of their chanspecs,
+from the BCM4366c0's own firmware (b43-next-traces
+bcm43664-rev4/askey-rtv1907, traces/efw-full).
 
     gen.py CAPTURE.ops
 
@@ -893,9 +893,10 @@ def main():
            if not line.startswith('MARK')]
     repo = sys.argv[2]
     p = Prog(*build(ops))
-    steps = p.steps()
+    # The steps are no longer written: phy_ac.c is written by hand. Their
+    # model is what names the tables and the row's fields.
+    p.steps()
     tab_c, tab_h = p.tables()
-    splice(f'{repo}/b67-next/phy_ac.c', steps)
     splice(f'{repo}/b67-next/tables_phy_ac.c', tab_c)
     splice(f'{repo}/b67-next/tables_phy_ac.h', tab_h)
 
