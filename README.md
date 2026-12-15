@@ -89,12 +89,14 @@ as `-` (`netgear,rax50-v2.txt`): the stock firmware's NVRAM file as it is
 `sb/0/` at 2.4 GHz, WLAN1's `sb/1/` at 5 GHz), b67 takes the FEM switch map
 (`swctrlmap4_*`), the TSSI detectors' Av and Vmid (`AvVmid_c0`, `_c1`, with
 `boardflags3` bit 30), the PAs' estimated power (`pa2ga*`, `pa2g40a*`,
-`pa2g20ccka*`; `pa5ga*`, `pa5g40a*`, `pa5g80a*`), the PD offsets at 5 GHz
-(`pdoffset*`), and at 20 MHz the RX gains (`rxgains2g*`, `rxgains5g*`) and the
-TX power of each rate (`maxp2ga*`, `maxp5gb*`, and the rates' offsets, `*po`
-and `mcs*poexp`): the board's limits alone, as wl has them under its locale
-ALL, the country's being Linux's regulatory limit. Without it b67 has the
-values of the board it was traced on, under that board's locale.
+`pa2g20ccka*`; `pa5ga*`, `pa5g40a*`, `pa5g80a*`), the PD offsets
+(`pdoffset*`), the RX gains (`rxgains2g*`, `rxgains5g*`) and the TX power of
+each rate (`maxp2ga*`, `maxp5gb*`, and the rates' offsets, `*po` and
+`mcs*poexp`, those of 20 MHz in 40 and 80 and of 40 in 80 too), at 20, 40 and
+80 MHz: the board's limits alone, as wl has them under its locale ALL, the
+country's being Linux's regulatory limit. Without it, or for values wl's
+model is not known for (a `maxp` of 128 or more, eLNA gains outside 2 to 4),
+b67 has the values of the board it was traced on, under that board's locale.
 
 On OpenWrt, which has no udev, the `kmod-b43-next` package
 ([openwrt/openwrt#26717](https://github.com/openwrt/openwrt/pull/26717))

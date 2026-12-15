@@ -4610,14 +4610,13 @@ static void b67_phy_ax_shm_rates_clear(struct b67_wl *wl,
 }
 
 /*
- * The board's channel set of a chanspec of 20 MHz, its subband's from its
- * NVRAM (b67_board_load()), or NULL: that of the chanspec's tables then
+ * The board's channel set of a chanspec, from its NVRAM (b67_board_load()),
+ * or NULL: that of the chanspec's tables then
  */
 static const struct b67_board_power *
 b67_phy_ax_board(const struct b67_wl *wl, const struct b67_phy_ax_chanspec *cs)
 {
-	return wl->board.power_valid && !b67_chanspec_bw(cs->chanspec) ?
-	       &wl->board.power[b67_board_subband(cs->chanspec)] : NULL;
+	return b67_board_power_set(&wl->board, cs->chanspec);
 }
 
 /* The target of a core of the channel set, P 0x0646's */
@@ -4630,15 +4629,21 @@ static u16 b67_phy_ax_set_target(const struct b67_wl *wl,
 	return bp ? bp->target[core] : cs->data->phy_0646;
 }
 
-/* PSM-X word k of the channel set at 20 MHz: the bytes of MCS 2k, 2k + 1 */
-static u16 b67_phy_ax_set_shmx(const struct b67_wl *wl,
-			       const struct b67_phy_ax_chanspec *cs,
-			       unsigned int k)
+/*
+ * The byte of an MCS at a bandwidth of the channel set: that of the first T
+ * 30 group of the bandwidth, at 20 MHz of the tables that of the PSM-X word
+ */
+static u8 b67_phy_ax_set_mcs(const struct b67_wl *wl,
+			     const struct b67_phy_ax_chanspec *cs,
+			     unsigned int bw, unsigned int mcs)
 {
 	const struct b67_board_power *bp = b67_phy_ax_board(wl, cs);
 
-	return bp ? bp->mcs[2 * k] | bp->mcs[2 * k + 1] << 8 :
-		    cs->data->shmx_1878[k];
+	if (bp)
+		return bp->mcs[bw][mcs];
+	if (bw)
+		return cs->wide->tab_30[bw - 1][mcs / 2] >> (mcs % 2 ? 16 : 0);
+	return cs->data->shmx_1878[mcs / 2] >> (mcs % 2 ? 8 : 0);
 }
 
 /* The beacon's word of the channel set */
@@ -4676,7 +4681,7 @@ static u16 b67_phy_ax_rate_power(const struct b67_wl *wl,
 	const struct b67_board_power *bp = b67_phy_ax_board(wl, cs);
 
 	if (bp)
-		return bp->legacy[b67_phy_ax_rates[rate].legacy];
+		return bp->legacy[bw][b67_phy_ax_rates[rate].legacy];
 	if (b67_phy_ax_rate_is_cck(rate))
 		return is_5g ? 0x007e : 0x0008;
 	if (one)
@@ -4849,8 +4854,8 @@ static void __b67_phy_ax_shm_2958(struct b67_wl *wl,
 {
 	const struct b67_board_power *bp = b67_phy_ax_board(wl, t->cs);
 	const struct b67_phy_ax_widedata *w = t->cs->wide;
-	const u16 *data = w ? w->shm_2958 :
-			  bp ? bp->shm_2958 : t->cs->data->shm_2958;
+	const u16 *data = bp ? bp->shm_2958 :
+			  w ? w->shm_2958 : t->cs->data->shm_2958;
 	unsigned int i;
 
 	b67_shm_write16(wl, B67_SHM_SHARED, 0x0186, 0x0000);
@@ -5290,7 +5295,8 @@ static const u8 b67_phy_ax_backoff[5] = { 0, 0, 4, 6, 0 };
 
 /*
  * The cells of T 30 group i: five groups of each bandwidth, from 20 MHz. Of
- * the board, MCS 2k in bytes 0 and 1 of cell k, 2k + 1 in 2 and 3, to 11.
+ * the board, MCS 2k of the bandwidth in bytes 0 and 1 of cell k, 2k + 1 in 2
+ * and 3, to 11.
  */
 static void b67_phy_ax_tab_30(const struct b67_wl *wl,
 			      const struct b67_phy_ax_chanspec *cs,
@@ -5307,8 +5313,8 @@ static void b67_phy_ax_tab_30(const struct b67_wl *wl,
 				cells[k] = 0;
 				continue;
 			}
-			lo = bp->mcs[2 * k];
-			hi = bp->mcs[2 * k + 1];
+			lo = bp->mcs[i / 5][2 * k];
+			hi = bp->mcs[i / 5][2 * k + 1];
 			if (k >= 4) {
 				lo = max(lo, b67_phy_ax_backoff[i % 5]);
 				hi = max(hi, b67_phy_ax_backoff[i % 5]);
@@ -5329,14 +5335,17 @@ static void b67_phy_ax_shmx_1878(struct b67_wl *wl,
 				 const struct b67_phy_ax_tune *t,
 				 const struct b67_phy_ax_power *p)
 {
+	const struct b67_board_power *bp = b67_phy_ax_board(wl, t->cs);
 	const struct b67_phy_ax_widedata *w = t->cs->wide;
 	const unsigned int n = ARRAY_SIZE(t->cs->data->shmx_1878);
-	unsigned int i;
+	unsigned int i, k;
 	u16 word;
 
 	for (i = 0; i < 2 * n; i++) {
-		word = w ? w->shmx_1878[i % n] :
-			   b67_phy_ax_set_shmx(wl, t->cs, i % n);
+		k = i % n;
+		word = bp ? bp->mcs[t->bw][2 * k] |
+			    bp->mcs[t->bw][2 * k + 1] << 8 :
+		       w ? w->shmx_1878[k] : t->cs->data->shmx_1878[k];
 		b67_shmx_write16(wl, 0x1878 + 2 * i,
 				 b67_phy_ax_power_word(p, word));
 	}
@@ -5738,10 +5747,8 @@ int b67_phy_ax_power_mcs(const struct b67_wl *wl, u16 chanspec,
 	one = b67_phy_ax_one(cs, cores, p.limited);
 	if (one && one->rec_mcs & BIT(mcs))
 		power = one->rec[mcs / 2] >> (mcs % 2 ? 8 : 0);
-	else if (bw)
-		power = cs->wide->tab_30[bw - 1][mcs / 2] >> (mcs % 2 ? 16 : 0);
 	else
-		power = b67_phy_ax_set_shmx(wl, cs, mcs / 2) >> (mcs % 2 ? 8 : 0);
+		power = b67_phy_ax_set_mcs(wl, cs, bw, mcs);
 	return b67_phy_ax_power_byte(&p, power, 0);
 }
 

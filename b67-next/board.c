@@ -11,7 +11,7 @@
  * The values are wl's (17.10.188, the RAX50v2's) under its locale ALL, as
  * pmap's map of the NVRAM has them in the virtual RAX50v2 (b43-tools vchip),
  * at 5 GHz on the RT-AX56U's WLAN1 capture with that board's sb/1/ there,
- * each key alone and together. Of the TX power and the RX gains, of 20 MHz.
+ * each key alone and together, at 20, 40 and 80 MHz.
  */
 
 #include <linux/bitfield.h>
@@ -30,7 +30,7 @@
 #include "tables_phy_ax.h"
 
 static_assert(B67_POWER_SHM_2958 ==
-	      sizeof_field(struct b67_phy_ax_chandata, shm_2958) / sizeof(u16));
+	      sizeof_field(struct b67_phy_ax_widedata, shm_2958) / sizeof(u16));
 static_assert(B67_POWER_MCS ==
 	      2 * sizeof_field(struct b67_phy_ax_chandata, shmx_1878) / sizeof(u16));
 
@@ -271,63 +271,38 @@ static void b67_board_est(struct b67_board *b, const struct b67_nvram *nv)
 }
 
 /*
- * The channel set's TX power from maxp of each core and the offsets po of
- * the rates, in 0.5 dB, as nibbles: 2 po in 0.25 dB below maxp, less what of
- * maxp is over 120 at both cores; a response word's in steps of 0.5 dB, CCK
- * at 5 GHz 0x7e. The target of a core is its maxp up to 120, and to its
- * greater core's maxp less the least offset if over the other's; P 0x0646
- * has it less 6. Three SHM words of each of MCS 2 to 11 have what core 1's
- * target is over core 0's, less 6, and the high byte of the second that
- * more the MCS's byte. The beacon's word has the band's lowest rate's byte
- * twice (inferred: the guest writes none; the tables' have it so).
+ * A subband's rates as its NVRAM has them, in 0.5 dB below maxp: the MCS of
+ * each bandwidth; at 2.4 GHz the legacy rates of 20 MHz alone and CCK's in a
+ * 40 MHz channel. The offsets of the sets over 20 MHz, lr then hr: of 20 MHz
+ * in each set, of 40 MHz in 80, of the duplicate OFDM. A bandwidth or set
+ * whose keys are missing, or with a signed lr nibble, is not valid.
  */
-static void b67_board_power_of(struct b67_board_power *p, const u32 *v_maxp,
-			       const u8 *mcs, const u8 *legacy, bool is_5g)
-{
-	int maxp[B67_PHY_AX_CORES], t[B67_PHY_AX_CORES];
-	int lo, hi, least = INT_MAX, over, top, d, dd;
-	unsigned int i, first = is_5g ? B67_POWER_OFDM_6 : 0;
+struct b67_board_po {
+	int maxp[B67_PHY_AX_CORES];
+	unsigned int bws;
+	bool mcs_valid[B67_BWS];
+	int mcs[B67_BWS][B67_POWER_MCS];
+	int legacy[B67_POWER_LEGACY];
+	int cck40[4];
+	bool sb_valid[B67_POWER_SETS];
+	int sb[B67_POWER_SETS][2];
+	int sb40[2];
+	int dup[2];
+};
 
-	for (i = 0; i < B67_POWER_MCS; i++)
-		least = min_t(int, least, mcs[i]);
-	for (i = first; i < B67_POWER_LEGACY; i++)
-		least = min_t(int, least, legacy[i]);
-	for (i = 0; i < B67_PHY_AX_CORES; i++)
-		maxp[i] = min_t(u32, v_maxp[i], 0xff);
-	lo = min(maxp[0], maxp[1]);
-	hi = max(maxp[0], maxp[1]);
-	over = max(lo - 120, 0);
-	top = max(lo, hi - 2 * least);
-	for (i = 0; i < B67_PHY_AX_CORES; i++) {
-		t[i] = min3(maxp[i], 120, top);
-		p->target[i] = max(t[i] - 6, 0);
-	}
-	for (i = 0; i < B67_POWER_MCS; i++)
-		p->mcs[i] = max(2 * mcs[i] - over, 0);
-	for (i = 0; i < B67_POWER_LEGACY; i++)
-		p->legacy[i] = i < first ? 0x7e :
-			       max(2 * legacy[i] - 2 * (over / 2), 0);
-	p->shm_0190 = p->legacy[is_5g ? B67_POWER_OFDM_6 : B67_POWER_CCK_1] *
-		      0x0101;
-	d = max(t[1] - t[0], 0);
-	dd = max(d - 6, 0);
-	memset(p->shm_2958, 0, sizeof(p->shm_2958));
-	for (i = 0; i < 10; i++) {
-		p->shm_2958[3 * i] = dd * 0x0101;
-		p->shm_2958[3 * i + 1] =
-			dd | min(max(p->mcs[i + 2] + d - 6, 0), 0xff) << 8;
-	}
-}
+/* Of the MCS: OFDM 6 to 54 Mbit/s, at 5 GHz and as a duplicate */
+static const u8 b67_ofdm_mcs[8] = { 0, 0, 1, 2, 3, 4, 5, 6 };
 
 /*
- * The offsets of MCS 0 to 11: an MCS nibbles' key's nibbles 0, 0, 0, then 1
- * to 7, then those of a 1024-QAM key's nibbles 0 and 1, MCS 1 and 2 with
- * @lr more, MCS 8 to 11 with 16 more by bit @exp of mcsNpoexp. False of a
- * key it lacks, or of @lr of 8 or more, which wl takes as signed, raising
- * the targets: not taken.
+ * The offsets of MCS 0 to 11 at a bandwidth: an MCS nibbles' key's nibbles
+ * 0, 0, 0, then 1 to 7, then those of a 1024-QAM key's nibbles 2 bw and 2 bw
+ * + 1, MCS 1 and 2 with @lr more, MCS 8 to 11 with 16 more by bit @exp of
+ * mcsNpoexp. False of a key it lacks, or of @lr of 8 or more, which wl takes
+ * as signed, raising the targets: not taken.
  */
-static bool b67_board_mcs_po(const struct b67_nvram *nv, u8 *mcs, u32 v,
-			     u32 qam1024, u8 lr, unsigned int exp)
+static bool b67_board_mcs_po(const struct b67_nvram *nv, int *mcs, u32 v,
+			     u32 qam1024, unsigned int bw, u8 lr,
+			     unsigned int exp)
 {
 	unsigned int i;
 	u32 poexp;
@@ -343,7 +318,7 @@ static bool b67_board_mcs_po(const struct b67_nvram *nv, u8 *mcs, u32 v,
 	for (i = 3; i < 10; i++)
 		mcs[i] = b67_nibble(v, i - 2);
 	for (i = 10; i < B67_POWER_MCS; i++)
-		mcs[i] = b67_nibble(qam1024, i - 10);
+		mcs[i] = b67_nibble(qam1024, 2 * bw + i - 10);
 	for (i = 8; i < B67_POWER_MCS; i++) {
 		if (!b67_nvram_u32(nv, &poexp, "mcs%upoexp", i))
 			return false;
@@ -352,58 +327,276 @@ static bool b67_board_mcs_po(const struct b67_nvram *nv, u8 *mcs, u32 v,
 	return true;
 }
 
+/* A pair of lr and hr keys' signed nibbles at @nibble */
+static bool b67_board_po_pair(const struct b67_nvram *nv, int *d,
+			      const char *lr, const char *hr,
+			      unsigned int nibble)
+{
+	u32 v[2];
+
+	if (!b67_nvram_u32(nv, &v[0], "%s", lr) ||
+	    !b67_nvram_u32(nv, &v[1], "%s", hr))
+		return false;
+	d[0] = sign_extend32(b67_nibble(v[0], nibble), 3);
+	d[1] = sign_extend32(b67_nibble(v[1], nibble), 3);
+	return true;
+}
+
 /*
- * At 2.4 GHz: maxp2gaN, the MCS of mcsbw202gpo and mcs1024qam2gpo with
- * ofdmlrbw202gpo's nibble 2 (bit 0 of mcsNpoexp), CCK of cckbw202gpo's
- * nibbles, OFDM 6 to 18 Mbit/s of ofdmlrbw202gpo's 0, 0, 1, 1, 24 to 54 of
- * dot11agofdmhrbw202gpo's. At 5 GHz, of each subband s: maxp5gbsaN, the MCS
- * of mcsbw205gXpo and mcs1024qam5gXpo with mcslr5gXpo's nibble 0 (bit 1 +
- * s), OFDM 6 to 54 Mbit/s of MCS 0, 0, 1, 2, 3, 4, 5, 6. All keys or none.
+ * At 2.4 GHz: maxp2gaN; the MCS of mcsbw202gpo and mcsbw402gpo with
+ * mcs1024qam2gpo, at 20 MHz with ofdmlrbw202gpo's nibble 2, bit 0 of
+ * mcsNpoexp and 8 at 40 MHz; CCK of cckbw202gpo's nibbles, of
+ * cckbw20ul2gpo's in a 40 MHz channel; OFDM 6 to 18 Mbit/s of
+ * ofdmlrbw202gpo's 0, 0, 1, 1, 24 to 54 of dot11agofdmhrbw202gpo's; nibble
+ * 0 of sb20in40lrpo, hrpo and of dot11agduplrpo, hrpo.
  */
+static bool b67_board_po_2g(struct b67_board_po *po, const struct b67_nvram *nv)
+{
+	u32 v, q, lr, hr, cck;
+	unsigned int c, i;
+
+	for (c = 0; c < B67_PHY_AX_CORES; c++) {
+		if (!b67_nvram_u32(nv, &v, "maxp2ga%u", c))
+			return false;
+		po->maxp[c] = min_t(u32, v, 0xff);
+	}
+	if (!b67_nvram_u32(nv, &v, "mcsbw202gpo") ||
+	    !b67_nvram_u32(nv, &q, "mcs1024qam2gpo") ||
+	    !b67_nvram_u32(nv, &lr, "ofdmlrbw202gpo") ||
+	    !b67_nvram_u32(nv, &hr, "dot11agofdmhrbw202gpo") ||
+	    !b67_nvram_u32(nv, &cck, "cckbw202gpo") ||
+	    !b67_board_mcs_po(nv, po->mcs[0], v, q, 0, b67_nibble(lr, 2), 0))
+		return false;
+	po->mcs_valid[0] = true;
+	for (i = 0; i < 4; i++) {
+		po->legacy[B67_POWER_CCK_1 + i] = b67_nibble(cck, i);
+		po->legacy[B67_POWER_OFDM_6 + i] = b67_nibble(lr, i / 2);
+		po->legacy[B67_POWER_OFDM_6 + 4 + i] = b67_nibble(hr, i);
+	}
+	po->bws = 2;
+	if (b67_nvram_u32(nv, &v, "mcsbw402gpo") &&
+	    b67_nvram_u32(nv, &cck, "cckbw20ul2gpo") &&
+	    b67_board_mcs_po(nv, po->mcs[1], v, q, 1, 0, 8)) {
+		po->mcs_valid[1] = true;
+		for (i = 0; i < 4; i++)
+			po->cck40[i] = b67_nibble(cck, i);
+	}
+	po->sb_valid[1] = b67_board_po_pair(nv, po->sb[1], "sb20in40lrpo",
+					    "sb20in40hrpo", 0) &&
+			  b67_board_po_pair(nv, po->dup, "dot11agduplrpo",
+					    "dot11agduphrpo", 0);
+	return true;
+}
+
+/*
+ * The offset of 20 MHz in 80 of sb20in80and160{lr,hr}5gXpo: nibble 0, with
+ * the control channel at an edge bits 5:2 more, signed each
+ */
+static int b67_board_sb20in80(u32 v, bool edge)
+{
+	return sign_extend32(v & 0xf, 3) +
+	       (edge ? sign_extend32(v >> 2 & 0xf, 3) : 0);
+}
+
+/*
+ * At 5 GHz, of subband s, X its name: maxp5gbsaN; the MCS of
+ * mcsbw{20,40,80}5gXpo with mcs1024qam5gXpo, mcslr5gXpo's nibble of the
+ * bandwidth, mcsNpoexp's bit 8 bw + 1 + s; OFDM 6 to 54 Mbit/s of MCS 0, 0,
+ * 1, 2, 3, 4, 5, 6. Of 20 MHz in 40, nibble min(1 + s, 3) of sb20in40lrpo,
+ * hrpo, as of dot11agduplrpo, hrpo; of 20 MHz in 80 sb20in80and160*5gXpo,
+ * of 40 MHz in 80 sb40and80*5gXpo.
+ */
+static bool b67_board_po_5g(struct b67_board_po *po, const struct b67_nvram *nv,
+			    unsigned int s)
+{
+	static const unsigned int bws[B67_BWS] = { 20, 40, 80 };
+	const char *x = b67_subband_names[s];
+	unsigned int c, bw, nib = min(1 + s, 3u);
+	u32 v, q, lr, sb[2];
+
+	for (c = 0; c < B67_PHY_AX_CORES; c++) {
+		if (!b67_nvram_u32(nv, &v, "maxp5gb%ua%u", s, c))
+			return false;
+		po->maxp[c] = min_t(u32, v, 0xff);
+	}
+	if (!b67_nvram_u32(nv, &q, "mcs1024qam5g%spo", x) ||
+	    !b67_nvram_u32(nv, &lr, "mcslr5g%spo", x))
+		return false;
+	po->bws = B67_BWS;
+	for (bw = 0; bw < B67_BWS; bw++)
+		po->mcs_valid[bw] =
+			b67_nvram_u32(nv, &v, "mcsbw%u5g%spo", bws[bw], x) &&
+			b67_board_mcs_po(nv, po->mcs[bw], v, q, bw,
+					 b67_nibble(lr, bw), 8 * bw + 1 + s);
+	if (!po->mcs_valid[0])
+		return false;
+	po->sb_valid[1] = b67_board_po_pair(nv, po->sb[1], "sb20in40lrpo",
+					    "sb20in40hrpo", nib) &&
+			  b67_board_po_pair(nv, po->dup, "dot11agduplrpo",
+					    "dot11agduphrpo", nib);
+	if (po->sb_valid[1] &&
+	    b67_nvram_u32(nv, &sb[0], "sb20in80and160lr5g%spo", x) &&
+	    b67_nvram_u32(nv, &sb[1], "sb20in80and160hr5g%spo", x) &&
+	    b67_nvram_u32(nv, &v, "sb40and80lr5g%spo", x) &&
+	    b67_nvram_u32(nv, &q, "sb40and80hr5g%spo", x)) {
+		for (c = 0; c < 2; c++) {
+			po->sb[2][c] = b67_board_sb20in80(sb[c], true);
+			po->sb[3][c] = b67_board_sb20in80(sb[c], false);
+		}
+		po->sb40[0] = sign_extend32(v & 0xf, 3);
+		po->sb40[1] = sign_extend32(q & 0xf, 3);
+		po->sb_valid[2] = true;
+		po->sb_valid[3] = true;
+	}
+	return true;
+}
+
+/*
+ * Less @d, lr of the first @nlr of @n, hr of the rest, at least 0: @least
+ * has the least before that floor
+ */
+static void b67_board_side(int *v, unsigned int n, unsigned int nlr,
+			   const int *d, int *least)
+{
+	unsigned int i;
+
+	for (i = 0; i < n; i++) {
+		v[i] -= d[i >= nlr];
+		*least = min(*least, v[i]);
+		v[i] = max(v[i], 0);
+	}
+}
+
+/*
+ * A channel set of a subband, of 20 or 40 MHz or of 80 with the control
+ * channel at an edge or inside (@set): its MCS and legacy rates of each
+ * bandwidth up to its own, those in it less the set's offsets of their
+ * bandwidth in it, MCS 0 to 4 and OFDM to 36 Mbit/s by lr, the others by
+ * hr, never below maxp. The bytes are 2 po in 0.25 dB below the target,
+ * less what of maxp is over 120 at both cores; CCK's at 5 GHz 0x7e. The
+ * target of a core is its maxp up to 120, and to its greater core's maxp
+ * less the least offset if over the other's; P 0x0646 has it less 6. SHM
+ * 0x2958's three words of each of MCS 2 to 11 have what core 1's target is
+ * over core 0's, less 6, but in byte 3 + bw that more the MCS's byte at the
+ * set's bandwidth. The beacon's word has the 20 MHz's lowest rate's byte
+ * twice (inferred: the guest writes none; the tables' have it so).
+ *
+ * Not valid with a maxp of 128 or more, or a rate over 127 before the
+ * floor: wl's are 8-bit signed there, and its tables not modelled.
+ */
+static void b67_board_power_of(struct b67_board_power *p,
+			       const struct b67_board_po *po, unsigned int set,
+			       bool is_5g)
+{
+	unsigned int bw = min(set, B67_BWS - 1), b, i, k;
+	int m[B67_BWS][B67_POWER_MCS], leg[B67_BWS][B67_POWER_LEGACY];
+	int lo, hi, over, top, d, dd, raw = 0, least = INT_MAX;
+	int t[B67_PHY_AX_CORES];
+	u8 by[2 * B67_POWER_SHM_2958] = { };
+
+	p->valid = false;
+	if (bw >= po->bws || (bw && !po->sb_valid[set]))
+		return;
+	for (b = 0; b <= bw; b++) {
+		if (!po->mcs_valid[b])
+			return;
+		memcpy(m[b], po->mcs[b], sizeof(m[b]));
+		for (i = 0; i < 4; i++)
+			leg[b][B67_POWER_CCK_1 + i] = is_5g ? 0 :
+				bw ? po->cck40[i] : po->legacy[i];
+		for (i = 0; i < ARRAY_SIZE(b67_ofdm_mcs); i++)
+			leg[b][B67_POWER_OFDM_6 + i] = is_5g || b ?
+				m[b][b67_ofdm_mcs[i]] :
+				po->legacy[B67_POWER_OFDM_6 + i];
+	}
+	if (bw) {
+		b67_board_side(m[0], B67_POWER_MCS, 5, po->sb[set], &raw);
+		if (is_5g)
+			for (i = 0; i < ARRAY_SIZE(b67_ofdm_mcs); i++)
+				leg[0][B67_POWER_OFDM_6 + i] =
+					m[0][b67_ofdm_mcs[i]];
+		else
+			b67_board_side(&leg[0][B67_POWER_OFDM_6], 8, 6,
+				       po->sb[set], &raw);
+		if (bw == 2)
+			b67_board_side(m[1], B67_POWER_MCS, 5, po->sb40, &raw);
+		for (b = 1; b <= bw; b++)
+			b67_board_side(&leg[b][B67_POWER_OFDM_6], 8, 6, po->dup,
+				       &raw);
+	}
+
+	lo = min(po->maxp[0], po->maxp[1]);
+	hi = max(po->maxp[0], po->maxp[1]);
+	if (hi >= 128 || hi - 2 * raw > 127)
+		return;
+	for (b = 0; b <= bw; b++) {
+		for (i = 0; i < B67_POWER_MCS; i++)
+			least = min(least, m[b][i]);
+		for (i = is_5g ? B67_POWER_OFDM_6 : 0; i < B67_POWER_LEGACY; i++)
+			least = min(least, leg[b][i]);
+	}
+	over = max(lo - 120, 0);
+	top = max(lo, hi - 2 * least);
+	for (i = 0; i < B67_PHY_AX_CORES; i++) {
+		t[i] = min3(po->maxp[i], 120, top);
+		p->target[i] = max(t[i] - 6, 0);
+	}
+	memset(p->mcs, 0, sizeof(p->mcs));
+	memset(p->legacy, 0, sizeof(p->legacy));
+	for (b = 0; b <= bw; b++) {
+		for (i = 0; i < B67_POWER_MCS; i++)
+			p->mcs[b][i] = max(2 * m[b][i] - over, 0);
+		for (i = 0; i < B67_POWER_LEGACY; i++)
+			p->legacy[b][i] = is_5g && i < B67_POWER_OFDM_6 ? 0x7e :
+				max(2 * leg[b][i] - 2 * (over / 2), 0);
+	}
+	p->shm_0190 = p->legacy[0][is_5g ? B67_POWER_OFDM_6 : B67_POWER_CCK_1] *
+		      0x0101;
+	d = max(t[1] - t[0], 0);
+	dd = max(d - 6, 0);
+	for (k = 0; k < 10; k++) {
+		for (i = 0; i < 3 + bw; i++)
+			by[6 * k + i] = dd;
+		by[6 * k + 3 + bw] = min(max(p->mcs[bw][k + 2] + d - 6, 0), 0xff);
+	}
+	for (i = 0; i < B67_POWER_SHM_2958; i++)
+		p->shm_2958[i] = by[2 * i] | by[2 * i + 1] << 8;
+	p->valid = true;
+}
+
+/* The channel sets of each subband, of those of its keys it has */
 static void b67_board_power(struct b67_board *b, const struct b67_nvram *nv)
 {
-	u8 mcs[B67_POWER_MCS], legacy[B67_POWER_LEGACY];
-	static const u8 ofdm_mcs[8] = { 0, 0, 1, 2, 3, 4, 5, 6 };
-	u32 maxp[B67_PHY_AX_CORES], v, q, lr, hr, cck;
-	unsigned int s, i, c;
-	const char *x;
+	unsigned int s, set, n = nv->is_5g ? B67_SUBBANDS : 1;
+	struct b67_board_po po;
 
-	if (!nv->is_5g) {
-		for (c = 0; c < B67_PHY_AX_CORES; c++)
-			if (!b67_nvram_u32(nv, &maxp[c], "maxp2ga%u", c))
-				return;
-		if (!b67_nvram_u32(nv, &v, "mcsbw202gpo") ||
-		    !b67_nvram_u32(nv, &q, "mcs1024qam2gpo") ||
-		    !b67_nvram_u32(nv, &lr, "ofdmlrbw202gpo") ||
-		    !b67_nvram_u32(nv, &hr, "dot11agofdmhrbw202gpo") ||
-		    !b67_nvram_u32(nv, &cck, "cckbw202gpo") ||
-		    !b67_board_mcs_po(nv, mcs, v, q, b67_nibble(lr, 2), 0))
-			return;
-		for (i = 0; i < 4; i++) {
-			legacy[B67_POWER_CCK_1 + i] = b67_nibble(cck, i);
-			legacy[B67_POWER_OFDM_6 + i] = b67_nibble(lr, i / 2);
-			legacy[B67_POWER_OFDM_6 + 4 + i] = b67_nibble(hr, i);
-		}
-		b67_board_power_of(&b->power[0], maxp, mcs, legacy, false);
-		b->power_valid = true;
-		return;
+	for (s = 0; s < n; s++) {
+		memset(&po, 0, sizeof(po));
+		if (nv->is_5g ? !b67_board_po_5g(&po, nv, s) :
+				!b67_board_po_2g(&po, nv))
+			continue;
+		for (set = 0; set < B67_POWER_SETS; set++)
+			b67_board_power_of(&b->power[s][set], &po, set,
+					   nv->is_5g);
 	}
-	for (s = 0; s < B67_SUBBANDS; s++) {
-		x = b67_subband_names[s];
-		for (c = 0; c < B67_PHY_AX_CORES; c++)
-			if (!b67_nvram_u32(nv, &maxp[c], "maxp5gb%ua%u", s, c))
-				return;
-		if (!b67_nvram_u32(nv, &v, "mcsbw205g%spo", x) ||
-		    !b67_nvram_u32(nv, &q, "mcs1024qam5g%spo", x) ||
-		    !b67_nvram_u32(nv, &lr, "mcslr5g%spo", x) ||
-		    !b67_board_mcs_po(nv, mcs, v, q, b67_nibble(lr, 0), 1 + s))
-			return;
-		memset(legacy, 0, sizeof(legacy));
-		for (i = 0; i < ARRAY_SIZE(ofdm_mcs); i++)
-			legacy[B67_POWER_OFDM_6 + i] = mcs[ofdm_mcs[i]];
-		b67_board_power_of(&b->power[s], maxp, mcs, legacy, true);
-	}
-	b->power_valid = true;
+}
+
+/*
+ * The channel set of @chanspec, or NULL if the board has none: at 80 MHz
+ * that of its control channel's place, an edge or inside
+ */
+const struct b67_board_power *b67_board_power_set(const struct b67_board *b,
+						  u16 chanspec)
+{
+	unsigned int bw = b67_chanspec_bw(chanspec);
+	unsigned int sb = FIELD_GET(B67_CHANSPEC_SB, chanspec);
+	const struct b67_board_power *p;
+
+	if (bw >= B67_BWS)
+		return NULL;
+	p = &b->power[b67_board_subband(chanspec)]
+		     [bw < 2 ? bw : sb == 0 || sb == 3 ? 2 : 3];
+	return p->valid ? p : NULL;
 }
 
 /*
@@ -662,7 +855,7 @@ int b67_board_load(struct b67_wl *wl)
 			b->avvmid[i][c] = B67_AVVMID_DEFAULT;
 	}
 	b->est_valid = false;
-	b->power_valid = false;
+	memset(b->power, 0, sizeof(b->power));
 	b->rxgain_valid = false;
 	b->pdoffset_valid = false;
 

@@ -30,7 +30,13 @@ struct b67_wl;
 #define B67_POWER_LEGACY		12
 #define B67_POWER_CCK_1			0
 #define B67_POWER_OFDM_6		4
-#define B67_POWER_SHM_2958		46
+#define B67_POWER_SHM_2958		54
+
+/*
+ * The channel sets of a subband: at 20 and 40 MHz, at 80 MHz with the
+ * control channel at an edge and inside
+ */
+#define B67_POWER_SETS			4
 
 /* PHY table 0x46 of each RF core: the AGC's gain codes */
 #define B67_RXGAIN_LADDER		11
@@ -54,13 +60,14 @@ struct b67_board_rxgain {
 };
 
 /*
- * The TX power of the channel set of a subband at 20 MHz: the targets in 0.25
- * dBm, the rates' bytes in 0.25 dB below them
+ * The TX power of a channel set: the targets in 0.25 dBm, the rates' bytes
+ * in 0.25 dB below them, of each bandwidth up to the set's
  */
 struct b67_board_power {
+	bool valid;
 	u16 target[B67_PHY_AX_CORES];	/* P 0x0646, 0x0846 */
-	u8 mcs[B67_POWER_MCS];		/* T 0x30 and the PSM-X words */
-	u8 legacy[B67_POWER_LEGACY];	/* The response words */
+	u8 mcs[B67_BWS][B67_POWER_MCS];	/* T 0x30's groups, the PSM-X words */
+	u8 legacy[B67_BWS][B67_POWER_LEGACY];	/* The response words */
 	u16 shm_0190;			/* The beacon's */
 	u16 shm_2958[B67_POWER_SHM_2958];
 };
@@ -74,8 +81,7 @@ struct b67_board {
 	u16 avvmid[B67_AVVMID_PAIRS][B67_PHY_AX_CORES];
 	bool est_valid;
 	u32 est[B67_SUBBANDS][B67_PHY_AX_CORES][B67_EST_CELLS];
-	bool power_valid;
-	struct b67_board_power power[B67_SUBBANDS];
+	struct b67_board_power power[B67_SUBBANDS][B67_POWER_SETS];
 	bool rxgain_valid;
 	struct b67_board_rxgain rxgain[B67_RX_SUBBANDS][B67_PHY_AX_CORES];
 	u16 rxgain_shm[B67_RX_SUBBANDS][3];	/* SHM 0x02f2, 0x02f4, 0x02f6 */
@@ -86,6 +92,8 @@ struct b67_board {
 unsigned int b67_board_subband(u16 chanspec);
 unsigned int b67_board_rx_subband(u16 chanspec);
 unsigned int b67_board_avvmid_pair(u16 chanspec);
+const struct b67_board_power *b67_board_power_set(const struct b67_board *b,
+						  u16 chanspec);
 int b67_board_load(struct b67_wl *wl);
 
 #endif /* B67_BOARD_H_ */
