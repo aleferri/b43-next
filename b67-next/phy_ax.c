@@ -4507,16 +4507,18 @@ static int b67_phy_ax_tssi(struct b67_wl *wl,
 
 /*
  * The rates, 1 Mbps first: where their entry is in the direct map of the
- * CCK or of the OFDM rates, and the entry
+ * CCK or of the OFDM rates, the entry, and the rate's byte of
+ * b67_board_power.legacy
  */
 static const struct {
 	u16 map;
 	u16 entry;
+	u8 legacy;
 } b67_phy_ax_rates[] = {
-	{ 0x0214, 0x0610 }, { 0x0208, 0x0632 }, { 0x020e, 0x0654 },
-	{ 0x01d6, 0x0510 }, { 0x01de, 0x0530 }, { 0x021c, 0x0676 },
-	{ 0x01d4, 0x0550 }, { 0x01dc, 0x0570 }, { 0x01d2, 0x0590 },
-	{ 0x01da, 0x05b0 }, { 0x01d0, 0x05d0 }, { 0x01d8, 0x05f0 },
+	{ 0x0214, 0x0610, 0 }, { 0x0208, 0x0632, 1 }, { 0x020e, 0x0654, 2 },
+	{ 0x01d6, 0x0510, 4 }, { 0x01de, 0x0530, 5 }, { 0x021c, 0x0676, 3 },
+	{ 0x01d4, 0x0550, 6 }, { 0x01dc, 0x0570, 7 }, { 0x01d2, 0x0590, 8 },
+	{ 0x01da, 0x05b0, 9 }, { 0x01d0, 0x05d0, 10 }, { 0x01d8, 0x05f0, 11 },
 };
 
 static bool b67_phy_ax_rate_is_cck(unsigned int rate)
@@ -4550,6 +4552,51 @@ static void b67_phy_ax_shm_rates_clear(struct b67_wl *wl,
 }
 
 /*
+ * The board's channel set of a 2.4 GHz chanspec of 20 MHz, from its NVRAM
+ * (b67_board_load()), or NULL: that of the chanspec's tables then
+ */
+static const struct b67_board_power *
+b67_phy_ax_board(const struct b67_wl *wl, const struct b67_phy_ax_chanspec *cs)
+{
+	return wl->board.power_2g_valid && b67_chanspec_2g(cs->chanspec) &&
+	       !b67_chanspec_bw(cs->chanspec) ? &wl->board.power_2g : NULL;
+}
+
+/* The target of a core of the channel set, P 0x0646's */
+static u16 b67_phy_ax_set_target(const struct b67_wl *wl,
+				 const struct b67_phy_ax_chanspec *cs,
+				 unsigned int core)
+{
+	const struct b67_board_power *bp = b67_phy_ax_board(wl, cs);
+
+	return bp ? bp->target[core] : cs->data->phy_0646;
+}
+
+/* PSM-X word k of the channel set at 20 MHz: the bytes of MCS 2k, 2k + 1 */
+static u16 b67_phy_ax_set_shmx(const struct b67_wl *wl,
+			       const struct b67_phy_ax_chanspec *cs,
+			       unsigned int k)
+{
+	const struct b67_board_power *bp = b67_phy_ax_board(wl, cs);
+
+	return bp ? bp->mcs[2 * k] | bp->mcs[2 * k + 1] << 8 :
+		    cs->data->shmx_1878[k];
+}
+
+/*
+ * The beacon's word of the channel set: of the board, its CCK 1 Mbps byte
+ * twice, as the tables' 0x0808 of b67's board is with CCK's response byte
+ * 0x08 (inferred: the RAX50v2's wl in pmap's guest writes no beacon word)
+ */
+static u16 b67_phy_ax_set_0190(const struct b67_wl *wl,
+			       const struct b67_phy_ax_chanspec *cs)
+{
+	const struct b67_board_power *bp = b67_phy_ax_board(wl, cs);
+
+	return bp ? bp->legacy[B67_POWER_CCK_1] * 0x0101 : cs->data->shm_0190;
+}
+
+/*
  * What a chanspec has instead at one TX core, or NULL. Where that is not
  * captured, and under a setting, those of both cores are taken: the rule at
  * one core is not known (mac/tx.md 11.1.9 Q10), and with them the power is
@@ -4567,10 +4614,15 @@ b67_phy_ax_one(const struct b67_phy_ax_chanspec *cs, u8 cores, bool limited)
  * records. At one core, of the OFDM rates: at 36/20 0, of 48 and 54 Mbps too
  * (phy/chains.md 2); at 149/80 those of 80 MHz alone differ (6.1).
  */
-static u16 b67_phy_ax_rate_power(const struct b67_phy_ax_chanspec *cs,
+static u16 b67_phy_ax_rate_power(const struct b67_wl *wl,
+				 const struct b67_phy_ax_chanspec *cs,
 				 const struct b67_phy_ax_onedata *one,
 				 bool is_5g, unsigned int bw, unsigned int rate)
 {
+	const struct b67_board_power *bp = b67_phy_ax_board(wl, cs);
+
+	if (bp)
+		return bp->legacy[b67_phy_ax_rates[rate].legacy];
 	if (b67_phy_ax_rate_is_cck(rate))
 		return is_5g ? 0x007e : 0x0008;
 	if (one)
@@ -4618,13 +4670,14 @@ static u16 b67_phy_ax_power_word(const struct b67_phy_ax_power *p, u16 word)
  * bandwidth, 11.1.9 Q3). CCK's too at 2.4 GHz (Q4); at 5 GHz its byte is
  * above every target, and stays.
  */
-static u16 b67_phy_ax_power_response(const struct b67_phy_ax_power *p,
+static u16 b67_phy_ax_power_response(const struct b67_wl *wl,
+				     const struct b67_phy_ax_power *p,
 				     const struct b67_phy_ax_chanspec *cs,
 				     const struct b67_phy_ax_onedata *one,
 				     bool is_5g, unsigned int bw,
 				     unsigned int rate)
 {
-	u16 word = b67_phy_ax_rate_power(cs, one, is_5g, bw, rate);
+	u16 word = b67_phy_ax_rate_power(wl, cs, one, is_5g, bw, rate);
 
 	return (word & 0xff00) | b67_phy_ax_power_byte(p, word & 0xff, 0);
 }
@@ -4669,9 +4722,9 @@ static void __b67_phy_ax_shm_rates(struct b67_wl *wl,
 		for (bw = 0; bw <= t->bw; bw++)
 			b67_shm_write16(wl, B67_SHM_SHARED,
 					b67_phy_ax_rates[i].entry + 2 + 2 * bw,
-					b67_phy_ax_power_response(p, t->cs, one,
-								  t->is_5g, bw,
-								  i));
+					b67_phy_ax_power_response(wl, p, t->cs,
+								  one, t->is_5g,
+								  bw, i));
 	}
 }
 
@@ -4691,7 +4744,7 @@ static void b67_phy_ax_shm_0190(struct b67_wl *wl,
 
 	b67_shm_write16(wl, B67_SHM_SHARED, 0x0190,
 			b67_phy_ax_power_word(p, one ? one->shm_0190 :
-						       t->cs->data->shm_0190));
+					      b67_phy_ax_set_0190(wl, t->cs)));
 }
 
 /*
@@ -4740,8 +4793,10 @@ static void __b67_phy_ax_shm_2958(struct b67_wl *wl,
 				  unsigned int us,
 				  const struct b67_phy_ax_gap *gaps)
 {
+	const struct b67_board_power *bp = b67_phy_ax_board(wl, t->cs);
 	const struct b67_phy_ax_widedata *w = t->cs->wide;
-	const u16 *data = w ? w->shm_2958 : t->cs->data->shm_2958;
+	const u16 *data = w ? w->shm_2958 :
+			  bp ? bp->shm_2958 : t->cs->data->shm_2958;
 	unsigned int i;
 
 	b67_shm_write16(wl, B67_SHM_SHARED, 0x0186, 0x0000);
@@ -5171,13 +5226,48 @@ static void b67_phy_ax_mac_init(struct b67_wl *wl,
 	fsleep(t->is_5g ? 416 : 372);
 }
 
-/* The cells of T 30 group i: five groups of each bandwidth, from 20 MHz */
-static const u32 *b67_phy_ax_tab_30(const struct b67_phy_ax_chanspec *cs,
-				    unsigned int i)
+/*
+ * Of cells 4 and 5 of each T 30 group of a bandwidth: the least byte, at a
+ * setting and at the channel set alike. The tables of 40 and 44/48 have it
+ * (MCS 8's 4 is 6 in group 3), the RT-AX56U capture's at 2.4 GHz, and the
+ * RAX50v2's wl's under its NVRAM's limits.
+ */
+static const u8 b67_phy_ax_backoff[5] = { 0, 0, 4, 6, 0 };
+
+/*
+ * The cells of T 30 group i: five groups of each bandwidth, from 20 MHz. Of
+ * the board, MCS 2k in bytes 0 and 1 of cell k, 2k + 1 in 2 and 3, to 11.
+ */
+static void b67_phy_ax_tab_30(const struct b67_wl *wl,
+			      const struct b67_phy_ax_chanspec *cs,
+			      unsigned int i, u32 *cells)
 {
+	const struct b67_board_power *bp = b67_phy_ax_board(wl, cs);
+	const u32 *data;
+	unsigned int k;
+	u8 lo, hi;
+
+	if (bp) {
+		for (k = 0; k < 8; k++) {
+			if (k >= B67_POWER_MCS / 2) {
+				cells[k] = 0;
+				continue;
+			}
+			lo = bp->mcs[2 * k];
+			hi = bp->mcs[2 * k + 1];
+			if (k >= 4) {
+				lo = max(lo, b67_phy_ax_backoff[i % 5]);
+				hi = max(hi, b67_phy_ax_backoff[i % 5]);
+			}
+			cells[k] = lo * 0x0101u | hi * 0x01010000u;
+		}
+		return;
+	}
 	if (i >= 5)
-		return cs->wide->tab_30[i / 5 - 1];
-	return i == 3 ? cs->data->tab_30_3f8 : cs->data->tab_30;
+		data = cs->wide->tab_30[i / 5 - 1];
+	else
+		data = i == 3 ? cs->data->tab_30_3f8 : cs->data->tab_30;
+	memcpy(cells, data, 8 * sizeof(*cells));
 }
 
 /* The PSM-X words of the per-rate power, at @p, twice */
@@ -5185,22 +5275,24 @@ static void b67_phy_ax_shmx_1878(struct b67_wl *wl,
 				 const struct b67_phy_ax_tune *t,
 				 const struct b67_phy_ax_power *p)
 {
-	const struct b67_phy_ax_chandata *d = t->cs->data;
 	const struct b67_phy_ax_widedata *w = t->cs->wide;
-	const u16 *shmx = w ? w->shmx_1878 : d->shmx_1878;
-	const unsigned int n = ARRAY_SIZE(d->shmx_1878);
+	const unsigned int n = ARRAY_SIZE(t->cs->data->shmx_1878);
 	unsigned int i;
+	u16 word;
 
-	for (i = 0; i < 2 * n; i++)
+	for (i = 0; i < 2 * n; i++) {
+		word = w ? w->shmx_1878[i % n] :
+			   b67_phy_ax_set_shmx(wl, t->cs, i % n);
 		b67_shmx_write16(wl, 0x1878 + 2 * i,
-				 b67_phy_ax_power_word(p, shmx[i % n]));
+				 b67_phy_ax_power_word(p, word));
+	}
 }
 
 /* Inference: per rate power offsets */
 static int b67_phy_ax_rate_offsets(struct b67_wl *wl,
 				   const struct b67_phy_ax_tune *t)
 {
-	const u32 *data;
+	u32 data[8];
 	unsigned int i;
 	int err;
 
@@ -5208,13 +5300,13 @@ static int b67_phy_ax_rate_offsets(struct b67_wl *wl,
 	b67_axtab_write_locked(wl, 0x30, 0x8000, 32, 0x00000003);
 	/* Five sets of each bandwidth */
 	for (i = 0; i < 5 * (t->bw + 1); i++) {
-		data = b67_phy_ax_tab_30(t->cs, i);
+		b67_phy_ax_tab_30(wl, t->cs, i, data);
 		if (i == 1)
 			b67_phy_ax_gap(t, 25, 24, 21, 21);
 		else if (i)
 			b67_phy_ax_gap(t, i == 4 ? 23 : 24, 24, 21, 21);
-		b67_axtab_write_bulk_locked(wl, 0x30, 0x3e0 + 8 * i, 32, 8,
-					    data);
+		b67_axtab_write_bulk_locked(wl, 0x30, 0x3e0 + 8 * i, 32,
+					    ARRAY_SIZE(data), data);
 	}
 	if (t->sw) {
 		fsleep(t->is_5g ? 21 : 22);
@@ -5355,8 +5447,8 @@ static void b67_phy_ax_final_phy(struct b67_wl *wl,
 	b67_phy_ax_rewrite(wl, 0x0072);
 	b67_phy_ax_rewrite(wl, 0x0070);
 	b67_phy_ax_rewrite(wl, 0x0070);
-	b67_phy_ax_mod(wl, 0x0846, mask, d->phy_0646);
-	b67_phy_ax_mod(wl, 0x0646, mask, d->phy_0646);
+	b67_phy_ax_mod(wl, 0x0846, mask, b67_phy_ax_set_target(wl, t->cs, 1));
+	b67_phy_ax_mod(wl, 0x0646, mask, b67_phy_ax_set_target(wl, t->cs, 0));
 	b67_phy_ax_est_power(wl, t);
 	__b67_phy_ax_tx_pulse(wl, 0, 0x0004, t->sw ? 0 : 0x0001, 0, 0);
 	b67_phy_ax_tx_pulse(wl, B67_PHY_AX_CORE_STRIDE);
@@ -5499,10 +5591,11 @@ const struct b67_phy_ax_chanspec *b67_phy_ax_find(u16 chanspec)
 /* The least target, in 0.25 dBm (mac/tx.md 11.1.3 rule 1, 11.1.9 Q2) */
 #define B67_PHY_AX_POWER_TARGET_MIN	(4 * B67_PHY_AX_POWER_FLOOR)
 
-/* The target of a chanspec's init or switch, in 0.25 dBm */
-static int b67_phy_ax_power_base(const struct b67_phy_ax_chanspec *cs)
+/* The target of a chanspec's init or switch, in 0.25 dBm: core 0's */
+static int b67_phy_ax_power_base(const struct b67_wl *wl,
+				 const struct b67_phy_ax_chanspec *cs)
 {
-	return cs->data->phy_0646 & B67_PHY_AX_TPC_TARGET_POWER;
+	return b67_phy_ax_set_target(wl, cs, 0) & B67_PHY_AX_TPC_TARGET_POWER;
 }
 
 /*
@@ -5511,10 +5604,11 @@ static int b67_phy_ax_power_base(const struct b67_phy_ax_chanspec *cs)
  * channel set stay: stock writes them again then, as at "auto", and its
  * power is never exceeded (rule 1, 11.1.9 Q6).
  */
-static void b67_phy_ax_power_of(struct b67_phy_ax_power *p,
+static void b67_phy_ax_power_of(const struct b67_wl *wl,
+				struct b67_phy_ax_power *p,
 				const struct b67_phy_ax_chanspec *cs, int limit)
 {
-	p->base = b67_phy_ax_power_base(cs);
+	p->base = b67_phy_ax_power_base(wl, cs);
 	p->setting = 4 * clamp(limit, 0, 64);
 	p->limited = p->setting < p->base;
 	p->target = p->base;
@@ -5524,14 +5618,15 @@ static void b67_phy_ax_power_of(struct b67_phy_ax_power *p,
 }
 
 /* The same of @chanspec, which has no tables if -EINVAL */
-static int b67_phy_ax_power_at(struct b67_phy_ax_power *p, u16 chanspec,
+static int b67_phy_ax_power_at(const struct b67_wl *wl,
+			       struct b67_phy_ax_power *p, u16 chanspec,
 			       int limit)
 {
 	const struct b67_phy_ax_chanspec *cs = b67_phy_ax_find(chanspec);
 
 	if (!cs)
 		return -EINVAL;
-	b67_phy_ax_power_of(p, cs, limit);
+	b67_phy_ax_power_of(wl, p, cs, limit);
 	return 0;
 }
 
@@ -5545,8 +5640,7 @@ static int b67_phy_ax_power_at(struct b67_phy_ax_power *p, u16 chanspec,
 static u32 b67_phy_ax_power_cell(const struct b67_phy_ax_power *p, u32 cell,
 				 unsigned int g, unsigned int k)
 {
-	static const u8 backoff[5] = { 0, 0, 4, 6, 0 };
-	int m = k >= 4 ? backoff[g % 5] : 0;
+	int m = k >= 4 ? b67_phy_ax_backoff[g % 5] : 0;
 	unsigned int i;
 	u32 v = 0;
 
@@ -5568,8 +5662,8 @@ static u32 b67_phy_ax_power_cell(const struct b67_phy_ax_power *p, u32 cell,
  * of every bandwidth, where it has the MCS, while T 30 and the PSM-X words
  * have the bytes of both (11.1.5, phy/chains.md 6.1).
  */
-int b67_phy_ax_power_mcs(u16 chanspec, unsigned int bw, unsigned int mcs,
-			 int limit, u8 cores)
+int b67_phy_ax_power_mcs(const struct b67_wl *wl, u16 chanspec,
+			 unsigned int bw, unsigned int mcs, int limit, u8 cores)
 {
 	const struct b67_phy_ax_chanspec *cs = b67_phy_ax_find(chanspec);
 	const struct b67_phy_ax_onedata *one;
@@ -5579,14 +5673,14 @@ int b67_phy_ax_power_mcs(u16 chanspec, unsigned int bw, unsigned int mcs,
 	if (!cs || mcs / 2 >= ARRAY_SIZE(cs->data->shmx_1878) ||
 	    bw > b67_chanspec_bw(chanspec))
 		return -EINVAL;
-	b67_phy_ax_power_of(&p, cs, limit);
+	b67_phy_ax_power_of(wl, &p, cs, limit);
 	one = b67_phy_ax_one(cs, cores, p.limited);
 	if (one && one->rec_mcs & BIT(mcs))
 		power = one->rec[mcs / 2] >> (mcs % 2 ? 8 : 0);
 	else if (bw)
 		power = cs->wide->tab_30[bw - 1][mcs / 2] >> (mcs % 2 ? 16 : 0);
 	else
-		power = cs->data->shmx_1878[mcs / 2] >> (mcs % 2 ? 8 : 0);
+		power = b67_phy_ax_set_shmx(wl, cs, mcs / 2) >> (mcs % 2 ? 8 : 0);
 	return b67_phy_ax_power_byte(&p, power, 0);
 }
 
@@ -5595,15 +5689,15 @@ int b67_phy_ax_power_mcs(u16 chanspec, unsigned int bw, unsigned int mcs,
  * the byte of CCK's response words (mac/tx.md 11.1.9 Q4). That the records
  * have it is inferred: they hold the bytes in force (Q9).
  */
-int b67_phy_ax_power_cck(u16 chanspec, int limit)
+int b67_phy_ax_power_cck(const struct b67_wl *wl, u16 chanspec, int limit)
 {
 	const struct b67_phy_ax_chanspec *cs = b67_phy_ax_find(chanspec);
 	struct b67_phy_ax_power p;
 
 	if (!cs || !b67_chanspec_2g(chanspec))
 		return -EINVAL;
-	b67_phy_ax_power_of(&p, cs, limit);
-	return b67_phy_ax_power_byte(&p, cs->data->shm_0190 & 0xff, 0);
+	b67_phy_ax_power_of(wl, &p, cs, limit);
+	return b67_phy_ax_power_byte(&p, b67_phy_ax_set_0190(wl, cs) & 0xff, 0);
 }
 
 /* Of core 1 and 0: the target; of core 0 and 1: the loop's start */
@@ -5711,7 +5805,7 @@ bool b67_phy_ax_power_changes(struct b67_wl *wl, u16 chanspec, int limit)
 {
 	struct b67_phy_ax_power p;
 
-	if (b67_phy_ax_power_at(&p, chanspec, limit))
+	if (b67_phy_ax_power_at(wl, &p, chanspec, limit))
 		return false;
 	return b67_phy_ax_power_new(&wl->ax, &p);
 }
@@ -5722,7 +5816,6 @@ static int b67_phy_ax_power_tables(struct b67_wl *wl,
 				   const struct b67_phy_ax_power *p)
 {
 	u32 cells[8];
-	const u32 *data;
 	unsigned int i, k;
 	bool psmx;
 	int err = 0;
@@ -5731,9 +5824,9 @@ static int b67_phy_ax_power_tables(struct b67_wl *wl,
 	/* Each burst in the gate of its own */
 	b67_axtab_write(wl, 0x30, 0x8000, 32, 0x00000003);
 	for (i = 0; i < 5 * (t->bw + 1); i++) {
-		data = b67_phy_ax_tab_30(t->cs, i);
+		b67_phy_ax_tab_30(wl, t->cs, i, cells);
 		for (k = 0; k < ARRAY_SIZE(cells); k++)
-			cells[k] = b67_phy_ax_power_cell(p, data[k], i, k);
+			cells[k] = b67_phy_ax_power_cell(p, cells[k], i, k);
 		b67_axtab_write_bulk(wl, 0x30, 0x3e0 + 8 * i, 32,
 				     ARRAY_SIZE(cells), cells);
 	}
@@ -5799,7 +5892,7 @@ int b67_phy_ax_power_set(struct b67_wl *wl, u16 chanspec, int limit)
 	err = b67_phy_ax_power_tune(&t, chanspec);
 	if (err)
 		return err;
-	b67_phy_ax_power_of(&p, t.cs, limit);
+	b67_phy_ax_power_of(wl, &p, t.cs, limit);
 	if (!b67_phy_ax_power_new(ax, &p))
 		return 0;
 	if (!ax->power_saved) {
@@ -5916,7 +6009,7 @@ void b67_phy_ax_power_home(struct b67_wl *wl, u16 chanspec)
 		ax->power_home_target = 0;
 		return;
 	}
-	target = b67_phy_ax_power_in_force(ax, b67_phy_ax_power_base(cs));
+	target = b67_phy_ax_power_in_force(ax, b67_phy_ax_power_base(wl, cs));
 	if (chanspec != ax->power_home_cs || target != ax->power_home_target)
 		memset(ax->power_home, 0, sizeof(ax->power_home));
 	b67_phy_ax_power_loop(wl, loop);
@@ -5950,7 +6043,7 @@ void b67_phy_ax_power_resume(struct b67_wl *wl, u16 chanspec, bool home)
 	}
 	for (core = 0; core < B67_PHY_AX_CORES; core++) {
 		start = b67_phy_ax_power_home_start(ax, chanspec, core,
-						    b67_phy_ax_power_base(cs));
+						    b67_phy_ax_power_base(wl, cs));
 		if (!start)
 			continue;
 		b67_phy_write(wl, B67_PHY_AX_TPC_START +
@@ -6214,11 +6307,12 @@ static int b67_phy_ax_power_steps(int cut)
  * down: the least of the limit's and the chanspec's target, that of its
  * frames at the most (mac/tx.md 11.1.3)
  */
-int b67_phy_ax_power_dbm(u16 chanspec, int limit, int *dbm)
+int b67_phy_ax_power_dbm(const struct b67_wl *wl, u16 chanspec, int limit,
+			 int *dbm)
 {
 	struct b67_phy_ax_power p;
 
-	if (b67_phy_ax_power_at(&p, chanspec, limit))
+	if (b67_phy_ax_power_at(wl, &p, chanspec, limit))
 		return -EINVAL;
 	*dbm = (p.limited ? p.setting : p.base) / 4;
 	return 0;
@@ -6229,11 +6323,12 @@ int b67_phy_ax_power_dbm(u16 chanspec, int limit, int *dbm)
  * chanspec's, or the level below it, but not below the floor (mac/tx.md
  * 11.1.3 rule 1)
  */
-int b67_phy_ax_power_target(u16 chanspec, int limit, int *qdbm)
+int b67_phy_ax_power_target(const struct b67_wl *wl, u16 chanspec, int limit,
+			    int *qdbm)
 {
 	struct b67_phy_ax_power p;
 
-	if (b67_phy_ax_power_at(&p, chanspec, limit))
+	if (b67_phy_ax_power_at(wl, &p, chanspec, limit))
 		return -EINVAL;
 	*qdbm = p.target;
 	return 0;
@@ -6244,7 +6339,7 @@ bool b67_phy_ax_power_staged(struct b67_wl *wl, u16 chanspec, int limit)
 {
 	struct b67_phy_ax_power p;
 
-	if (b67_phy_ax_power_at(&p, chanspec, limit))
+	if (b67_phy_ax_power_at(wl, &p, chanspec, limit))
 		return false;
 	return b67_phy_ax_power_floor(&wl->ax, &p);
 }
@@ -6294,7 +6389,7 @@ int b67_phy_ax_power_cut(struct b67_wl *wl, u16 chanspec, int limit)
 	struct b67_phy_ax_power p;
 	int err;
 
-	err = b67_phy_ax_power_at(&p, chanspec, limit);
+	err = b67_phy_ax_power_at(wl, &p, chanspec, limit);
 	if (err)
 		return err;
 	if (!b67_phy_ax_power_floor(ax, &p))

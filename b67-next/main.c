@@ -887,8 +887,8 @@ bool b67_tpc_elem(struct b67_wl *wl, u8 *ies, unsigned int len)
 		return false;
 	elem = cfg80211_find_elem(WLAN_EID_TPC_REPORT, ies, len);
 	if (!elem || !elem->datalen ||
-	    b67_phy_ax_power_target(READ_ONCE(wl->chanspec), b67_power_now(wl),
-				    &now))
+	    b67_phy_ax_power_target(wl, READ_ONCE(wl->chanspec),
+				    b67_power_now(wl), &now))
 		return false;
 	/* Of 0.25 dBm, never below 0: x.25 down, x.50 and x.75 up */
 	ies[elem->data - ies] = (now + 2) / 4 + B67_TPC_BEACON_DB;
@@ -943,9 +943,9 @@ static void b67_tx_tpc(struct b67_wl *wl, struct sk_buff *skb)
 	else
 		return;
 	chanspec = READ_ONCE(wl->chanspec);
-	if (b67_phy_ax_power_dbm(chanspec, b67_power_now(wl), &now) ||
-	    b67_phy_ax_power_dbm(chanspec, b67_chanspec_power(wl, chanspec),
-				 &max))
+	if (b67_phy_ax_power_dbm(wl, chanspec, b67_power_now(wl), &now) ||
+	    b67_phy_ax_power_dbm(wl, chanspec,
+				 b67_chanspec_power(wl, chanspec), &max))
 		return;
 	body[at] = now;
 	if (at == B67_TPC_LM_REQ)
@@ -6757,7 +6757,7 @@ static int b67_op_get_txpower(struct ieee80211_hw *hw,
 	/* None set yet, as mac80211 tells it */
 	if (power == INT_MIN)
 		return -EINVAL;
-	return b67_phy_ax_power_dbm(chanspec, power, dbm);
+	return b67_phy_ax_power_dbm(wl, chanspec, power, dbm);
 }
 
 static void b67_op_sw_scan_start(struct ieee80211_hw *hw,

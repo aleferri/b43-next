@@ -12,8 +12,10 @@
 #include <linux/device.h>
 #include <linux/firmware.h>
 #include <linux/kernel.h>
+#include <linux/limits.h>
 #include <linux/minmax.h>
 #include <linux/of.h>
+#include <linux/stddef.h>
 #include <linux/string.h>
 
 #include "b67.h"
@@ -189,6 +191,108 @@ static void b67_board_est_2g(struct b67_board *b, const struct firmware *fw)
 	b->est_2g_valid = true;
 }
 
+static u8 b67_nibble(u32 v, unsigned int i)
+{
+	return v >> (4 * i) & 0xf;
+}
+
+enum {
+	B67_PO_MAXP0, B67_PO_MAXP1, B67_PO_MCS, B67_PO_QAM1024, B67_PO_OFDM_LR,
+	B67_PO_OFDM_HR, B67_PO_CCK, B67_PO_EXP8, B67_PO_KEYS = B67_PO_EXP8 + 4,
+};
+
+static_assert(B67_POWER_SHM_2958 ==
+	      sizeof_field(struct b67_phy_ax_chandata, shm_2958) / sizeof(u16));
+static_assert(B67_POWER_MCS ==
+	      2 * sizeof_field(struct b67_phy_ax_chandata, shmx_1878) / sizeof(u16));
+
+static const char *const b67_po_keys[B67_PO_KEYS] = {
+	"maxp2ga0", "maxp2ga1", "mcsbw202gpo", "mcs1024qam2gpo",
+	"ofdmlrbw202gpo", "dot11agofdmhrbw202gpo", "cckbw202gpo",
+	"mcs8poexp", "mcs9poexp", "mcs10poexp", "mcs11poexp",
+};
+
+/*
+ * The 2.4 GHz channel set's TX power from the board's limits, as the
+ * RAX50v2's wl has it under its locale ALL: pmap's map of its NVRAM, each
+ * key alone and together, both cores' maxp apart (82 states, every output
+ * exact). Each rate's offset po, in 0.5 dB, is below maxp: 2 po in 0.25 dB,
+ * less what of maxp is over 120 at both cores; a response word's in steps
+ * of 0.5 dB. The bytes of MCS are those of mcsbw202gpo's nibbles 0, 0, 0,
+ * then 1 to 7, then mcs1024qam2gpo's 0 and 1, MCS 1 and 2 with
+ * ofdmlrbw202gpo's nibble 2 more, MCS 8 to 11 with 16 more by bit 0 of
+ * mcsNpoexp. The target of a core is its maxp up to 120, and to its
+ * greater core's maxp less the least offset if over the other's; P 0x0646
+ * has it less 6. Three SHM words of each of MCS 2 to 11 have what core 1's
+ * target is over core 0's, less 6, and the high byte of the second that
+ * more the MCS's byte. All keys or none; a nibble 2 of ofdmlrbw202gpo of 8
+ * or more is signed to wl, which then raises the targets: not taken.
+ */
+static void b67_board_power_2g(struct b67_board *b, const struct firmware *fw,
+			       struct device *dev)
+{
+	struct b67_board_power *p = &b->power_2g;
+	u8 mcs[B67_POWER_MCS], legacy[B67_POWER_LEGACY];
+	u32 v[B67_PO_KEYS];
+	int maxp[B67_PHY_AX_CORES], t[B67_PHY_AX_CORES];
+	int lo, hi, least = INT_MAX, over, top, d, dd;
+	unsigned int i;
+
+	for (i = 0; i < B67_PO_KEYS; i++)
+		if (!b67_nvram_u32(fw, b67_po_keys[i], &v[i]))
+			return;
+	if (b67_nibble(v[B67_PO_OFDM_LR], 2) >= 8) {
+		dev_warn(dev, "ofdmlrbw202gpo 0x%x: the defaults' TX power\n",
+			 v[B67_PO_OFDM_LR]);
+		return;
+	}
+
+	mcs[0] = b67_nibble(v[B67_PO_MCS], 0);
+	mcs[1] = mcs[0] + b67_nibble(v[B67_PO_OFDM_LR], 2);
+	mcs[2] = mcs[1];
+	for (i = 3; i < 10; i++)
+		mcs[i] = b67_nibble(v[B67_PO_MCS], i - 2);
+	for (i = 10; i < B67_POWER_MCS; i++)
+		mcs[i] = b67_nibble(v[B67_PO_QAM1024], i - 10);
+	for (i = 8; i < B67_POWER_MCS; i++)
+		mcs[i] += 16 * (v[B67_PO_EXP8 + i - 8] & 1);
+	for (i = 0; i < 4; i++) {
+		legacy[B67_POWER_CCK_1 + i] = b67_nibble(v[B67_PO_CCK], i);
+		legacy[B67_POWER_OFDM_6 + i] =
+			b67_nibble(v[B67_PO_OFDM_LR], i / 2);
+		legacy[B67_POWER_OFDM_6 + 4 + i] =
+			b67_nibble(v[B67_PO_OFDM_HR], i);
+	}
+	for (i = 0; i < B67_POWER_MCS; i++)
+		least = min_t(int, least, mcs[i]);
+	for (i = 0; i < B67_POWER_LEGACY; i++)
+		least = min_t(int, least, legacy[i]);
+
+	for (i = 0; i < B67_PHY_AX_CORES; i++)
+		maxp[i] = min_t(u32, v[B67_PO_MAXP0 + i], 0xff);
+	lo = min(maxp[0], maxp[1]);
+	hi = max(maxp[0], maxp[1]);
+	over = max(lo - 120, 0);
+	top = max(lo, hi - 2 * least);
+	for (i = 0; i < B67_PHY_AX_CORES; i++) {
+		t[i] = min3(maxp[i], 120, top);
+		p->target[i] = max(t[i] - 6, 0);
+	}
+	for (i = 0; i < B67_POWER_MCS; i++)
+		p->mcs[i] = max(2 * mcs[i] - over, 0);
+	for (i = 0; i < B67_POWER_LEGACY; i++)
+		p->legacy[i] = max(2 * legacy[i] - 2 * (over / 2), 0);
+	d = max(t[1] - t[0], 0);
+	dd = max(d - 6, 0);
+	memset(p->shm_2958, 0, sizeof(p->shm_2958));
+	for (i = 0; i < 10; i++) {
+		p->shm_2958[3 * i] = dd * 0x0101;
+		p->shm_2958[3 * i + 1] =
+			dd | min(max(p->mcs[i + 2] + d - 6, 0), 0xff) << 8;
+	}
+	b->power_2g_valid = true;
+}
+
 int b67_board_load(struct b67_wl *wl)
 {
 	struct b67_board *b = &wl->board;
@@ -204,6 +308,7 @@ int b67_board_load(struct b67_wl *wl)
 		b->avvmid_2g[c] = B67_AVVMID_DEFAULT;
 	}
 	b->est_2g_valid = false;
+	b->power_2g_valid = false;
 
 	if (of_property_read_string(of_root, "compatible", &board))
 		return 0;
@@ -223,6 +328,7 @@ int b67_board_load(struct b67_wl *wl)
 	b67_board_fem_2g(b, fw, dev);
 	b67_board_avvmid(b, fw);
 	b67_board_est_2g(b, fw);
+	b67_board_power_2g(b, fw, dev);
 	release_firmware(fw);
 	return 0;
 }
