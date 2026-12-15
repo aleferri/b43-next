@@ -78,7 +78,11 @@ FNFLAGS := -finstrument-functions \
 	-finstrument-functions-exclude-function-list=b43_lpphy_op_read,b43_lpphy_op_write,b43_lpphy_op_maskset,b43_lpphy_op_radio_read,b43_lpphy_op_radio_write,__udelay,msleep,b43_phy_read,b43_phy_write,b43_phy_mask,b43_phy_set,b43_phy_maskset,b43_phy_copy,b43_radio_read,b43_radio_write,b43_radio_mask,b43_radio_set,b43_radio_maskset,b43_read,b43_write,b43_lptab_read,b43_lptab_write,bus_,cc_,b43_current_band,__cyg
 endif
 
-$(B)/flows.o: flows.c lp_trace.h $(B)/sprom_r8.c $(REPO)/b43-next/phy_lp.c | $(B)
+# flows.o again when FNFLAGS changes
+$(B)/fnflags: FORCE | $(B)
+	@echo '$(FNFLAGS)' | cmp -s - $@ || echo '$(FNFLAGS)' > $@
+
+$(B)/flows.o: flows.c lp_trace.h $(B)/sprom_r8.c $(REPO)/b43-next/phy_lp.c $(B)/fnflags | $(B)
 	$(CC) -c $< -o $@ $(KFLAGS) $(FNFLAGS) -I. -I$(B)
 
 $(B)/trace.o: trace.c lp_trace.h | $(B)
@@ -90,4 +94,5 @@ lp-trace: $(OBJS)
 clean:
 	rm -rf $(B) lp-trace
 
-.PHONY: all clean
+.PHONY: all clean FORCE
+FORCE:
