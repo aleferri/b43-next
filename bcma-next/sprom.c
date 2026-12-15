@@ -145,6 +145,9 @@ static int bcmn_sprom_valid(struct bcmn_bus *bus, const u16 *sprom,
 		pr_err("Unsupported SPROM revision: %d\n", revision);
 		return -ENOENT;
 	}
+	/* Its fields run to the end of its words: a shorter read is not one */
+	if (revision == 13 && words < SSBN_SPROMSIZE_WORDS_R13)
+		return -EPROTO;
 
 	bus->sprom.revision = revision;
 	bcmn_info(bus, "Found SPROM revision %d\n", revision);
