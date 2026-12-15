@@ -2735,11 +2735,21 @@ static void b43_do_interrupt_thread(struct b43_wldev *dev)
 	if (unlikely(b43_status(dev) != B43_STAT_STARTED))
 		return;
 
-	reason = dev->irq_reason;
-	for (i = 0; i < ARRAY_SIZE(dma_reason); i++) {
-		dma_reason[i] = dev->dma_reason[i];
-		merged_dma_reason |= dma_reason[i];
+	/*
+	 * Take the reasons the hard IRQ handler collected and clear them: it
+	 * adds to them (b43_do_interrupt()), and it may run again before this
+	 * thread does.
+	 */
+	scoped_guard(spinlock_irq, &dev->wl->hardirq_lock) {
+		reason = dev->irq_reason;
+		dev->irq_reason = 0;
+		for (i = 0; i < ARRAY_SIZE(dma_reason); i++) {
+			dma_reason[i] = dev->dma_reason[i];
+			dev->dma_reason[i] = 0;
+		}
 	}
+	for (i = 0; i < ARRAY_SIZE(dma_reason); i++)
+		merged_dma_reason |= dma_reason[i];
 
 	if (unlikely(reason & B43_IRQ_MAC_TXERR))
 		b43err(dev->wl, "MAC transmission error\n");
@@ -2892,7 +2902,9 @@ static irqreturn_t b43_interrupt_thread_handler(int irq, void *dev_id)
 
 static irqreturn_t b43_do_interrupt(struct b43_wldev *dev)
 {
+	u32 dma_reason[ARRAY_SIZE(dev->dma_reason)] = {};
 	u32 reason;
+	int i;
 
 	/* This code runs under wl->hardirq_lock, but _only_ on non-SDIO busses.
 	 * On SDIO, this runs under wl->mutex. */
@@ -2904,36 +2916,42 @@ static irqreturn_t b43_do_interrupt(struct b43_wldev *dev)
 	if (!reason)
 		return IRQ_NONE;
 
-	dev->dma_reason[0] = b43_read32(dev, B43_MMIO_DMA0_REASON)
+	dma_reason[0] = b43_read32(dev, B43_MMIO_DMA0_REASON)
 	    & 0x0001FC00;
-	dev->dma_reason[1] = b43_read32(dev, B43_MMIO_DMA1_REASON)
+	dma_reason[1] = b43_read32(dev, B43_MMIO_DMA1_REASON)
 	    & 0x0000DC00;
-	dev->dma_reason[2] = b43_read32(dev, B43_MMIO_DMA2_REASON)
+	dma_reason[2] = b43_read32(dev, B43_MMIO_DMA2_REASON)
 	    & 0x0000DC00;
-	dev->dma_reason[3] = b43_read32(dev, B43_MMIO_DMA3_REASON)
+	dma_reason[3] = b43_read32(dev, B43_MMIO_DMA3_REASON)
 	    & 0x0001DC00;
-	dev->dma_reason[4] = b43_read32(dev, B43_MMIO_DMA4_REASON)
+	dma_reason[4] = b43_read32(dev, B43_MMIO_DMA4_REASON)
 	    & 0x0000DC00;
 /* Unused ring
-	dev->dma_reason[5] = b43_read32(dev, B43_MMIO_DMA5_REASON)
+	dma_reason[5] = b43_read32(dev, B43_MMIO_DMA5_REASON)
 	    & 0x0000DC00;
 */
 
 	/* ACK the interrupt. */
 	b43_write32(dev, B43_MMIO_GEN_IRQ_REASON, reason);
-	b43_write32(dev, B43_MMIO_DMA0_REASON, dev->dma_reason[0]);
-	b43_write32(dev, B43_MMIO_DMA1_REASON, dev->dma_reason[1]);
-	b43_write32(dev, B43_MMIO_DMA2_REASON, dev->dma_reason[2]);
-	b43_write32(dev, B43_MMIO_DMA3_REASON, dev->dma_reason[3]);
-	b43_write32(dev, B43_MMIO_DMA4_REASON, dev->dma_reason[4]);
+	b43_write32(dev, B43_MMIO_DMA0_REASON, dma_reason[0]);
+	b43_write32(dev, B43_MMIO_DMA1_REASON, dma_reason[1]);
+	b43_write32(dev, B43_MMIO_DMA2_REASON, dma_reason[2]);
+	b43_write32(dev, B43_MMIO_DMA3_REASON, dma_reason[3]);
+	b43_write32(dev, B43_MMIO_DMA4_REASON, dma_reason[4]);
 /* Unused ring
-	b43_write32(dev, B43_MMIO_DMA5_REASON, dev->dma_reason[5]);
+	b43_write32(dev, B43_MMIO_DMA5_REASON, dma_reason[5]);
 */
 
 	/* Disable IRQs on the device. The IRQ thread handler will re-enable them. */
 	b43_write32(dev, B43_MMIO_GEN_IRQ_MASK, 0);
-	/* Save the reason bitmasks for the IRQ thread handler. */
-	dev->irq_reason = reason;
+	/*
+	 * Save the reason bitmasks for the IRQ thread handler. This handler can
+	 * run again before the thread has taken them, and the reasons it acked
+	 * are then gone from the device: add to them, do not overwrite them.
+	 */
+	dev->irq_reason |= reason;
+	for (i = 0; i < ARRAY_SIZE(dma_reason); i++)
+		dev->dma_reason[i] |= dma_reason[i];
 
 	return IRQ_WAKE_THREAD;
 }
