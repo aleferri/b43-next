@@ -47,6 +47,7 @@
 #include <linux/hrtimer.h>
 #include <linux/jiffies.h>
 #include <linux/ktime.h>
+#include <linux/of_net.h>
 
 #include "b67.h"
 #include "bfgap.h"
@@ -8337,9 +8338,15 @@ static int b67_probe(struct bcmn_device *core)
 	wl->noise_idx = -1;
 	wl->power = INT_MAX;
 	wl->rts_thresh = B67_RTS_THRESH_OFF;
-	/* Locally administered, one for each bus */
-	wl->addr[0] = 0x02;
-	wl->addr[ETH_ALEN - 1] = core->bus->num;
+	/* The slice's in the device tree, else locally administered, one a bus */
+	err = of_get_mac_address(core->bus->dev->of_node, wl->addr);
+	if (err == -EPROBE_DEFER)
+		goto err_free;
+	if (err) {
+		eth_zero_addr(wl->addr);
+		wl->addr[0] = 0x02;
+		wl->addr[ETH_ALEN - 1] = core->bus->num;
+	}
 
 	/*
 	 * Not bound to a CPU, so that the scheduler runs it on one that is free,
