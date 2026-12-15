@@ -5307,15 +5307,18 @@ static void b67_phy_ax_est_power(struct b67_wl *wl,
 				 const struct b67_phy_ax_tune *t)
 {
 	const struct b67_phy_ax_chandata *d = t->cs->data;
+	bool board = !t->is_5g && wl->board.est_2g_valid;
 
 	b67_phy_ax_gap(t, 34, 36, 30, 34);
 	b67_phy_ax_tbl_lock(wl);
-	b67_axtab_write_bulk_locked(wl, 0x40, 0x000, 32, 128, d->tab_40);
+	b67_axtab_write_bulk_locked(wl, 0x40, 0x000, 32, 128,
+				    board ? wl->board.est_2g[0] : d->tab_40);
 	b67_phy_ax_gap(t, 278, 295, 259, 261);
 	b67_phy_ax_tbl_unlock(wl);
 	b67_phy_ax_gap(t, 26, 31, 25, 28);
 	b67_phy_ax_tbl_lock(wl);
-	b67_axtab_write_bulk_locked(wl, 0x60, 0x000, 32, 128, d->tab_60);
+	b67_axtab_write_bulk_locked(wl, 0x60, 0x000, 32, 128,
+				    board ? wl->board.est_2g[1] : d->tab_60);
 	b67_phy_ax_gap(t, 290, 286, 259, 259);
 	b67_phy_ax_tbl_unlock(wl);
 	b67_phy_ax_tbl_lock(wl);

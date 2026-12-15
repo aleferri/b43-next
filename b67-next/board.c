@@ -12,6 +12,7 @@
 #include <linux/device.h>
 #include <linux/firmware.h>
 #include <linux/kernel.h>
+#include <linux/minmax.h>
 #include <linux/of.h>
 #include <linux/string.h>
 
@@ -143,6 +144,51 @@ static void b67_board_avvmid(struct b67_board *b, const struct firmware *fw)
 	}
 }
 
+/*
+ * The estimated power at TSSI index @i of a PA's b0..b3, in 0.25 dBm:
+ * (256 b0 + b1 i + b2 i^2 / 64 - 2 b3 i / (128 - i)) / 2^14 in 0..127, as
+ * the RAX50v2's and the RT-AX56U's wl compute it (pmap's map of the
+ * former's pa2ga0, each of the 4 over 6 values or more; both captures'
+ * tables, both bands, from their NVRAM)
+ */
+static u8 b67_est_power(const s16 *b, int i)
+{
+	s32 n = 256 * b[0] + b[1] * i + ((b[2] * i * i) >> 6) -
+		2 * b[3] * i / (128 - i);
+
+	return clamp(n >> 14, 0, 127);
+}
+
+/*
+ * PHY table 0x40 (core 0) and 0x60 (core 1) at 2.4 GHz: by cell, the
+ * estimated power of 20 MHz OFDM (pa2gaN) in bits 7:0, of 40 MHz OFDM
+ * (pa2g40aN) in 15:8, of CCK (pa2g20cckaN) in 23:16. All three or none.
+ */
+static void b67_board_est_2g(struct b67_board *b, const struct firmware *fw)
+{
+	static const char *const keys[] = { "pa2ga", "pa2g40a", "pa2g20ccka" };
+	u32 v[4];
+	s16 pa[ARRAY_SIZE(keys)][4];
+	char key[16];
+	unsigned int c, k, j;
+	int i;
+
+	for (c = 0; c < B67_PHY_AX_CORES; c++) {
+		for (k = 0; k < ARRAY_SIZE(keys); k++) {
+			snprintf(key, sizeof(key), "%s%u", keys[k], c);
+			if (!b67_nvram_list(fw, key, v, 4))
+				return;
+			for (j = 0; j < 4; j++)
+				pa[k][j] = (s16)v[j];
+		}
+		for (i = 0; i < B67_EST_CELLS; i++)
+			b->est_2g[c][i] = b67_est_power(pa[0], i) |
+					  b67_est_power(pa[1], i) << 8 |
+					  b67_est_power(pa[2], i) << 16;
+	}
+	b->est_2g_valid = true;
+}
+
 int b67_board_load(struct b67_wl *wl)
 {
 	struct b67_board *b = &wl->board;
@@ -157,6 +203,7 @@ int b67_board_load(struct b67_wl *wl)
 		memcpy(b->fem_2g[c], b67_axtab_0x0a_2g, sizeof(b->fem_2g[c]));
 		b->avvmid_2g[c] = B67_AVVMID_DEFAULT;
 	}
+	b->est_2g_valid = false;
 
 	if (of_property_read_string(of_root, "compatible", &board))
 		return 0;
@@ -175,6 +222,7 @@ int b67_board_load(struct b67_wl *wl)
 	}
 	b67_board_fem_2g(b, fw, dev);
 	b67_board_avvmid(b, fw);
+	b67_board_est_2g(b, fw);
 	release_firmware(fw);
 	return 0;
 }

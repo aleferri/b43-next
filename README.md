@@ -86,8 +86,9 @@ and b67's, in `/lib/firmware/b67/`, with the board's NVRAM as
 `b67/<board>.txt`, `<board>` the device tree root's first compatible with `/`
 as `-` (`netgear,rax50-v2.txt`): the stock firmware's NVRAM file as it is
 (`/etc/wlan/nvram/RAX50v2.nvm`), of which b67 takes, for 2.4 GHz, the
-FEM switch map (`sb/0/swctrlmap4_*`) and the TSSI detectors' Av and Vmid
-(`sb/0/AvVmid_c0`, `_c1`). Without it b67 has the values of the board it
+FEM switch map (`sb/0/swctrlmap4_*`), the TSSI detectors' Av and Vmid
+(`sb/0/AvVmid_c0`, `_c1`) and the PAs' estimated power (`sb/0/pa2ga*`,
+`pa2g40a*`, `pa2g20ccka*`). Without it b67 has the values of the board it
 was traced on.
 
 On OpenWrt, which has no udev, the `kmod-b43-next` package
