@@ -598,16 +598,20 @@ error:
 static int ssbn_fetch_invariants(struct ssbn_bus *bus,
 				ssbn_invariants_func_t get_invariants)
 {
-	struct ssbn_init_invariants iv = {};
+	struct ssbn_init_invariants *iv;
 	int err;
 
-	err = get_invariants(bus, &iv);
+	iv = kzalloc_obj(*iv);
+	if (!iv)
+		return -ENOMEM;
+	err = get_invariants(bus, iv);
 	if (err)
 		goto out;
-	memcpy(&bus->boardinfo, &iv.boardinfo, sizeof(iv.boardinfo));
-	memcpy(&bus->sprom, &iv.sprom, sizeof(iv.sprom));
-	bus->has_cardbus_slot = iv.has_cardbus_slot;
+	memcpy(&bus->boardinfo, &iv->boardinfo, sizeof(iv->boardinfo));
+	memcpy(&bus->sprom, &iv->sprom, sizeof(iv->sprom));
+	bus->has_cardbus_slot = iv->has_cardbus_slot;
 out:
+	kfree(iv);
 	return err;
 }
 
