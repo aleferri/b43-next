@@ -11,7 +11,7 @@ chip's own ARM, its firmware 10.10.122.309, from the boot to a scan of the
 ```sh
 test/linked.sh TRACES bcm43664-rev4/askey-rtv1907/traces/efw-full
 make -C test/b67_phy_ac check   # each segment scored
-make -C test/b67_phy_ac gen     # the generated steps and tables, again
+make -C test/b67_phy_ac gen     # the generated tables, again
 ```
 
 A segment is the up's PHY init on channel 36, or a switch of the scan, each
@@ -30,5 +30,7 @@ The init leaves out the up's calibration, 4348 ops. Four ops of five
 switches are the second start index of the TX power loops (`phy_ac.c`, "Not
 here"); the way back reads the TSF twice elsewhere, in between.
 
-`gen.py` derives the steps from the capture: see its header. Its accessor
-PCs are those of this firmware build.
+`gen.py` derives `tables_phy_ac.[ch]` from the capture, the tables and
+each chanspec's row: see its header. Its accessor PCs are those of this
+firmware build. `phy_ac.c` is written by hand, its phases named, and
+`check` holds it to the capture.
