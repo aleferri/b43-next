@@ -2242,11 +2242,11 @@ static void b67_phy_ax_deltaphase_setup(struct b67_wl *wl,
 static void b67_phy_ax_0601_setup(struct b67_wl *wl,
 				  const struct b67_phy_ax_tune *t)
 {
-	static const u16 wide[] = { B67_AVVMID_DEFAULT, B67_AVVMID_DEFAULT };
-	const u16 *avvmid = t->bw ? wide :
+	const u16 *avvmid =
 		wl->board.avvmid[b67_board_avvmid_pair(t->cs->chanspec)];
 	unsigned int core;
 	u16 co;
+
 	b67_phy_ax_rewrite(wl, 0x0175);
 	b67_phy_read(wl, 0x0601);
 	b67_phy_write(wl, B67_PHY_AX_BOTH_CORES | 0x0601, 0x10c9);
@@ -5456,11 +5456,11 @@ static void b67_phy_ax_est_power(struct b67_wl *wl,
 {
 	const struct b67_phy_ax_chandata *d = t->cs->data;
 	unsigned int s = b67_board_subband(t->cs->chanspec);
-	bool board = wl->board.est_valid && !t->bw;
+	bool board = wl->board.est_valid;
 	const u32 *t71 = d->tab_71;
 	u32 pd[64] = { };
 
-	if (wl->board.pdoffset_valid && t->is_5g && !t->bw) {
+	if (wl->board.pdoffset_valid) {
 		memcpy(pd, wl->board.pdoffset[s], sizeof(wl->board.pdoffset[s]));
 		t71 = pd;
 	}

@@ -20,8 +20,10 @@ struct b67_wl;
 #define B67_SUBBANDS			5
 /* Of the RX gains: 2.4 GHz, or 5 GHz from 36, 100 and 132 */
 #define B67_RX_SUBBANDS			3
-/* PHY table 0x71's cells of the PD offsets, at 5 GHz */
-#define B67_PDOFFSET_CELLS		10
+/* PHY table 0x71's cells of the PD offsets: 0 to 9, of CCK 0x10 to 0x12 */
+#define B67_PDOFFSET_CELLS		0x13
+/* 20, 40 and 80 MHz */
+#define B67_BWS				3
 
 /* The rates of b67_board_power: MCS 0 to 11; CCK 1 to 11, OFDM 6 to 54 */
 #define B67_POWER_MCS			12

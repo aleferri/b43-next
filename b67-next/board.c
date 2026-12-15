@@ -226,11 +226,13 @@ static u8 b67_est_power(const s16 *b, int i)
 }
 
 /*
- * PHY table 0x40 (core 0) and 0x60 (core 1) of each subband: by cell, the
- * estimated power of 20 MHz OFDM in bits 7:0, of 40 MHz OFDM in 15:8, of
- * CCK (2.4 GHz) or 80 MHz OFDM (5 GHz) in 23:16: of pa2gaN, pa2g40aN and
- * pa2g20cckaN, of pa5gaN, pa5g40aN and pa5g80aN's four values of the
- * subband. All or none.
+ * PHY table 0x40 (core 0) and 0x60 (core 1) of each subband, at every
+ * bandwidth: by cell, the estimated power of 20 MHz OFDM in bits 7:0, of 40
+ * MHz OFDM in 15:8, of CCK (2.4 GHz) or 80 MHz OFDM (5 GHz) in 23:16: of
+ * pa2gaN, pa2g40aN and pa2g20cckaN, of pa5gaN, pa5g40aN and pa5g80aN's four
+ * values of the subband. At 2.4 GHz bits 31:24 have CCK's again, as the
+ * RAX50v2's wl, whose ucode b67 runs; the RT-AX56U's has 0 there. All or
+ * none.
  */
 static void b67_board_est(struct b67_board *b, const struct b67_nvram *nv)
 {
@@ -243,6 +245,7 @@ static void b67_board_est(struct b67_board *b, const struct b67_nvram *nv)
 	unsigned int c, k, j, s;
 	char key[16];
 	s16 pa[3][4];
+	u32 cck;
 	int i;
 
 	for (c = 0; c < B67_PHY_AX_CORES; c++) {
@@ -255,10 +258,13 @@ static void b67_board_est(struct b67_board *b, const struct b67_nvram *nv)
 			for (k = 0; k < 3; k++)
 				for (j = 0; j < 4; j++)
 					pa[k][j] = (s16)v[k][4 * s + j];
-			for (i = 0; i < B67_EST_CELLS; i++)
+			for (i = 0; i < B67_EST_CELLS; i++) {
+				cck = b67_est_power(pa[2], i);
 				b->est[s][c][i] = b67_est_power(pa[0], i) |
 						  b67_est_power(pa[1], i) << 8 |
-						  b67_est_power(pa[2], i) << 16;
+						  cck << 16 |
+						  (nv->is_5g ? 0 : cck << 24);
+			}
 		}
 	}
 	b->est_valid = true;
@@ -568,10 +574,12 @@ static void b67_board_rxgain(struct b67_board *b, const struct b67_nvram *nv)
 }
 
 /*
- * PHY table 0x71's cells 0 to 9 of each 5 GHz subband s: of
- * pdoffset20in80m5gbs cells 0, 7, 8 and 9, of pdoffset40in80m5gbs 1 and
- * 6, of pdoffset20in40m5gbs 2 and 4; bits 4:0 of a value, signed, are core
- * 0's byte, bits 9:5 core 1's. A missing key is 0, as to wl.
+ * PHY table 0x71's cells of the PD offsets, at every bandwidth. Of each 5
+ * GHz subband s: of pdoffset20in80m5gbs cells 0, 7, 8 and 9, of
+ * pdoffset40in80m5gbs 1 and 6, of pdoffset20in40m5gbs 2 and 4. At 2.4 GHz:
+ * of pdoffset20in40m2g cells 2 and 4, of pdoffsetcck20m 0x10 and 0x12, of
+ * pdoffsetcck 0x11. Bits 4:0 of a value, signed, are core 0's byte, bits
+ * 9:5 core 1's. A missing key is 0, as to wl.
  */
 static void b67_board_pdoffset(struct b67_board *b, const struct b67_nvram *nv)
 {
@@ -579,25 +587,27 @@ static void b67_board_pdoffset(struct b67_board *b, const struct b67_nvram *nv)
 		const char *key;
 		u8 cells[4];
 		u8 n;
-	} pd[] = {
+	} pd[2][3] = { {
+		{ "pdoffset20in40m2g", { 2, 4 }, 2 },
+		{ "pdoffsetcck20m", { 0x10, 0x12 }, 2 },
+		{ "pdoffsetcck", { 0x11 }, 1 },
+	}, {
 		{ "pdoffset20in80m5gb%u", { 0, 7, 8, 9 }, 4 },
 		{ "pdoffset40in80m5gb%u", { 1, 6 }, 2 },
 		{ "pdoffset20in40m5gb%u", { 2, 4 }, 2 },
-	};
-	unsigned int s, i, j;
+	} };
+	unsigned int s, i, j, n = nv->is_5g ? B67_SUBBANDS : 1;
 	u32 v, cell;
 
-	if (!nv->is_5g)
-		return;
 	memset(b->pdoffset, 0, sizeof(b->pdoffset));
-	for (s = 0; s < B67_SUBBANDS; s++) {
-		for (i = 0; i < ARRAY_SIZE(pd); i++) {
-			if (!b67_nvram_u32(nv, &v, pd[i].key, s))
+	for (s = 0; s < n; s++) {
+		for (i = 0; i < ARRAY_SIZE(pd[0]); i++) {
+			if (!b67_nvram_u32(nv, &v, pd[nv->is_5g][i].key, s))
 				continue;
 			cell = (u8)sign_extend32(v, 4) |
 			       (u8)sign_extend32(v >> 5, 4) << 8;
-			for (j = 0; j < pd[i].n; j++)
-				b->pdoffset[s][pd[i].cells[j]] = cell;
+			for (j = 0; j < pd[nv->is_5g][i].n; j++)
+				b->pdoffset[s][pd[nv->is_5g][i].cells[j]] = cell;
 		}
 	}
 	b->pdoffset_valid = true;
