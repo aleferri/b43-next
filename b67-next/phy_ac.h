@@ -29,6 +29,7 @@
 #define B67_PHY_AC_CLASSCTL			0x140	/* As b43's */
 #define  B67_PHY_AC_CLASSCTL_CCKEN		0x0001
 #define  B67_PHY_AC_CLASSCTL_OFDMEN		0x0002
+#define  B67_PHY_AC_CLASSCTL_BW20		0x0800
 #define B67_PHY_AC_RXCORES			0x160
 #define B67_PHY_AC_UNK_16C			0x16c
 #define B67_PHY_AC_UNK_173			0x173
@@ -99,6 +100,8 @@ struct b67_wl;
 struct b67_phy_ac {
 	/* Of the polls, since the probe */
 	unsigned int timeouts;
+	/* The last one programmed, 0 before the first */
+	u16 chanspec;
 };
 
 int b67_phy_ac_init_chanspec(struct b67_wl *wl, u16 chanspec);
