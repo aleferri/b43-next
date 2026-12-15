@@ -137,7 +137,9 @@ broadcom-sta package and record the same sequence at two levels.
 
   ```sh
   cd x86_64 && make
+  modprobe wl
   insmod wl_diag.ko; dmesg | grep wl_diag; rmmod wl_diag   # which hooks attach
+  rmmod wl
   insmod wl_diag.ko arm=1
   cat /proc/wl_diag | b43trace decode-wl-diag > attach.txt &
   modprobe wl
@@ -200,8 +202,9 @@ and never pass through an accessor, the initvals among them. Use
 Check which hooks will attach before taking a capture. A hook that
 does not attach gives no error, and the capture then simply lacks
 that class of operation. Loading `wl_diag.ko` without `arm=1` is a dry
-run that logs its plan to dmesg. The same check can be made on the PC
-from the wl object.
+run that logs its plan to dmesg. It looks for the hooks in the loaded
+wl, so wl has to be loaded when it runs; with no wl it has nothing to
+check. The same check can be made on the PC from the wl object.
 
 ```sh
 insmod wl_diag.ko; dmesg | grep wl_diag; rmmod wl_diag   # on the router
@@ -433,9 +436,12 @@ number and then the data, and the decoder joins them into one
 operation. Appendix B describes the registers behind each class.
 
 Pass `--retvals` to keep the values that `wl-diag` recorded for reads;
-without it they are written as `val=UNDEFINED`. `strip-other-core`
-removes the attach of a second wireless core from the start of a
-capture, and `split-trace` cuts a sweep into segments.
+without it they are written as `val=UNDEFINED`. `--srom` writes the
+words the driver read through ChipCommon's SROM window, numbered from
+the window's start, where the board data may not start: on the HP 2230
+it starts at word `0x20`. `strip-other-core` removes the attach of a
+second wireless core from the start of a capture, and `split-trace`
+cuts a sweep into segments.
 
 Check that the capture holds what you meant to record. It should show
 the cores and their revisions, the reads that identify the PHY and the
@@ -720,7 +726,8 @@ one builds and can be reviewed alone.
 7. Document the results in the README.
 
 Pull request #73, which added the LCN40-PHY, is an example of this
-staging. `git log fbe2cfc^1..fbe2cfc^2` lists its commits.
+staging. In a clone with its history, `git log --reverse
+9e7e18f^..2afddf3` lists its commits from the harness to the README.
 
 For a new family, go through these parts of the driver.
 
@@ -1133,9 +1140,12 @@ written from, the code carries a capture-ref marker.
 ```
 
 The marker names a capture file and the range of operations in it that
-the function accounts for. It is generated and not written by hand:
-`b43trace anchors write` produces the markers from the harness's
-function markers and from the runs listed in `capture-refs.conf`. A
+the function accounts for. The AC-PHY's markers are generated and not
+written by hand: `b43trace anchors write` produces them from the
+function markers of the AC-PHY's harness and from the runs listed in
+`capture-refs.conf`, beside the tool in b43-next-trace-tools. It works
+on the b43-ac-wip checkout named by `B43_TREE`, where the AC-PHY was
+written, and the capture paths in the markers are relative to it. A
 capture that is replaced, or a function that moves, then shows up as a
 diff in the markers. A bare operation number is not used as a
 reference, because every capture numbers its operations from the start
@@ -1388,6 +1398,11 @@ compare.
 b43-dasm ucode42.fw ucode42.asm -a 15 -f b43
 b43-asm ucode42.asm check.fw -f b43 && cmp ucode42.fw check.fw
 ```
+
+Both are in b43-tools, in `disassembler/` and `assembler/`; install
+them with `make install` in each directory. `b43-asm` is a script that
+runs `b43-asm.bin`, and before it is installed it finds it only from
+`assembler/`.
 
 If the two files differ, find out why before editing anything. The
 disassembler's notes (`docs/ucode42/04-DISASSEMBLER-AND-DECODER.md`)
@@ -1909,8 +1924,8 @@ Find the three polls. The first one ends like this.
 ```
 
 The status changes from 0 to `0x10` when the pass is done. wl then
-reads `0x217`, which returns `0x0700`, reads register `0x40` and
-writes 3 to it. After the second pass it reads
+reads `0x217`, which returns `0x0700`, reads register `0x40`, writes 3
+to it and reads `0x217` once more. After the second pass it reads
 `0x217` again and gets `0x0708`. The values derived from that read
 are written later to filter registers of the PHY, which is a different
 address space from the radio's.
@@ -1949,8 +1964,9 @@ the field minus 4. Where the field is 2 the write is `0x1e`, which is
 2 minus 4 kept to five bits.
 
 The same map shows that the read after the second pass moves the
-filter registers and leaves radio `0x40` alone. The read of `0x217`
-that wl makes before the first pass moves nothing.
+filter registers and leaves radio `0x40` alone. The reads of `0x217`
+that wl makes before the first pass and after the write move no PHY or
+radio register.
 
 Check each run before using it: the completion poll has to end as in
 the baseline, and wl has to reach the same phase. Reject a run in
@@ -1974,6 +1990,7 @@ correspond one to one.
 | One more read of `0x214` | `b43_radio_read_log()` of the status register |
 | The read of `0x217` | `b43_radio_read()` of the code register, kept in a variable |
 | The read of `0x240` and the write of `0x040` | `b43_radio_maskset()` of register `0x40` with a mask of 0 and the trim as the value |
+| The read of `0x217` after the write | `b43_radio_read_log()` of the code register |
 
 The mask of 0 says that nothing of the value read from `0x40` is kept,
 which is what the capture shows: wl reads `0x000c` and writes 3.
