@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0
 """
-The tables of b67-next/tables_phy_ac.[ch] and the rows of their chanspecs,
-from the BCM4366c0's own firmware (b43-next-traces
-bcm43664-rev4/askey-rtv1907, traces/efw-full).
+The tables of b67-next/tables_phy_ac.[ch], the rows of their chanspecs and
+the values of each bandwidth, from the BCM4366c0's own firmware
+(b43-next-traces bcm43664-rev4/askey-rtv1907, traces/efw-full and the ups
+of traces/efw-sweep*).
 
-    gen.py CAPTURE.ops
+    gen.py CAPTURE.ops REPO [INIT ...] [--steps OUT]
 
-CAPTURE.ops is trace.py's decoding of full.txt.gz. The files are rewritten
-between their generated-part markers.
+CAPTURE.ops is trace.py's decoding of full.txt.gz. An INIT is an up of
+another capture, OPS:CHANSPEC:LO:HI. The files are rewritten between their
+generated-part markers; --steps writes the model's steps as C, which
+phy_ac.c follows by hand.
 
 The switch to channel 40 is the reference. The 23 other switches of the
 scan and the way back to 36 are aligned to it, and give each of its sites
@@ -16,6 +19,12 @@ the value of each channel: a constant, or a field of the channel's row. The
 up is aligned to it too: the sites it has give the init's values where they
 differ from the switch's, its other blocks are the init's own steps. The
 up's calibration is left out (its results are measured).
+
+The INITs are aligned to the reference and to the up. A chanspec that only
+they have (40 and 80 MHz) gets a row of their values. A value that is the
+same for every chanspec of a bandwidth, and another for another bandwidth,
+is the bandwidth's: a field of struct b67_phy_ac_bw. Where the INITs of one
+chanspec disagree, the value is measured, and stays the up's.
 
 The capture names the accessor of each access by its PC, in this firmware
 build (10.10.122.309): the PHY's read-modify-write, OR and AND. A run of
@@ -298,9 +307,10 @@ class Site:
         return [self.obs[x].v for x in labels if x in self.obs]
 
 
-def build(ops):
+def build(ops, inits=()):
     """The reference's sites, the init's own blocks before each, the sites
-    the init does not have"""
+    the init does not have; the INITs' statements of the up's, by its
+    statement"""
     scans = []
     for i in range(len(SCAN) - 1):
         st = stmts(ops, SCAN[i], SCAN[i + 1])
@@ -308,13 +318,20 @@ def build(ops):
     ref = scans[0][1]
     sites = [Site(s) for s in ref]
     others = [(cs, st) for cs, st in scans] + \
-        [('ret', stmts(ops, *RET))]
+        [('ret', stmts(ops, *RET))] + \
+        [(label, st) for label, _, st in inits]
     for label, st in others:
         for t, i1, i2, j1, _ in alignment(ref, st):
             if t == 'equal':
                 for q in range(i2 - i1):
                     sites[i1 + q].obs[label] = st[j1 + q]
     up = stmts(ops, *UP)
+    iobs = collections.defaultdict(dict)
+    for label, _, st in inits:
+        for t, i1, i2, j1, _ in alignment(up, st):
+            if t == 'equal':
+                for q in range(i2 - i1):
+                    iobs[id(up[i1 + q])][label] = st[j1 + q]
     blocks = collections.defaultdict(list)
     sw_only = set()
     for t, i1, i2, j1, j2 in alignment(ref, up):
@@ -331,7 +348,7 @@ def build(ops):
     # interrupts, a frame received)
     half = len(scans) // 2
     keep = [i for i, si in enumerate(sites)
-            if sum(1 for k in si.obs if k not in ('up', 'ret')) > half]
+            if sum(1 for k in si.obs if isinstance(k, int)) > half]
     remap = {old: new for new, old in enumerate(keep)}
     after = {}
     nxt = len(keep)
@@ -350,7 +367,7 @@ def build(ops):
                si.obs[scans[0][0]].v & 1)
     return ([cs for cs, _ in scans], sites[:end],
             {i: b for i, b in moved.items() if i < end},
-            set(i for i in sw_only if i < end))
+            set(i for i in sw_only if i < end), dict(iobs))
 
 
 # --------------------------------------------------------------- rendering
@@ -503,6 +520,8 @@ LISTS = (
     ('b67_radio_ac_rewrite(wl, {A});', 'b67_radio_ac_rewrite_list', 'reg'),
 )
 MIN_LIST = 5
+# The writes of consecutive registers of an init that make an array
+MIN_RUN = 16
 
 
 def list_family(line):
@@ -588,60 +607,117 @@ class Body:
 
 # ----------------------------------------------------------------- program
 
+def bw_of(cs):
+    """0, 1, 2: 20, 40, 80 MHz, as b67_chanspec_bw()"""
+    return ((cs >> 11) & 7) - 2
+
+
+BWS = (20, 40, 80)
+
+
+def field_base(s):
+    if s.k[0] == 'T':
+        return f"tab_{s.a:02x}_{s.extra[0]:03x}"
+    if s.k[0] == 'P':
+        return f"phy_{s.a & 0x3fff:04x}"
+    if s.k[0] == 'R':
+        return f"radio_{s.a:03x}"
+    if s.k[0] == 'O':
+        return f"shm_{s.a:04x}"
+    return f"mmio_{s.a:03x}"
+
+
 class Prog:
-    def __init__(self, scans, sites, blocks, sw_only):
+    def __init__(self, scans, sites, blocks, sw_only, iobs=None, inits=()):
         self.scans = scans
         self.sites = sites
         self.idx = {id(si): i for i, si in enumerate(sites)}
         self.blocks = blocks
         self.sw_only = sw_only
+        self.iobs = iobs or {}
+        self.inits = inits
         self.chans = sorted(scans + [HOME], key=lambda cs: cs & 0xff)
+        self.nsw = len(self.chans)
+        self.ilabel = {}
+        for label, cs in inits:
+            self.ilabel.setdefault(cs, label)
+        self.chans += sorted(set(self.ilabel) - set(self.chans),
+                             key=lambda cs: (bw_of(cs), cs & 0xff))
         self.fields = {}
         self.field_order = []
+        self.bwfields = {}
+        self.bw_order = []
         self.arrays = {}
         self.array_order = []
         self.names = collections.Counter()
+        self.bwnames = collections.Counter()
+        self.measured = []
         self.derive()
 
-    def name(self, base):
-        self.names[base] += 1
-        n = self.names[base]
+    def name(self, base, names=None):
+        names = self.names if names is None else names
+        names[base] += 1
+        n = names[base]
         return base if n == 1 else f"{base}_{n}"
 
+    def label(self, cs):
+        """What a site's obs has of a row: a switch, the way back to 36, or
+        a chanspec's first INIT"""
+        if cs == HOME:
+            return 'ret'
+        return cs if cs in self.scans else self.ilabel[cs]
+
     def vector(self, si):
-        """The site's value of each row, 36's from the way back; or None"""
+        """The site's value of each row, 36's from the way back; or None.
+        A chanspec of the INITs alone has its first INIT's, or None."""
         vals = []
-        for cs in self.chans:
-            v = si.val('ret' if cs == HOME else cs)
+        for cs in self.chans[:self.nsw]:
+            v = si.val(self.label(cs))
             if v is None and cs == HOME:
                 v = si.val('up')
             if v is None:
                 return None
             vals.append(v)
-        return vals
+        return vals + [si.val(self.label(cs)) for cs in self.chans[self.nsw:]]
+
+    def per_bw(self, groups):
+        """The value of each bandwidth from {chanspec: set of values}, or
+        None where a bandwidth has two; a bandwidth with none has None"""
+        out = [set(), set(), set()]
+        for cs, vals in groups.items():
+            out[bw_of(cs)] |= vals
+        if any(len(x) > 1 for x in out):
+            return None
+        return tuple(x.pop() if x else None for x in out)
 
     def field(self, si, vec):
         key = (si.s.k[0], tuple(vec))
         if key not in self.fields:
-            s = si.s
-            if s.k[0] == 'T':
-                base = f"tab_{s.a:02x}_{s.extra[0]:03x}"
-            elif s.k[0] == 'P':
-                base = f"phy_{s.a & 0x3fff:04x}"
-            elif s.k[0] == 'R':
-                base = f"radio_{s.a:03x}"
-            elif s.k[0] == 'O':
-                base = f"shm_{s.a:04x}"
-            else:
-                base = f"mmio_{s.a:03x}"
-            self.fields[key] = (self.name(base), s)
+            self.fields[key] = (self.name(field_base(si.s)), si.s)
             self.field_order.append(key)
         return self.fields[key][0]
+
+    def bwfield(self, s, vals):
+        key = (s.k[0], s.extra[1] if s.k[0] == 'T' else None, vals)
+        if key not in self.bwfields:
+            self.bwfields[key] = (self.name(field_base(s), self.bwnames), s)
+            self.bw_order.append(key)
+        return f"t->bw->{self.bwfields[key][0]}"
 
     def array(self, tid, off, width, vals):
         key = (width, tuple(vals))
         if key not in self.arrays:
             self.arrays[key] = self.name(f"b67_actab_{tid:02x}_{off:03x}")
+            self.array_order.append(key)
+        return self.arrays[key]
+
+    def run_array(self, s, vals):
+        """The values of a run of writes, from its first register's"""
+        key = (16, tuple(vals), 'run')
+        if key not in self.arrays:
+            fn = 'radio_ac' if s.k[0] == 'R' else 'phy_ac'
+            base = s.a & 0x1ff if s.k[0] == 'R' and s.a < 0x800 else s.a
+            self.arrays[key] = self.name(f"b67_{fn}_{base:03x}")
             self.array_order.append(key)
         return self.arrays[key]
 
@@ -655,29 +731,72 @@ class Prog:
             return f"0x{v:08x}"
         return f"0x{v:04x}"
 
+    def init_values(self, si):
+        """{chanspec: the values of its inits} of a site"""
+        groups = collections.defaultdict(set)
+        if si.val('up') is not None:
+            groups[HOME].add(si.val('up'))
+        for label, cs in self.inits:
+            v = si.val(label)
+            if v is not None:
+                groups[cs].add(v)
+        return groups
+
+    def bw_or_lit(self, s, vals, fallback):
+        """The bandwidths' values as a literal or a field of theirs; where
+        the chanspecs of a bandwidth disagree, the fallback, measured"""
+        if vals is None:
+            self.measured.append(s)
+            return self.lit(s, fallback)
+        known = set(v for v in vals if v is not None)
+        if len(known) == 1:
+            return self.lit(s, known.pop())
+        return self.bwfield(s, tuple(fallback if v is None else v
+                                     for v in vals))
+
     def value(self, si):
-        """A literal, or the row's field; with the init's own, a choice"""
+        """A literal, a field of the bandwidth's or of the row's; with the
+        init's own, a choice. A chanspec of the INITs alone has 36's where
+        the value is measured, or the switch's own (no switch to it is
+        known)."""
         s = si.s
         vec = self.vector(si)
         upv = si.val('up')
         if vec is None:
-            ref = next(k for k in si.obs if k not in ('up', 'ret'))
+            ref = next(k for k in si.obs if isinstance(k, int))
             return self.lit(s, si.val(ref))
         if s.k == 'OW' and s.a == 0x00a0:
             return "t->c->chanspec"
-        if len(set(vec)) == 1:
-            e, home = self.lit(s, vec[0]), vec[0]
+        sw, rest = vec[:self.nsw], vec[self.nsw:]
+        home = vec[self.chans.index(HOME)]
+        sel = upv is not None and upv != home
+        measured = any(len(x) > 1 for x in self.init_values(si).values())
+        if measured:
+            self.measured.append(s)
+        if measured or sel:
+            rest = [home if v is not None else None for v in rest]
+            vec = sw + rest
+        known = [v for v in rest if v is not None]
+        if len(set(sw)) == 1 and all(v == sw[0] for v in known):
+            e = self.lit(s, sw[0])
+        elif len(set(sw)) == 1:
+            groups = {cs: {v} for cs, v in zip(self.chans, vec)
+                      if v is not None}
+            vals = self.per_bw(groups)
+            e = self.bw_or_lit(s, vals, sw[0]) if vals else \
+                f"t->c->{self.field(si, vec)}"
         else:
             e = f"t->c->{self.field(si, vec)}"
-            home = vec[self.chans.index(HOME)]
-        if upv is not None and upv != home:
-            return f"b67_phy_ac_sel(t, {self.lit(s, upv)}, {e})"
+        if sel:
+            ivals = self.per_bw(self.init_values(si))
+            return f"b67_phy_ac_sel(t, {self.bw_or_lit(s, ivals, upv)}, {e})"
         return e
 
     def derive(self):
         """The writes of a value read before: three reads of the PLL's
-        radio 0x94d into the shared memory, and each core's TX power loop
-        index from its estimate"""
+        radio 0x94d into the shared memory, each core's TX power loop index
+        from its estimate, a copy of the register read just before and a
+        register put back as it was read"""
         self.saves, self.derived = {}, {}
         n94d = 0
         est = set()
@@ -701,10 +820,71 @@ class Prog:
                     and s.a - 4 in est:
                 self.derived[i] = "b67_phy_ac_tpc_start(t, {U})"
                 si.mask = 0x107f
+        self.copies, self.folded = {}, set()
+        for i in range(1, len(self.sites)):
+            line = self.copy(self.sites[i - 1], self.sites[i])
+            if line and i - 1 not in self.saves:
+                self.copies[i] = line
+                self.folded.add(i - 1)
+                continue
+            k = self.saved(i)
+            if k is not None:
+                fn = 'b67_phy' if self.sites[i].s.k == 'PW' else 'b67_radio'
+                self.saves[k] = "saved = "
+                self.copies[i] = Line(f"{fn}_write(wl, {{A}}, saved);",
+                                      self.sites[i].s.k, self.sites[i].s.a)
+
+    def saved(self, i, back=64):
+        """The read a write puts back, where it is not the same everywhere:
+        the last of its register before it"""
+        wr = self.sites[i]
+        if wr.s.k not in ('PW', 'RW'):
+            return None
+        for k in range(i - 1, max(i - back, 0) - 1, -1):
+            rd = self.sites[k]
+            if rd.s.k == wr.s.k[0] + 'R' and rd.s.a == wr.s.a:
+                break
+        else:
+            return None
+        if k in self.saves:
+            return None
+        pairs = [(rd.obs[x].v, written(wr.obs[x])) for x in wr.obs
+                 if x in rd.obs]
+        pairs = [(r, w) for r, w in pairs if r is not None and w is not None]
+        if len(set(w for _, w in pairs)) < 2 or any(r != w for r, w in pairs):
+            return None
+        return k
+
+    def copy(self, rd, wr):
+        """A write of the value read just before, where it is not the same
+        everywhere: of another register, or of the same with bits of its
+        own"""
+        if wr.s.k not in ('PW', 'RW') or rd.s.k != wr.s.k[0] + 'R':
+            return None
+        pairs = [(rd.obs[k].v, written(wr.obs[k])) for k in wr.obs
+                 if k in rd.obs]
+        pairs = [(r, w) for r, w in pairs if r is not None and w is not None]
+        if len(set(w for _, w in pairs)) < 2:
+            return None
+        fn = 'b67_phy' if wr.s.k == 'PW' else 'b67_radio'
+        if rd.s.a != wr.s.a:
+            if any(r != w for r, w in pairs):
+                return None
+            return Line(f"{fn}_write(wl, {{A}}, {fn}_read(wl, {{A}} - "
+                        f"0x{wr.s.a - rd.s.a:x}));", wr.s.k, wr.s.a)
+        m = 0
+        for r, w in pairs:
+            m |= r ^ w
+        if len(set(w & m for _, w in pairs)) > 1:
+            return None
+        return Line(f"{fn}_rmw(wl, {{A}}, 0x{m:04x}, 0x{pairs[0][1] & m:04x});",
+                    wr.s.k, wr.s.a)
 
     def site_line(self, si):
         s = si.s
         i = self.idx[id(si)]
+        if i in self.copies:
+            return self.copies[i]
         if i in self.saves:
             fn = 'b67_phy_read' if s.k == 'PR' else 'b67_radio_read'
             return Line(f"{self.saves[i]}{fn}(wl, {{A}});", s.k, s.a)
@@ -732,7 +912,7 @@ class Prog:
         s = si.s
         offs = []
         for cs in self.chans:
-            x = si.obs.get('ret' if cs == HOME else cs) or si.obs.get('up')
+            x = si.obs.get(self.label(cs)) or si.obs.get('up')
             if x is None:
                 return render(s, None)
             offs.append(x.extra[0])
@@ -747,21 +927,71 @@ class Prog:
                     f"t->c->{self.fields[key][0]}, {s.extra[1]}, "
                     f"{len(s.v)});")
 
+    def init_groups(self, s, val):
+        """{chanspec: values} of an init's own statement, the up's and the
+        INITs'"""
+        obs = self.iobs.get(id(s), {})
+        groups = collections.defaultdict(set)
+        groups[HOME].add(val(s))
+        for label, cs in self.inits:
+            if label in obs:
+                groups[cs].add(val(obs[label]))
+        return groups
+
+    def init_lines(self, blk):
+        """An init's own block as lines: a run of writes of consecutive
+        registers whose values are the bandwidth's is one line, of an array
+        of each bandwidth's"""
+        out = []
+        i = 0
+        while i < len(blk):
+            j = i
+            while j + 1 < len(blk) and blk[j + 1].k == blk[i].k and \
+                    blk[i].k in ('PW', 'RW') and \
+                    blk[j + 1].a == blk[j].a + 1:
+                j += 1
+            run = blk[i:j + 1]
+            vals = [self.per_bw(self.init_groups(s, written)) for s in run]
+            if len(run) >= MIN_RUN and all(vals) and \
+                    any(len(set(v for v in x if v is not None)) > 1
+                        for x in vals):
+                out.append(self.run_line(run, vals))
+                i = j + 1
+                continue
+            out.append(self.init_line(blk[i]))
+            i += 1
+        return out
+
+    def run_line(self, run, vals):
+        s = run[0]
+        per_bw = tuple(tuple(x[b] if x[b] is not None else x[0] for x in vals)
+                       for b in range(len(BWS)))
+        key = ('run', s.k[0], per_bw)
+        if key not in self.bwfields:
+            self.bwfields[key] = (self.name(field_base(s), self.bwnames), s)
+            self.bw_order.append(key)
+        fn = 'b67_radio_ac' if s.k == 'RW' else 'b67_phy_ac'
+        return Line(f"{fn}_write_run(wl, {{A}}, "
+                    f"t->bw->{self.bwfields[key][0]}, {len(run)});", s.k, s.a)
+
     def init_line(self, s):
         if s.poll and s.poll[0] != s.poll[1]:
             first, last, _ = s.poll
             m = poll_bit(first, last)
             return poll_line(s.k, s.a, m, last & m)
         if s.k in ('PM', 'RM'):
-            m = s.v[0] ^ s.v[1]
-            return render(s, (m, f"0x{s.v[1] & m:04x}"))
+            m = 0
+            for x in [s] + list(self.iobs.get(id(s), {}).values()):
+                m |= x.v[0] ^ x.v[1]
+            vals = self.per_bw(self.init_groups(s, lambda x: x.v[1] & m))
+            return render(s, (m, m and self.bw_or_lit(s, vals, s.v[1] & m)))
         if s.k == 'PO':
             return render(s, (s.v[1] & ~s.v[0] or s.v[1],))
         if s.k == 'PA':
             return render(s, (s.v[0] & ~s.v[1] or ~s.v[1] & 0xffff,))
         if written(s) is not None:
-            return render(s, self.lit(s, written(s) if s.k[0] != 'T'
-                                      else s.v))
+            vals = self.per_bw(self.init_groups(s, written))
+            return render(s, self.bw_or_lit(s, vals, written(s)))
         return render(s, None)
 
     def chunks(self, soft=140):
@@ -778,7 +1008,7 @@ class Prog:
                 if blk[0].seq == CALIBRATION:
                     continue
                 flush()
-                out.append(('init', [self.init_line(s) for s in blk]))
+                out.append(('init', self.init_lines(blk)))
                 kind = None
             if i == len(self.sites):
                 break
@@ -787,7 +1017,8 @@ class Prog:
                 flush()
                 kind = k
             si = self.sites[i]
-            cur.append(self.site_line(si))
+            if i not in self.folded:
+                cur.append(self.site_line(si))
             if si.s.k in ('LOCK', 'LOCK1'):
                 depth += 1
             elif si.s.k == 'UNLOCK':
@@ -805,13 +1036,12 @@ class Prog:
             tag = {'common': 's', 'sw': 'w', 'init': 'i'}[kind]
             name = f"b67_phy_ac_{tag}{count[kind]:02d}"
             decl, body = Body().emit(lines)
-            args = "struct b67_wl *wl" if kind == 'init' else \
-                "struct b67_wl *wl, struct b67_phy_ac_tune *t"
+            args = "struct b67_wl *wl, struct b67_phy_ac_tune *t"
             funcs.append('\n'.join([f"static void {name}({args})", "{"] +
                                    decl + ([""] if decl else []) + body +
                                    ["}"]))
             if kind == 'init':
-                calls.append(f"\tif (!t->sw)\n\t\t{name}(wl);")
+                calls.append(f"\tif (!t->sw)\n\t\t{name}(wl, t);")
             elif kind == 'sw':
                 calls.append(f"\tif (t->sw)\n\t\t{name}(wl, t);")
             else:
@@ -824,22 +1054,29 @@ class Prog:
                      "-ETIMEDOUT;", "}"]
         return '\n\n'.join(funcs) + '\n\n' + '\n'.join(tune) + '\n'
 
+    @staticmethod
+    def member(s, name):
+        if s.k[0] == 'T':
+            ty = 'u32' if s.extra[1] == 32 else 'u16'
+            single = len(s.v) == 1 and s.extra[1] != 48
+            return f"\t{ty} {name};" if single else f"\tconst {ty} *{name};"
+        if (s.k == 'OW' and s.extra[1] == 4) or \
+                (s.k == 'MW' and s.extra == 4):
+            return f"\tu32 {name};"
+        return f"\tu16 {name};"
+
+    def lit_or_none(self, s, v):
+        """A value missing from a row (its code is not of its bandwidth)"""
+        if v is not None:
+            return self.lit(s, v)
+        return 'NULL' if self.member(s, '').startswith('\tconst') else '0'
+
     def rows(self):
         st = ["struct b67_phy_ac_chan {", "\tu16 chanspec;"]
         for key in self.field_order:
             name, s = self.fields[key]
-            if key[0] == 'peek':
-                st.append(f"\tu16 {name};")
-            elif s.k[0] == 'T':
-                ty = 'u32' if s.extra[1] == 32 else 'u16'
-                single = len(s.v) == 1 and s.extra[1] != 48
-                st.append(f"\t{ty} {name};" if single else
-                          f"\tconst {ty} *{name};")
-            elif (s.k == 'OW' and s.extra[1] == 4) or \
-                    (s.k == 'MW' and s.extra == 4):
-                st.append(f"\tu32 {name};")
-            else:
-                st.append(f"\tu16 {name};")
+            st.append(f"\tu16 {name};" if key[0] == 'peek' else
+                      self.member(s, name))
         st.append("};")
         rows = ["const struct b67_phy_ac_chan b67_phy_ac_chans[] = {"]
         for ci, cs in enumerate(self.chans):
@@ -847,17 +1084,41 @@ class Prog:
             for key in self.field_order:
                 name, s = self.fields[key]
                 v = key[1][ci]
-                lit = f"0x{v:03x}" if key[0] == 'peek' else self.lit(s, v)
+                lit = f"0x{v:03x}" if key[0] == 'peek' else \
+                    self.lit_or_none(s, v)
                 rows.append(f"\t\t.{name} = {lit},")
+            rows.append("\t},")
+        rows.append("};")
+        return st, rows
+
+    def bandwidths(self):
+        st = ["struct b67_phy_ac_bw {"]
+        for key in self.bw_order:
+            name, s = self.bwfields[key]
+            st.append(f"\tconst u16 *{name};" if key[0] == 'run' else
+                      self.member(s, name))
+        st.append("};")
+        rows = ["/* By b67_chanspec_bw() */",
+                "const struct b67_phy_ac_bw b67_phy_ac_bws[] = {"]
+        for bi, mhz in enumerate(BWS):
+            rows += [f"\t{{\t/* {mhz} MHz */"]
+            for key in self.bw_order:
+                name, s = self.bwfields[key]
+                v = self.run_array(s, key[2][bi]) if key[0] == 'run' else \
+                    self.lit(s, key[2][bi])
+                rows.append(f"\t\t.{name} = {v},")
             rows.append("\t},")
         rows.append("};")
         return st, rows
 
     def tables(self):
         st, rows = self.rows()
+        bst, brows = self.bandwidths()
+        st += [""] + bst
+        rows += [""] + brows
         out_c, out_h = [], []
         for key in self.array_order:
-            width, vals = key
+            width, vals = key[:2]
             flat = [x for v in vals for x in (v if isinstance(v, tuple)
                                               else (v,))]
             ty = 'u32' if width == 32 else 'u16'
@@ -886,19 +1147,41 @@ def splice(path, text):
     open(path, 'w').write(src[:a] + text + src[b:])
 
 
+def load_ops(path):
+    return [line.split() for line in open(path) if not line.startswith('MARK')]
+
+
 def main():
-    if len(sys.argv) != 3:
-        sys.exit(__doc__ + '\nusage: gen.py CAPTURE.ops REPO')
-    ops = [line.split() for line in open(sys.argv[1])
-           if not line.startswith('MARK')]
-    repo = sys.argv[2]
-    p = Prog(*build(ops))
-    # The steps are no longer written: phy_ac.c is written by hand. Their
-    # model is what names the tables and the row's fields.
-    p.steps()
+    args = sys.argv[1:]
+    steps_out = None
+    if '--steps' in args:
+        k = args.index('--steps')
+        steps_out = args[k + 1]
+        del args[k:k + 2]
+    if len(args) < 2:
+        sys.exit(__doc__ + '\nusage: gen.py CAPTURE.ops REPO [INIT ...] '
+                 '[--steps OUT]')
+    ops = load_ops(args[0])
+    repo = args[1]
+    inits = []
+    for n, arg in enumerate(args[2:]):
+        path, cs, lo, hi = arg.rsplit(':', 3)
+        inits.append((('init', n), int(cs, 16),
+                      stmts(load_ops(path), int(lo, 16), int(hi, 16))))
+    scans, sites, blocks, sw_only, iobs = build(ops, inits)
+    p = Prog(scans, sites, blocks, sw_only, iobs,
+             [(label, cs) for label, cs, _ in inits])
+    # phy_ac.c is written by hand: the steps' model is what names the
+    # tables and the fields
+    steps = p.steps()
+    if steps_out:
+        open(steps_out, 'w').write(steps)
     tab_c, tab_h = p.tables()
     splice(f'{repo}/b67-next/tables_phy_ac.c', tab_c)
     splice(f'{repo}/b67-next/tables_phy_ac.h', tab_h)
+    if p.measured:
+        print(f'{len(p.measured)} values measured: the up\'s',
+              file=sys.stderr)
 
 
 if __name__ == '__main__':

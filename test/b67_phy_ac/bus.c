@@ -76,15 +76,17 @@ void h_setup(void)
 	h_wl->core = &h_core;
 }
 
-int h_init(u16 chanspec)
+int h_init(u16 chanspec, u16 prev)
 {
 	h_wl->chanspec = chanspec;
+	h_wl->ac.chanspec = prev;
 	return b67_phy_ac_init_chanspec(h_wl, chanspec);
 }
 
-int h_switch(u16 chanspec)
+int h_switch(u16 chanspec, u16 prev)
 {
 	h_wl->chanspec = chanspec;
+	h_wl->ac.chanspec = prev;
 	return b67_phy_ac_switch_chanspec(h_wl, chanspec);
 }
 

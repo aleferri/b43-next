@@ -10,7 +10,8 @@ void *h_zalloc(unsigned long size);
 void h_vlog(const char *fmt, void *ap);
 
 void h_setup(void);
-int h_init(unsigned short chanspec);
-int h_switch(unsigned short chanspec);
+/* @prev: the chanspec programmed before, 0 for none */
+int h_init(unsigned short chanspec, unsigned short prev);
+int h_switch(unsigned short chanspec, unsigned short prev);
 
 #endif

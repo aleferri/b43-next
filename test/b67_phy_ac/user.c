@@ -7,7 +7,9 @@
  * their order. A read the oracle has no more values for returns the last
  * value written there, or 0.
  *
- *   b67-phy-ac ORACLE init|switch CHANSPEC > out.txt
+ *   b67-phy-ac ORACLE init|switch CHANSPEC PREV > out.txt
+ *
+ * PREV is the chanspec programmed before, 0 for none.
  */
 #include <errno.h>
 #include <stdarg.h>
@@ -164,20 +166,21 @@ void *h_zalloc(unsigned long size)
 
 int main(int argc, char **argv)
 {
-	unsigned int cs;
+	unsigned int cs, prev;
 	int err;
 
-	if (argc != 4 || sscanf(argv[3], "%x", &cs) != 1) {
-		fprintf(stderr, "usage: %s ORACLE init|switch CHANSPEC\n",
+	if (argc != 5 || sscanf(argv[3], "%x", &cs) != 1 ||
+	    sscanf(argv[4], "%x", &prev) != 1) {
+		fprintf(stderr, "usage: %s ORACLE init|switch CHANSPEC PREV\n",
 			argv[0]);
 		return 2;
 	}
 	load(argv[1]);
 	h_setup();
 	if (!strcmp(argv[2], "init"))
-		err = h_init(cs);
+		err = h_init(cs, prev);
 	else
-		err = h_switch(cs);
+		err = h_switch(cs, prev);
 	if (err)
 		fprintf(stderr, "%s: %d\n", argv[2], err);
 	return err ? 1 : 0;

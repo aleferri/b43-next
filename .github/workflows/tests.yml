@@ -53,7 +53,9 @@ jobs:
       - run: make -j4 -C test/txhdr check
       - name: b67_phy_ac
         run: |
-          test/linked.sh TRACES bcm43664-rev4/askey-rtv1907/traces/efw-full
+          test/linked.sh TRACES bcm43664-rev4/askey-rtv1907/traces/efw-full \
+            bcm43664-rev4/askey-rtv1907/traces/efw-sweep \
+            bcm43664-rev4/askey-rtv1907/traces/efw-sweep-dfs20
           make -j4 -C test/b67_phy_ac check
       - name: phy_ht
         run: |
