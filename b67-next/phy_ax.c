@@ -2477,6 +2477,18 @@ static void b67_phy_ax_gainlimits(struct b67_wl *wl,
 	}
 }
 
+/*
+ * The board's RX gain of a core (b67_board_rxgain_2g()), or NULL: at 2.4 GHz
+ * of 20 MHz alone, where it is mapped
+ */
+static const struct b67_board_rxgain *
+b67_phy_ax_rxgain(const struct b67_wl *wl, const struct b67_phy_ax_tune *t,
+		  unsigned int core)
+{
+	return wl->board.rxgain_2g_valid && !t->is_5g && !t->bw ?
+	       &wl->board.rxgain_2g[core] : NULL;
+}
+
 static void b67_phy_ax_gaintbl_core_init(struct b67_wl *wl,
 					 const struct b67_phy_ax_tune *t,
 					 unsigned int core)
@@ -2544,8 +2556,9 @@ static void b67_phy_ax_gaintbl_setup(struct b67_wl *wl,
 {
 	static const u16 t44_5g[] = { 0x000c, 0x000c };
 	static const u16 t44_2g[] = { 0x000a, 0x000a };
+	const struct b67_board_rxgain *rg;
 	unsigned int core;
-	u16 saved, co;
+	u16 saved, co, elna[2];
 
 	b67_phy_ax_tbl_lock(wl);
 	saved = b67_phy_read(wl, B67_PHY_AX_UNK_16C);
@@ -2553,10 +2566,18 @@ static void b67_phy_ax_gaintbl_setup(struct b67_wl *wl,
 	b67_phy_ax_gainlimits(wl, t);
 	for (core = 0; core < B67_PHY_AX_CORES; core++) {
 		co = core * B67_PHY_AX_CORE_STRIDE;
-		b67_phy_ax_mod(wl, 0x06f9 + co, t->up & 0x0d00, 0x0400);
+		rg = b67_phy_ax_rxgain(wl, t, core);
+		if (rg) {
+			elna[0] = elna[1] = rg->elna;
+			b67_phy_ax_mod(wl, 0x06f9 + co, t->up & 0x3e00,
+				       rg->trloss << 9);
+		} else {
+			memcpy(elna, t->is_5g ? t44_5g : t44_2g, sizeof(elna));
+			b67_phy_ax_mod(wl, 0x06f9 + co, t->up & 0x0d00, 0x0400);
+		}
 		b67_phy_ax_rewrite(wl, 0x06f9 + co);
 		b67_axtab_write_bulk_locked(wl, 0x44 + core * 0x20, 0x000, 16,
-					    2, t->is_5g ? t44_5g : t44_2g);
+					    2, elna);
 		if (!t->sw)
 			b67_phy_ax_gaintbl_core_init(wl, t, core);
 		if (core)
@@ -2619,32 +2640,64 @@ static void b67_phy_ax_tab15_peek(struct b67_wl *wl,
 	b67_axtab_peek(wl, 0x15, b67_phy_ax_tab15_offset(t, 0), 16, 1);
 }
 
+/* The initial gain: P 0x06dd, T 0x07's cells; of the tables, @first's */
+static void b67_phy_ax_init_gain(struct b67_wl *wl,
+				 const struct b67_phy_ax_tune *t,
+				 unsigned int core, bool first, bool locked)
+{
+	const struct b67_board_rxgain *rg = b67_phy_ax_rxgain(wl, t, core);
+	u16 co = core * B67_PHY_AX_CORE_STRIDE;
+	u16 code = t->is_5g ? (first ? 0x1014 : 0x0024) :
+			      (first ? 0x1024 : 0x0034);
+	u16 f9 = t->is_5g ? (first ? 0x07dc : 0x0bdc) :
+			    (first ? 0x0bdc : 0x0fdc);
+	u16 f6 = first;
+
+	if (rg) {
+		code = rg->init;
+		f9 = rg->t07_f9;
+		f6 = rg->t07_f6;
+	}
+	b67_phy_write(wl, 0x06dc + co, 0x07b8);
+	b67_phy_write(wl, 0x06dd + co, code);
+	if (locked) {
+		b67_axtab_write_locked(wl, 0x07, 0x0f9 + core, 16, f9);
+		b67_axtab_peek_locked(wl, 0x15,
+				      b67_phy_ax_tab15_offset(t, core), 16, 1);
+		b67_axtab_write_locked(wl, 0x07, 0x0f6 + core, 16, f6);
+	} else {
+		b67_axtab_write(wl, 0x07, 0x0f9 + core, 16, f9);
+		b67_axtab_peek(wl, 0x15, b67_phy_ax_tab15_offset(t, core), 16,
+			       1);
+		b67_axtab_write(wl, 0x07, 0x0f6 + core, 16, f6);
+	}
+	b67_phy_ax_rewrite(wl, 0x06e3 + co);
+}
+
 static int b67_phy_ax_06dc_core(struct b67_wl *wl,
 				const struct b67_phy_ax_tune *t,
 				unsigned int core)
 {
+	static const u16 clip[2][B67_RXGAIN_CLIPS][2] = {
+		{ { 0x01b6, 0x0004 }, { 0x0132, 0x0004 },
+		  { 0x01b6, 0x0008 }, { 0x01b0, 0x0004 } },
+		{ { 0x0136, 0x0004 }, { 0x01b0, 0x0004 },
+		  { 0x0136, 0x0008 }, { 0x0130, 0x0004 } },
+	};
+	/* As written: P 0x06de, 0x06e0, 0x06e4, 0x06e2 */
+	static const u8 order[B67_RXGAIN_CLIPS] = { 0, 1, 3, 2 };
+	const struct b67_board_rxgain *rg = b67_phy_ax_rxgain(wl, t, core);
+	const u16 (*codes)[2] = rg ? rg->clip : clip[t->is_5g];
 	u16 co = core * B67_PHY_AX_CORE_STRIDE;
+	unsigned int i, k;
 
-	b67_phy_write(wl, 0x06dc + co, 0x07b8);
-	b67_phy_write(wl, 0x06dd + co, t->is_5g ? 0x1014 : 0x1024);
-	b67_axtab_write_locked(wl, 0x07, 0x0f9 + core, 16,
-			       t->is_5g ? 0x07dc : 0x0bdc);
-	b67_axtab_peek_locked(wl, 0x15, b67_phy_ax_tab15_offset(t, core), 16,
-			      1);
-	b67_axtab_write_locked(wl, 0x07, 0x0f6 + core, 16, 0x0001);
-	b67_phy_ax_rewrite(wl, 0x06e3 + co);
-	b67_phy_write(wl, 0x06de + co, t->is_5g ? 0x0136 : 0x01b6);
-	b67_phy_write(wl, 0x06df + co, 0x0004);
-	b67_phy_ax_rewrite(wl, 0x06e3 + co);
-	b67_phy_write(wl, 0x06e0 + co, t->is_5g ? 0x01b0 : 0x0132);
-	b67_phy_write(wl, 0x06e1 + co, 0x0004);
-	b67_phy_ax_rewrite(wl, 0x06e3 + co);
-	b67_phy_write(wl, 0x06e4 + co, t->is_5g ? 0x0130 : 0x01b0);
-	b67_phy_write(wl, 0x06e5 + co, 0x0004);
-	b67_phy_ax_rewrite(wl, 0x06e3 + co);
-	b67_phy_write(wl, 0x06e2 + co, t->is_5g ? 0x0136 : 0x01b6);
-	b67_phy_write(wl, 0x06e3 + co, 0x0008);
-	b67_phy_ax_rewrite(wl, 0x06e3 + co);
+	b67_phy_ax_init_gain(wl, t, core, true, true);
+	for (i = 0; i < B67_RXGAIN_CLIPS; i++) {
+		k = order[i];
+		b67_phy_write(wl, 0x06de + 2 * k + co, codes[k][0]);
+		b67_phy_write(wl, 0x06df + 2 * k + co, codes[k][1]);
+		b67_phy_ax_rewrite(wl, 0x06e3 + co);
+	}
 	return b67_phy_ax_poll(wl, 0x06dc + co, 0xffff, 0x07b8, 3);
 }
 
@@ -2701,7 +2754,7 @@ static int b67_phy_ax_06d0_core(struct b67_wl *wl,
 	return 0;
 }
 
-#define B67_PHY_AX_TAB46	11
+#define B67_PHY_AX_TAB46	B67_RXGAIN_LADDER
 
 static const u32 b67_phy_ax_tab46_2g[][B67_PHY_AX_TAB46] = {
 	{
@@ -2731,8 +2784,14 @@ static const u32 b67_phy_ax_tab46_5g[][B67_PHY_AX_TAB46] = {
 	},
 };
 
-static const u32 *b67_phy_ax_tab46(const struct b67_phy_ax_tune *t)
+static const u32 *b67_phy_ax_tab46(const struct b67_wl *wl,
+				   const struct b67_phy_ax_tune *t,
+				   unsigned int core)
 {
+	const struct b67_board_rxgain *rg = b67_phy_ax_rxgain(wl, t, core);
+
+	if (rg)
+		return rg->ladder;
 	return t->is_5g ? b67_phy_ax_tab46_5g[t->bw] :
 			  b67_phy_ax_tab46_2g[t->bw];
 }
@@ -2760,21 +2819,14 @@ static int b67_phy_ax_tab46_upload(struct b67_wl *wl,
 	err = b67_phy_ax_poll(wl, 0x06dc + co, 0xffff, 0x07b8, us);
 	if (err)
 		return err;
-	if (!b67_phy_ax_06dc_stays(t)) {
-		b67_phy_write(wl, 0x06dc + co, 0x07b8);
-		b67_phy_write(wl, 0x06dd + co, t->is_5g ? 0x0024 : 0x0034);
-		b67_axtab_write(wl, 0x07, 0x0f9 + core, 16,
-				t->is_5g ? 0x0bdc : 0x0fdc);
-		b67_axtab_peek(wl, 0x15, b67_phy_ax_tab15_offset(t, core), 16,
-			       1);
-		b67_axtab_write(wl, 0x07, 0x0f6 + core, 16, 0x0000);
-		b67_phy_ax_rewrite(wl, 0x06e3 + co);
-	}
+	if (!b67_phy_ax_06dc_stays(t))
+		b67_phy_ax_init_gain(wl, t, core, false, false);
 	if (t->is_5g && !core && !again)
 		fsleep(30);
 	b67_phy_ax_tbl_lock(wl);
 	b67_axtab_write_bulk_locked(wl, 0x46 + core * 0x20, 0x000, 32,
-				    B67_PHY_AX_TAB46, b67_phy_ax_tab46(t));
+				    B67_PHY_AX_TAB46,
+				    b67_phy_ax_tab46(wl, t, core));
 	fsleep(t->is_5g ? (again ? 26 : 25) : 27);
 	b67_phy_ax_tbl_unlock(wl);
 
@@ -2785,6 +2837,7 @@ static int b67_phy_ax_tab46_upload(struct b67_wl *wl,
 static int b67_phy_ax_06dc_setup(struct b67_wl *wl,
 				 const struct b67_phy_ax_tune *t, bool again)
 {
+	const struct b67_board_rxgain *rg;
 	u16 up = again ? 0 : 0xffff;
 	unsigned int core;
 	u16 co;
@@ -2803,11 +2856,16 @@ static int b67_phy_ax_06dc_setup(struct b67_wl *wl,
 	}
 	for (core = 0; core < B67_PHY_AX_CORES; core++) {
 		co = core * B67_PHY_AX_CORE_STRIDE;
+		rg = b67_phy_ax_rxgain(wl, t, core);
 		b67_phy_ax_mod(wl, 0x06ee + co, up & 0x0010, 0x0010);
 		b67_phy_ax_mod(wl, 0x06ee + co,
 			       t->is_5g ? up & 0x0003 : 0, 0x0002);
-		b67_phy_ax_mod(wl, 0x06ee + co,
-			       t->is_5g ? up & 0x0004 : 0, 0x0004);
+		if (rg)
+			b67_phy_ax_mod(wl, 0x06ee + co, up & 0x000c,
+				       rg->bypass << 2);
+		else
+			b67_phy_ax_mod(wl, 0x06ee + co,
+				       t->is_5g ? up & 0x0004 : 0, 0x0004);
 	}
 	b67_phy_ax_tbl_unlock(wl);
 	err = b67_phy_ax_poll(wl, 0x06dc, 0xffff, 0x07b8, 1);
@@ -2837,14 +2895,17 @@ static void b67_phy_ax_0324_setup(struct b67_wl *wl,
 	u16 up = again ? 0 : t->up;
 	u16 m, i;
 
+	const u16 *shm = b67_phy_ax_rxgain(wl, t, 0) ?
+			 wl->board.rxgain_2g_shm : NULL;
+
 	b67_phy_ax_tab15_peek(wl, t);
-	b67_shm_write16(wl, B67_SHM_SHARED, 0x02f2,
+	b67_shm_write16(wl, B67_SHM_SHARED, 0x02f2, shm ? shm[0] :
 			t->is_5g ? 0x03de : t->bw ? 0x07df : 0x03df);
 	b67_shm_write16(wl, B67_SHM_SHARED, 0x02f0,
 			t->is_5g ? 0x0000 : 0x0007);
-	b67_shm_write16(wl, B67_SHM_SHARED, 0x02f6,
+	b67_shm_write16(wl, B67_SHM_SHARED, 0x02f6, shm ? shm[2] :
 			t->is_5g || t->bw ? 0x0002 : 0x0003);
-	b67_shm_write16(wl, B67_SHM_SHARED, 0x02f4,
+	b67_shm_write16(wl, B67_SHM_SHARED, 0x02f4, shm ? shm[1] :
 			t->is_5g ? 0x009e : 0x009f);
 	b67_shm_write16(wl, B67_SHM_SHARED, 0x02f8, 0x0000);
 	if (!t->is_5g || !t->sw) {
@@ -2995,7 +3056,8 @@ static void b67_phy_ax_gaintbl_copy(struct b67_wl *wl,
 	b67_phy_ax_gap(t, 110, 117, 103, 105);
 	memcpy(t147, t->is_5g ? b67_axtab_0x147_5g : b67_axtab_0x147_2g,
 	       sizeof(t147));
-	memcpy(t147, b67_phy_ax_tab46(t), B67_PHY_AX_TAB46 * sizeof(t147[0]));
+	memcpy(t147, b67_phy_ax_tab46(wl, t, 0),
+	       B67_PHY_AX_TAB46 * sizeof(t147[0]));
 	b67_axtab_write_bulk_locked(wl, 0x147, 0x000, 32, ARRAY_SIZE(t147),
 				    t147);
 	b67_phy_ax_gap(t, 52, 56, 48, 49);
@@ -3003,7 +3065,8 @@ static void b67_phy_ax_gaintbl_copy(struct b67_wl *wl,
 	b67_phy_ax_gap(t, 112, 121, 103, 104);
 	memcpy(t147, t->is_5g ? b67_axtab_0x167_5g : b67_axtab_0x167_2g,
 	       sizeof(t147));
-	memcpy(t147, b67_phy_ax_tab46(t), B67_PHY_AX_TAB46 * sizeof(t147[0]));
+	memcpy(t147, b67_phy_ax_tab46(wl, t, 1),
+	       B67_PHY_AX_TAB46 * sizeof(t147[0]));
 	b67_axtab_write_bulk_locked(wl, 0x167, 0x000, 32, ARRAY_SIZE(t147),
 				    t147);
 	b67_phy_ax_gap(t, 54, 56, 49, 49);

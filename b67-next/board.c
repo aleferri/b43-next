@@ -293,6 +293,129 @@ static void b67_board_power_2g(struct b67_board *b, const struct firmware *fw,
 	b->power_2g_valid = true;
 }
 
+/*
+ * A gain code of PHY table 0x46 for @g dB, greedy: bits 4:2 by 6 dB to 4,
+ * 11:8 by 3 dB from 2 (6 dB) to 6, 15:12 by 3 dB to 3, 19:18 by 2 dB to 3
+ */
+static u32 b67_rxgain_code(int g)
+{
+	int z = clamp((g - 6) / 6, 0, 4), m, l, x;
+
+	g -= 6 * z;
+	m = clamp(g / 3, 2, 6);
+	g -= 3 * m;
+	l = clamp(g / 3, 0, 3);
+	g -= 3 * l;
+	x = clamp(g / 2, 0, 3);
+	return BIT(22) | x << 18 | l << 12 | m << 8 | (0x18 + z) << 2;
+}
+
+/*
+ * A clip gain of @g dB as P 0x06de's A code and its B code over @b: LNA1
+ * (bits 3:1) of -10 dB by 6 dB to 4, LNA2 3 (6:4), the mixer (10:7) of 21
+ * dB from 2 by 3 dB to 6, then B bits 7:4 by 3 dB. Of the steps of 3 dB from
+ * 11 dB, a dB over one is B bit 12, two over the next step.
+ */
+static void b67_rxgain_clip(int g, u16 b, u16 *code)
+{
+	int i, j, r;
+
+	g = max(g, 11);
+	r = (g - 11) % 3;
+	g += r == 2 ? 1 : -r;
+	i = min((g - 11) / 6, 4);
+	j = (g - (6 * i - 10) - 15) / 3;
+	code[0] = i << 1 | 3 << 4 | min(j, 6) << 7;
+	code[1] = b | (r == 1) << 12 | max(j - 6, 0) << 4;
+}
+
+/*
+ * Of each cell of PHY table 0x46 after the first: its gain through the
+ * eLNA, and the greatest 2 trisoa + (1 - trelnabypa) eLNA gain at which it
+ * takes the bypass path (bit 0), of trisoa 2 dB more and 8 dB above
+ */
+static const s8 b67_rxgain_ladder[B67_RXGAIN_LADDER][2] = {
+	{ 0, 0 },
+	{ 40, -128 }, { 33, -8 }, { 26, 0 }, { 22, 8 }, { 18, 20 },
+	{ 12, 26 }, { 9, 34 }, { 5, 48 }, { -2, 127 }, { -8, 127 },
+};
+
+/*
+ * The 2.4 GHz RX gains of each core from rxgains2gelnagainaN, trisoaN and
+ * trelnabypaN, as the RAX50v2's wl sets them at 20 MHz: pmap's map of its
+ * NVRAM, the three of each core over their ranges and together (373
+ * states), exact in all 125 of eLNA 2 to 4 and bypass up to 2, the
+ * RT-AX56U's NVRAM among them; outside, the defaults'. The eLNA's gain G is
+ * 2 elna + 6 dB. The initial gain of 46 - G dB is bits 4:2, 15:12 and 19:18
+ * of a table 0x46 code (b67_rxgain_code(), 0xf in 11:8, at most 2 in
+ * 19:18); P 0x06dd has the last two in 6:4 and 13:12, LNA1 2 in 3:1. The
+ * clip gains are 44, 29, 31 + 2 trisoa and 26 dB less G. P 0x06f9's TR loss
+ * is trisoa + 4. From a 2 trisoa + (1 - trelnabypa) G of 32 and of 48, P
+ * 0x06ee bits 3:2 are 1 and 2.
+ */
+static void b67_board_rxgain_2g(struct b67_board *b, const struct firmware *fw,
+				struct device *dev)
+{
+	static const u8 clip_db[B67_RXGAIN_CLIPS] = { 44, 29, 31, 26 };
+	static const u16 clip_b[B67_RXGAIN_CLIPS] = { 0x4, 0x4, 0x8, 0x4 };
+	static const char *const keys[] = {
+		"rxgains2gelnagaina", "rxgains2gtrisoa", "rxgains2gtrelnabypa",
+	};
+	u32 v[B67_PHY_AX_CORES][ARRAY_SIZE(keys)];
+	struct b67_board_rxgain *rg;
+	int g, tr, init, z, l, x, path, k;
+	unsigned int c, i;
+	char key[32];
+
+	for (c = 0; c < B67_PHY_AX_CORES; c++) {
+		for (i = 0; i < ARRAY_SIZE(keys); i++) {
+			snprintf(key, sizeof(key), "%s%u", keys[i], c);
+			if (!b67_nvram_u32(fw, key, &v[c][i]))
+				return;
+		}
+		if (v[c][0] < 2 || v[c][0] > 4 || v[c][1] > 15 || v[c][2] > 2) {
+			dev_warn(dev, "rxgains2g of core %u %u/%u/%u, unmapped: the defaults' RX gain\n",
+				 c, v[c][0], v[c][1], v[c][2]);
+			return;
+		}
+	}
+
+	for (c = 0; c < B67_PHY_AX_CORES; c++) {
+		rg = &b->rxgain_2g[c];
+		g = 2 * v[c][0] + 6;
+		tr = v[c][1];
+		rg->elna = g;
+		init = 46 - g;
+		z = min(init / 6, 4);
+		l = min((init - 6 * z) / 3, 3);
+		x = min((init - 6 * z - 3 * l) / 2, 2);
+		rg->init = x << 12 | l << 4 | 0x0004;
+		rg->t07_f6 = x;
+		rg->t07_f9 = l << 10 | (0x3d8 + z);
+		rg->ladder[0] = BIT(22) | x << 18 | l << 12 | 0xf << 8 |
+				(0x18 + z) << 2;
+		for (i = 0; i < B67_RXGAIN_CLIPS; i++)
+			b67_rxgain_clip(clip_db[i] + (i == 2 ? 2 * tr : 0) - g,
+					clip_b[i], rg->clip[i]);
+		rg->trloss = tr + 4;
+		path = 2 * tr + (1 - (int)v[c][2]) * g;
+		rg->bypass = path >= 48 ? 2 : path >= 32;
+		for (i = 1; i < B67_RXGAIN_LADDER; i++) {
+			k = b67_rxgain_ladder[i][0];
+			if (path <= b67_rxgain_ladder[i][1])
+				rg->ladder[i] = b67_rxgain_code(k + 8 + 2 * tr) | 1;
+			else
+				rg->ladder[i] = b67_rxgain_code(k);
+		}
+		if (!c) {
+			b->rxgain_2g_shm[0] = 0x03df | x << 10;
+			b->rxgain_2g_shm[1] = 0x009f | (x >> 1) << 6;
+			b->rxgain_2g_shm[2] = l;
+		}
+	}
+	b->rxgain_2g_valid = true;
+}
+
 int b67_board_load(struct b67_wl *wl)
 {
 	struct b67_board *b = &wl->board;
@@ -309,6 +432,7 @@ int b67_board_load(struct b67_wl *wl)
 	}
 	b->est_2g_valid = false;
 	b->power_2g_valid = false;
+	b->rxgain_2g_valid = false;
 
 	if (of_property_read_string(of_root, "compatible", &board))
 		return 0;
@@ -329,6 +453,7 @@ int b67_board_load(struct b67_wl *wl)
 	b67_board_avvmid(b, fw);
 	b67_board_est_2g(b, fw);
 	b67_board_power_2g(b, fw, dev);
+	b67_board_rxgain_2g(b, fw, dev);
 	release_firmware(fw);
 	return 0;
 }

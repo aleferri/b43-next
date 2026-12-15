@@ -21,6 +21,23 @@ struct b67_wl;
 #define B67_POWER_OFDM_6		4
 #define B67_POWER_SHM_2958		46
 
+/* PHY table 0x46 of each RF core: the AGC's gain codes */
+#define B67_RXGAIN_LADDER		11
+/* P 0x06de to 0x06e5: four clip gains, an A and a B code each */
+#define B67_RXGAIN_CLIPS		4
+
+/* The RX gain of an RF core at 2.4 GHz, 20 MHz */
+struct b67_board_rxgain {
+	u16 elna;			/* T 0x44 cells 0 and 1, in dB */
+	u16 init;			/* P 0x06dd */
+	u16 t07_f6;			/* T 0x07 cell 0xf6 + core */
+	u16 t07_f9;			/* T 0x07 cell 0xf9 + core */
+	u16 clip[B67_RXGAIN_CLIPS][2];
+	u16 trloss;			/* P 0x06f9 bits 13:9 */
+	u16 bypass;			/* P 0x06ee bits 3:2 */
+	u32 ladder[B67_RXGAIN_LADDER];
+};
+
 /*
  * The TX power of the channel set at 2.4 GHz, of every 20 MHz chanspec: the
  * targets in 0.25 dBm, the rates' bytes in 0.25 dB below them
@@ -40,6 +57,9 @@ struct b67_board {
 	u32 est_2g[B67_PHY_AX_CORES][B67_EST_CELLS];
 	bool power_2g_valid;
 	struct b67_board_power power_2g;
+	bool rxgain_2g_valid;
+	struct b67_board_rxgain rxgain_2g[B67_PHY_AX_CORES];
+	u16 rxgain_2g_shm[3];		/* SHM 0x02f2, 0x02f4, 0x02f6 */
 };
 
 int b67_board_load(struct b67_wl *wl);
