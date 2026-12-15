@@ -37,6 +37,8 @@
 #include <linux/bitfield.h>
 #include <linux/of_net.h>
 
+#include <bca_nvram.h>
+
 #include "b43.h"
 #include "main.h"
 #include "debugfs.h"
@@ -8850,6 +8852,9 @@ static const struct b43_init_step {
 	int (*init)(void);
 	void (*exit)(void);
 } b43_init_steps[] = {
+#ifdef CONFIG_B43_NEXT_BCA_NVRAM
+	{ bca_nvram_register_driver, bca_nvram_unregister_driver },
+#endif
 #ifndef CONFIG_B43_NEXT_KERNEL_BUS
 #ifdef CONFIG_B43_NEXT_SSB
 	{ ssbn_modinit, ssbn_modexit },

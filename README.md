@@ -61,6 +61,9 @@ CFG80211_CERTIFICATION_ONUS, lets an AP on the AC-PHY run on radar
 channels (tested on the RT-AC66U B1 only, not a certified detector).
 `B43_NEXT_CSA=y` lets an AP switch channels with channel switch
 announcements (hostapd's `chan_switch`).
+`B43_NEXT_BCA_NVRAM=m` builds the BCA board's NVRAM (`nvram/bca_nvram.c`,
+which b67 reads) as a module of its own, `bca-nvram`, instead of in
+b43-next's.
 `B43_NEXT_KERNEL_BUS=y` builds the driver alone, on the kernel's bcma and
 ssb instead of its own copies (bcma-next, ssb-next), for the buses the
 kernel has: the cores then come from the kernel's bus, the SoC's own
@@ -128,7 +131,8 @@ b43-next/            b43
 b67-next/            b67, the 802.11ax cores of the BCA SoCs
 bcma-next/           the bcma files a PCI, BCM6362 or BCA host needs, renamed
 ssb-next/            the ssb files a PCI or SDIO host needs, renamed
-nvram/               the SPROM from the board's NVRAM, for both buses
+nvram/               the SPROM from the board's NVRAM, for both buses; the
+                     BCA board's NVRAM file
 include/             the two buses' headers
 kbus/                the bcma-next and ssb-next names on the kernel's buses
 compat/compat.h      included before every source: kernel version differences
