@@ -203,15 +203,33 @@ static void b67_radio_ac_rewrite_list(struct b67_wl *wl, u16 co,
 }
 
 /* gen.py: begin */
-static void b67_phy_ac_i01(struct b67_wl *wl)
+/*
+ * The radio's reset through the PHY's RF control, as the AX-PHY's in
+ * b67_phy_ax_afe_up() and b43's in b43_radio_2069_init(): both hold the
+ * command at 7 for about a millisecond, which the capture, without times,
+ * cannot say of this chip.
+ */
+static void b67_radio_ac_reset(struct b67_wl *wl)
 {
-	static const u16 list1[][2] = {
-		{ 0x4728, 0x0000 }, { 0x4720, 0x03ff }, { 0x0415, 0x0000 },
-		{ 0x040e, 0x0000 }, { 0x040c, 0x2000 }, { 0x0408, 0x0000 },
-		{ 0x0417, 0x0000 }, { 0x0416, 0x000d }, { 0x0408, 0x0007 },
-		{ 0x0408, 0x0006 },
-	};
-	static const u16 list2[][2] = {
+	b67_phy_ac_mac_check(wl);
+	b67_write16(wl, B67_MMIO_PHY0, 0x0000);
+	b67_phy_write(wl, B67_PHY_AC_ALL_CORES | 0x0728, 0x0000);
+	b67_phy_write(wl, B67_PHY_AC_ALL_CORES | 0x0720, 0x03ff);
+	b67_phy_write(wl, 0x0415, 0x0000);
+	b67_phy_write(wl, 0x040e, 0x0000);
+	b67_phy_write(wl, 0x040c, 0x2000);
+	b67_phy_write(wl, B67_PHY_AC_RFCTL_CMD, 0x0000);
+	b67_phy_write(wl, 0x0417, 0x0000);
+	b67_phy_write(wl, 0x0416, 0x000d);
+	b67_phy_write(wl, B67_PHY_AC_RFCTL_CMD, 0x0007);
+	fsleep(1000);
+	b67_phy_write(wl, B67_PHY_AC_RFCTL_CMD, 0x0006);
+}
+
+/* The radio's values after its reset: each RF core's, each PLL's */
+static void b67_radio_ac_inittabs(struct b67_wl *wl)
+{
+	static const u16 core_regs[][2] = {
 		{ 0x02f, 0x0008 }, { 0x04b, 0x0e00 }, { 0x04e, 0x010e },
 		{ 0x059, 0x0b0b }, { 0x05e, 0x0d0f }, { 0x060, 0x010e },
 		{ 0x081, 0x0200 }, { 0x08d, 0x2000 }, { 0x0b1, 0x0007 },
@@ -221,7 +239,7 @@ static void b67_phy_ac_i01(struct b67_wl *wl)
 		{ 0x0c5, 0x0090 }, { 0x0c8, 0x000c }, { 0x0ca, 0x0068 },
 		{ 0x0cc, 0x0004 }, { 0x0f6, 0x00ff },
 	};
-	static const u16 list3[][2] = {
+	static const u16 pll_regs[][2] = {
 		{ 0x803, 0x0033 }, { 0x804, 0x2100 }, { 0x808, 0x01c8 },
 		{ 0x812, 0x0066 }, { 0x821, 0x0004 }, { 0x822, 0x0048 },
 		{ 0x894, 0x0014 }, { 0x895, 0x001d }, { 0x89c, 0x0007 },
@@ -230,213 +248,284 @@ static void b67_phy_ac_i01(struct b67_wl *wl)
 		{ 0x8a9, 0xc924 }, { 0x8ab, 0xc924 }, { 0x8ad, 0xc924 },
 		{ 0x8ae, 0x0080 }, { 0x8f8, 0x00ff }, { 0x987, 0x000f },
 	};
-	static const u16 list4[][2] = {
-		{ 0x0417, 0x000d }, { 0x0408, 0x0002 }, { 0x0728, 0x0180 },
-		{ 0x0417, 0x0004 }, { 0x4728, 0x0080 }, { 0x4720, 0x0180 },
-	};
-	static const u16 list5[] = {
-		0x82e, 0x82e, 0x82e, 0x82e, 0x82e, 0x82e,
-	};
-	static const u16 list6[][2] = {
-		{ 0x0410, 0x0077 }, { 0x473e, 0x0000 }, { 0x4725, 0x0000 },
-		{ 0x4722, 0x0000 }, { 0x4723, 0x0000 }, { 0x4724, 0x0000 },
-		{ 0x4725, 0x0000 }, { 0x4726, 0x0000 }, { 0x4727, 0x0000 },
-		{ 0x4750, 0x0000 }, { 0x4728, 0x0080 }, { 0x4720, 0x0180 },
-		{ 0x4729, 0x0000 }, { 0x4721, 0x5000 },
-	};
 	u16 co;
 
-	b67_phy_ac_mac_check(wl);
-	b67_write16(wl, 0x3e6, 0x0000);
-	b67_phy_ac_write_list(wl, 0, list1, ARRAY_SIZE(list1));
+	for_each_core(co)
+		b67_radio_ac_write_list(wl, co, core_regs,
+					ARRAY_SIZE(core_regs));
+	for_each_pll(co)
+		b67_radio_ac_write_list(wl, co, pll_regs, ARRAY_SIZE(pll_regs));
+}
+
+/*
+ * Inference: the calibration of each RF core's PMU LDOs (wl's minipmu
+ * calibration of the radios of its family): started on every core, polled
+ * on core 0 and read once on the others.
+ */
+static void b67_radio_ac_minipmu_cal(struct b67_wl *wl)
+{
+	unsigned int core;
+	u16 co;
+
+	for_each_core(co)
+		b67_radio_set(wl, 0x08b + co, 0x00fc);
 	for_each_core(co) {
-		b67_radio_ac_write_list(wl, co, list2, ARRAY_SIZE(list2));
+		b67_radio_set(wl, 0x084 + co, 0x0080);
+		b67_radio_set(wl, 0x084 + co, 0x0008);
 	}
-	for_each_pll(co) {
-		b67_radio_ac_write_list(wl, co, list3, ARRAY_SIZE(list3));
-	}
-	b67_phy_ac_write_list(wl, 0, list4, ARRAY_SIZE(list4));
-	for_each_core(co) {
-		b67_radio_rmw(wl, 0x08b + co, 0x00fc, 0x00fc);
-	}
-	for_each_core(co) {
-		b67_radio_rmw(wl, 0x084 + co, 0x0080, 0x0080);
-		b67_radio_rmw(wl, 0x084 + co, 0x0008, 0x0008);
-	}
-	b67_radio_rmw(wl, 0x081, 0x0001, 0x0001);
-	b67_radio_rmw(wl, 0x873, 0x0001, 0x0001);
-	b67_radio_rmw(wl, 0x281, 0x0001, 0x0001);
-	b67_radio_rmw(wl, 0xa73, 0x0001, 0x0001);
-	b67_radio_rmw(wl, 0x481, 0x0001, 0x0001);
-	b67_radio_ac_rewrite(wl, 0xa73);
-	b67_radio_rmw(wl, 0x681, 0x0001, 0x0001);
-	b67_radio_ac_rewrite(wl, 0xa73);
-	for_each_core(co) {
-		b67_radio_rmw(wl, 0x084 + co, 0x0010, 0x0010);
-		b67_radio_rmw(wl, 0x084 + co, 0x0004, 0x0004);
-		b67_radio_rmw(wl, 0x084 + co, 0x0002, 0x0002);
-		b67_radio_rmw(wl, 0x088 + co, 0x0010, 0x0010);
+	/* Each core's enable and a PLL's: core 0's the first, the others the second */
+	for (core = 0; core < B67_PHY_AC_CORES; core++) {
+		co = core * B67_RADIO_AC_CORE_STRIDE;
+		b67_radio_set(wl, 0x081 + co, 0x0001);
+		b67_radio_set(wl, 0x873 + (core ? B67_RADIO_AC_CORE_STRIDE : 0),
+			      0x0001);
 	}
 	for_each_core(co) {
-		b67_radio_rmw(wl, 0x084 + co, 0x0010, 0x0000);
-		b67_radio_rmw(wl, 0x084 + co, 0x0004, 0x0000);
-		b67_radio_rmw(wl, 0x084 + co, 0x0002, 0x0000);
-		b67_radio_rmw(wl, 0x088 + co, 0x0010, 0x0000);
+		b67_radio_set(wl, 0x084 + co, 0x0010);
+		b67_radio_set(wl, 0x084 + co, 0x0004);
+		b67_radio_set(wl, 0x084 + co, 0x0002);
+		b67_radio_set(wl, 0x088 + co, 0x0010);
+	}
+	for_each_core(co) {
+		b67_radio_clear(wl, 0x084 + co, 0x0010);
+		b67_radio_clear(wl, 0x084 + co, 0x0004);
+		b67_radio_clear(wl, 0x084 + co, 0x0002);
+		b67_radio_clear(wl, 0x088 + co, 0x0010);
 	}
 	for_each_core(co) {
 		b67_radio_ac_rewrite(wl, 0x087 + co);
-		b67_radio_rmw(wl, 0x084 + co, 0x8000, 0x8000);
+		b67_radio_set(wl, 0x084 + co, 0x8000);
 		b67_radio_ac_rewrite(wl, 0x086 + co);
 		b67_radio_ac_rewrite(wl, 0x083 + co);
 	}
+	for_each_core(co)
+		b67_radio_set(wl, 0x084 + co, 0x4000);
+	for_each_core(co)
+		b67_radio_clear(wl, 0x084 + co, 0x4000);
+	for_each_core(co)
+		b67_radio_set(wl, 0x083 + co, 0x0002);
+	for_each_core(co)
+		b67_radio_set(wl, 0x084 + co, 0x4000);
 	for_each_core(co) {
-		b67_radio_rmw(wl, 0x084 + co, 0x4000, 0x4000);
+		if (co)
+			b67_radio_read(wl, 0x083 + co);
+		else
+			b67_radio_ac_poll(wl, 0x083, 0x0001, 0x0001);
+		b67_radio_clear(wl, 0x084 + co, 0x4000);
 	}
+	for_each_core(co)
+		b67_radio_clear(wl, 0x083 + co, 0x0002);
 	for_each_core(co) {
-		b67_radio_rmw(wl, 0x084 + co, 0x4000, 0x0000);
+		b67_radio_set(wl, 0x084 + co, 0x0010);
+		b67_radio_set(wl, 0x084 + co, 0x0004);
+		b67_radio_set(wl, 0x084 + co, 0x0002);
+		b67_radio_set(wl, 0x088 + co, 0x0010);
 	}
-	for_each_core(co) {
-		b67_radio_rmw(wl, 0x083 + co, 0x0002, 0x0002);
-	}
-	for_each_core(co) {
-		b67_radio_rmw(wl, 0x084 + co, 0x4000, 0x4000);
-	}
-	b67_radio_ac_poll(wl, 0x083, 0x0001, 0x0001);
-	b67_radio_rmw(wl, 0x084, 0x4000, 0x0000);
-	b67_radio_read(wl, 0x283);
-	b67_radio_rmw(wl, 0x284, 0x4000, 0x0000);
-	b67_radio_read(wl, 0x483);
-	b67_radio_rmw(wl, 0x484, 0x4000, 0x0000);
-	b67_radio_read(wl, 0x683);
-	b67_radio_rmw(wl, 0x684, 0x4000, 0x0000);
-	for_each_core(co) {
-		b67_radio_rmw(wl, 0x083 + co, 0x0002, 0x0000);
-	}
-	for_each_core(co) {
-		b67_radio_rmw(wl, 0x084 + co, 0x0010, 0x0010);
-		b67_radio_rmw(wl, 0x084 + co, 0x0004, 0x0004);
-		b67_radio_rmw(wl, 0x084 + co, 0x0002, 0x0002);
-		b67_radio_rmw(wl, 0x088 + co, 0x0010, 0x0010);
-	}
-	b67_radio_rmw(wl, 0x878, 0x0001, 0x0001);
-	b67_radio_rmw(wl, 0x803, 0x0300, 0x0300);
+}
+
+/*
+ * Inference: the resistor calibration (wl's rcal): enabled, two reads of
+ * its status, its result read and the trim written. The trim's write is
+ * of the value it had in the capture: which field takes the result is not
+ * known.
+ */
+static void b67_radio_ac_rcal(struct b67_wl *wl)
+{
+	b67_radio_set(wl, 0x878, 0x0001);
+	b67_radio_set(wl, 0x803, 0x0300);
 	b67_radio_ac_rewrite(wl, 0xc6d);
 	b67_radio_ac_rewrite(wl, 0xc6e);
 	b67_radio_ac_rewrite(wl, 0x070);
 	b67_radio_ac_rewrite(wl, 0x071);
-	b67_radio_rmw(wl, 0x072, 0x0001, 0x0001);
+	b67_radio_set(wl, 0x072, 0x0001);
 	b67_radio_ac_rewrite(wl, 0x878);
 	b67_radio_read(wl, 0x878);
 	b67_radio_read(wl, 0x878);
 	b67_radio_ac_rewrite(wl, 0x877);
 	b67_radio_ac_rewrite(wl, 0x877);
 	b67_radio_ac_rewrite(wl, 0xc6f);
-	b67_radio_rmw(wl, 0x072, 0x0001, 0x0000);
-	b67_radio_rmw(wl, 0x878, 0x0001, 0x0000);
-	b67_radio_rmw(wl, 0x803, 0x0300, 0x0000);
-	b67_radio_rmw(wl, 0x803, 0x03c0, 0x03c0);
-	b67_radio_ac_rewrite_list(wl, 0, list5, ARRAY_SIZE(list5));
-	b67_radio_rmw(wl, 0x81b, 0x0200, 0x0200);
-	b67_radio_rmw(wl, 0x80a, 0x2000, 0x2000);
-	b67_radio_rmw(wl, 0x81b, 0x0100, 0x0100);
-	b67_radio_rmw(wl, 0x81b, 0x0800, 0x0800);
+	b67_radio_clear(wl, 0x072, 0x0001);
+	b67_radio_clear(wl, 0x878, 0x0001);
+	b67_radio_clear(wl, 0x803, 0x0300);
+}
+
+/* What runs between the resistor and the RC calibrations, of the PLLs */
+static void b67_radio_ac_pll_pwron(struct b67_wl *wl)
+{
+	static const u16 regs_82e[] = {
+		0x82e, 0x82e, 0x82e, 0x82e, 0x82e, 0x82e,
+	};
+
+	b67_radio_set(wl, 0x803, 0x03c0);
+	b67_radio_ac_rewrite_list(wl, 0, regs_82e, ARRAY_SIZE(regs_82e));
+	b67_radio_set(wl, 0x81b, 0x0200);
+	b67_radio_set(wl, 0x80a, 0x2000);
+	b67_radio_set(wl, 0x81b, 0x0100);
+	b67_radio_set(wl, 0x81b, 0x0800);
 	b67_radio_ac_rewrite(wl, 0x81b);
 	b67_radio_ac_rewrite(wl, 0x817);
-	b67_radio_rmw(wl, 0x828, 0x0020, 0x0020);
-	b67_radio_rmw(wl, 0x828, 0x0010, 0x0010);
+	b67_radio_set(wl, 0x828, 0x0020);
+	b67_radio_set(wl, 0x828, 0x0010);
 	b67_radio_ac_rewrite(wl, 0x81b);
 	b67_radio_ac_rewrite(wl, 0x82e);
-	b67_radio_rmw(wl, 0x96a, 0x0004, 0x0004);
-	b67_radio_rmw(wl, 0x82e, 0x0400, 0x0400);
-	b67_radio_rmw(wl, 0x82e, 0x0200, 0x0200);
-	b67_radio_rmw(wl, 0x81c, 0x0001, 0x0000);
-	b67_radio_rmw(wl, 0x94f, 0x0080, 0x0000);
-	b67_radio_rmw(wl, 0x828, 0x0100, 0x0100);
-	b67_radio_rmw(wl, 0x828, 0x0080, 0x0080);
-	b67_radio_rmw(wl, 0x81c, 0x0001, 0x0001);
-	b67_radio_rmw(wl, 0x94f, 0x0080, 0x0080);
-	b67_radio_rmw(wl, 0x828, 0x0100, 0x0000);
-	b67_radio_rmw(wl, 0x828, 0x0080, 0x0000);
-	b67_radio_rmw(wl, 0x803, 0x01c0, 0x0000);
-	b67_radio_rmw(wl, 0x87a, 0x0020, 0x0020);
-	b67_radio_ac_rewrite(wl, 0x87a);
-	b67_radio_rmw(wl, 0x87b, 0x1300, 0x1000);
-	b67_radio_rmw(wl, 0x87c, 0x022d, 0x022d);
-	b67_radio_ac_rewrite(wl, 0x87a);
-	b67_radio_rmw(wl, 0x87a, 0x0001, 0x0001);
-	b67_radio_rmw(wl, 0x87b, 0x0001, 0x0001);
-	b67_radio_ac_poll(wl, 0x87d, 0x0001, 0x0001);
-	b67_radio_rmw(wl, 0x87b, 0x0001, 0x0000);
-	b67_radio_read(wl, 0x87e);
-	b67_radio_read(wl, 0x87f);
-	b67_radio_rmw(wl, 0x87a, 0x0001, 0x0000);
-	b67_radio_ac_rewrite(wl, 0x87a);
-	b67_radio_rmw(wl, 0x87a, 0x0010, 0x0010);
-	b67_radio_rmw(wl, 0x87b, 0x6c00, 0x6000);
-	b67_radio_rmw(wl, 0x87c, 0x02dd, 0x00d0);
-	b67_radio_ac_rewrite(wl, 0x87a);
-	b67_radio_rmw(wl, 0x87a, 0x0001, 0x0001);
-	b67_radio_rmw(wl, 0x87b, 0x0001, 0x0001);
-	b67_radio_ac_poll(wl, 0x87d, 0x0001, 0x0001);
-	b67_radio_rmw(wl, 0x87b, 0x0001, 0x0000);
-	b67_radio_read(wl, 0x87e);
-	b67_radio_read(wl, 0x87f);
-	b67_radio_rmw(wl, 0x87a, 0x0001, 0x0000);
-	b67_radio_rmw(wl, 0x87a, 0x0020, 0x0000);
-	b67_radio_rmw(wl, 0x87a, 0x0018, 0x0008);
-	b67_radio_rmw(wl, 0x87b, 0x1800, 0x0800);
-	b67_radio_rmw(wl, 0x87c, 0x01c4, 0x0104);
+	b67_radio_set(wl, 0x96a, 0x0004);
+	b67_radio_set(wl, 0x82e, 0x0400);
+	b67_radio_set(wl, 0x82e, 0x0200);
+	b67_radio_clear(wl, 0x81c, 0x0001);
+	b67_radio_clear(wl, 0x94f, 0x0080);
+	b67_radio_set(wl, 0x828, 0x0100);
+	b67_radio_set(wl, 0x828, 0x0080);
+	b67_radio_set(wl, 0x81c, 0x0001);
+	b67_radio_set(wl, 0x94f, 0x0080);
+	b67_radio_clear(wl, 0x828, 0x0100);
+	b67_radio_clear(wl, 0x828, 0x0080);
+	b67_radio_clear(wl, 0x803, 0x01c0);
+}
+
+/*
+ * One run of the RC calibration's engine, set up by the caller: started,
+ * polled, stopped, and @n of its results read. The engine stays enabled.
+ */
+static void b67_radio_ac_rccal_run(struct b67_wl *wl, unsigned int n)
+{
+	unsigned int i;
+
+	b67_radio_ac_rewrite(wl, B67_RADIO_AC_RCCAL_CFG0);
+	b67_radio_set(wl, B67_RADIO_AC_RCCAL_CFG0, B67_RADIO_AC_RCCAL_CFG0_EN);
+	b67_radio_set(wl, B67_RADIO_AC_RCCAL_CFG1,
+		      B67_RADIO_AC_RCCAL_CFG1_START);
+	b67_radio_ac_poll(wl, B67_RADIO_AC_RCCAL_STAT,
+			  B67_RADIO_AC_RCCAL_STAT_DONE,
+			  B67_RADIO_AC_RCCAL_STAT_DONE);
+	b67_radio_clear(wl, B67_RADIO_AC_RCCAL_CFG1,
+			B67_RADIO_AC_RCCAL_CFG1_START);
+	for (i = 0; i < n; i++)
+		b67_radio_read(wl, B67_RADIO_AC_RCCAL_RES + i);
+}
+
+/*
+ * Inference: the RC calibration, three runs with two results each and a
+ * third of the last, as b43's of the radio 2069 (the LPF's, the ADC's and
+ * the DAC buffer's). What takes the results is not known: the capture's
+ * later writes are constants.
+ */
+static void b67_radio_ac_rccal(struct b67_wl *wl)
+{
+	b67_radio_set(wl, B67_RADIO_AC_RCCAL_CFG0, 0x0020);
+	b67_radio_ac_rewrite(wl, B67_RADIO_AC_RCCAL_CFG0);
+	b67_radio_rmw(wl, B67_RADIO_AC_RCCAL_CFG1, 0x1300, 0x1000);
+	b67_radio_set(wl, B67_RADIO_AC_RCCAL_CFG2, 0x022d);
+	b67_radio_ac_rccal_run(wl, 2);
+	b67_radio_clear(wl, B67_RADIO_AC_RCCAL_CFG0, B67_RADIO_AC_RCCAL_CFG0_EN);
+
+	b67_radio_ac_rewrite(wl, B67_RADIO_AC_RCCAL_CFG0);
+	b67_radio_set(wl, B67_RADIO_AC_RCCAL_CFG0, 0x0010);
+	b67_radio_rmw(wl, B67_RADIO_AC_RCCAL_CFG1, 0x6c00, 0x6000);
+	b67_radio_rmw(wl, B67_RADIO_AC_RCCAL_CFG2, 0x02dd, 0x00d0);
+	b67_radio_ac_rccal_run(wl, 2);
+	b67_radio_clear(wl, B67_RADIO_AC_RCCAL_CFG0, B67_RADIO_AC_RCCAL_CFG0_EN);
+
+	b67_radio_clear(wl, B67_RADIO_AC_RCCAL_CFG0, 0x0020);
+	b67_radio_rmw(wl, B67_RADIO_AC_RCCAL_CFG0, 0x0018, 0x0008);
+	b67_radio_rmw(wl, B67_RADIO_AC_RCCAL_CFG1, 0x1800, 0x0800);
+	b67_radio_rmw(wl, B67_RADIO_AC_RCCAL_CFG2, 0x01c4, 0x0104);
 	b67_radio_ac_rewrite(wl, 0xc31);
-	b67_radio_rmw(wl, 0xc3e, 0x0008, 0x0008);
-	b67_radio_ac_rewrite(wl, 0x87a);
-	b67_radio_rmw(wl, 0x87a, 0x0001, 0x0001);
-	b67_radio_rmw(wl, 0x87b, 0x0001, 0x0001);
-	b67_radio_ac_poll(wl, 0x87d, 0x0001, 0x0001);
-	b67_radio_rmw(wl, 0x87b, 0x0001, 0x0000);
-	b67_radio_read(wl, 0x87e);
-	b67_radio_read(wl, 0x87f);
-	b67_radio_read(wl, 0x880);
-	b67_radio_rmw(wl, 0xc3e, 0x0008, 0x0000);
-	b67_radio_rmw(wl, 0x87a, 0x0001, 0x0000);
-	b67_radio_rmw(wl, 0x803, 0x0200, 0x0000);
+	b67_radio_set(wl, 0xc3e, 0x0008);
+	b67_radio_ac_rccal_run(wl, 3);
+	b67_radio_clear(wl, 0xc3e, 0x0008);
+	b67_radio_clear(wl, B67_RADIO_AC_RCCAL_CFG0, B67_RADIO_AC_RCCAL_CFG0_EN);
+}
+
+/*
+ * The radio from its reset to its calibrations, as the AX-PHY's
+ * b67_radio_20704_init()
+ */
+static void b67_radio_ac_init(struct b67_wl *wl)
+{
+	b67_radio_ac_reset(wl);
+	b67_radio_ac_inittabs(wl);
+	/* The RF control back to the sequencer, as after the AX's radio init */
+	b67_phy_write(wl, 0x0417, 0x000d);
+	b67_phy_write(wl, B67_PHY_AC_RFCTL_CMD, 0x0002);
+	b67_phy_write(wl, 0x0728, 0x0180);
+	b67_phy_write(wl, 0x0417, 0x0004);
+	b67_phy_write(wl, B67_PHY_AC_ALL_CORES | 0x0728, 0x0080);
+	b67_phy_write(wl, B67_PHY_AC_ALL_CORES | 0x0720, 0x0180);
+
+	b67_radio_ac_minipmu_cal(wl);
+	b67_radio_ac_rcal(wl);
+	b67_radio_ac_pll_pwron(wl);
+	b67_radio_ac_rccal(wl);
+	b67_radio_clear(wl, 0x803, 0x0200);
+}
+
+/*
+ * The RF controls' overrides off, as the AX-PHY's b67_phy_ax_override_init(),
+ * after a look at the PHY's state
+ */
+static void b67_phy_ac_override_init(struct b67_wl *wl)
+{
+	static const u16 regs[][2] = {
+		{ 0x073e, 0x0000 }, { 0x0725, 0x0000 }, { 0x0722, 0x0000 },
+		{ 0x0723, 0x0000 }, { 0x0724, 0x0000 }, { 0x0725, 0x0000 },
+		{ 0x0726, 0x0000 }, { 0x0727, 0x0000 }, { 0x0750, 0x0000 },
+		{ 0x0728, 0x0080 }, { 0x0720, 0x0180 }, { 0x0729, 0x0000 },
+		{ 0x0721, 0x5000 },
+	};
+
 	b67_shm_read16(wl, B67_SHM_SHARED, 0x008a);
-	b67_phy_ac_rewrite(wl, 0x019e);
+	b67_phy_ac_rewrite(wl, B67_PHY_AC_TBL_GATE);
 	b67_phy_ac_rewrite(wl, 0x01b0);
 	b67_phy_read(wl, 0x0000);
-	b67_phy_ac_write_list(wl, 0, list6, ARRAY_SIZE(list6));
+	b67_phy_write(wl, 0x0410, 0x0077);
+	b67_phy_ac_write_list(wl, B67_PHY_AC_ALL_CORES, regs, ARRAY_SIZE(regs));
 	b67_phy_read(wl, 0x073a);
-	b67_phy_write(wl, 0x473a, 0x0100);
+	b67_phy_write(wl, B67_PHY_AC_ALL_CORES | 0x073a, 0x0100);
 	b67_phy_read(wl, 0x0725);
-	b67_phy_write(wl, 0x4725, 0x0400);
+	b67_phy_write(wl, B67_PHY_AC_ALL_CORES | 0x0725, 0x0400);
+}
+
+/* The PHY's tables that an up loads once, the same for every chanspec */
+static void b67_phy_ac_tables_init(struct b67_wl *wl)
+{
+	unsigned int core;
+
 	b67_phy_ac_tbl_lock(wl);
 	b67_actab_write_bulk_locked(wl, 0x01, 0x000, 16, 128, b67_actab_01_000);
 	b67_actab_write_bulk_locked(wl, 0x02, 0x000, 16, 38, b67_actab_02_000);
 	b67_actab_write_bulk_locked(wl, 0x19, 0x000, 32, 256, b67_actab_19_000);
 	b67_actab_write_bulk_locked(wl, 0x05, 0x000, 32, 22, b67_actab_05_000);
 	b67_actab_write_bulk_locked(wl, 0x06, 0x000, 32, 18, b67_actab_06_000);
-	b67_actab_write_bulk_locked(wl, 0x40, 0x000, 16, 256, b67_actab_40_000);
-	b67_actab_write_bulk_locked(wl, 0x60, 0x000, 16, 256, b67_actab_40_000);
-	b67_actab_write_bulk_locked(wl, 0x80, 0x000, 16, 256, b67_actab_40_000);
-	b67_actab_write_bulk_locked(wl, 0xa0, 0x000, 16, 256, b67_actab_40_000);
+	for (core = 0; core < B67_PHY_AC_CORES; core++)
+		b67_actab_write_bulk_locked(wl, B67_ACTAB_ESTPWR(core), 0x000,
+					    16, 256, b67_actab_40_000);
 	b67_actab_write_bulk_locked(wl, 0x25, 0x000, 32, 48, b67_actab_25_000);
 	b67_actab_write_bulk_locked(wl, 0x0b, 0x000, 32, 22, b67_actab_05_000);
 	b67_actab_write_cells(wl, 0x04, 0x000, 16, 256, b67_actab_04_000);
 	b67_actab_write_cells(wl, 0x03, 0x000, 32, 256, b67_actab_03_000);
-	b67_actab_write_cells(wl, 0x41, 0x000, 32, 128, b67_actab_41_000);
-	b67_actab_write_cells(wl, 0x61, 0x000, 32, 128, b67_actab_41_000);
-	b67_actab_write_cells(wl, 0x81, 0x000, 32, 128, b67_actab_41_000);
-	b67_actab_write_cells(wl, 0xa1, 0x000, 32, 128, b67_actab_41_000);
-	b67_actab_write_cells(wl, 0x42, 0x000, 16, 128, b67_actab_42_000);
-	b67_actab_write_cells(wl, 0x62, 0x000, 16, 128, b67_actab_42_000);
-	b67_actab_write_cells(wl, 0x82, 0x000, 16, 128, b67_actab_42_000);
-	b67_actab_write_cells(wl, 0xa2, 0x000, 16, 128, b67_actab_42_000);
+	for (core = 0; core < B67_PHY_AC_CORES; core++)
+		b67_actab_write_cells(wl, B67_ACTAB_IQCOEFF(core), 0x000, 32,
+				      128, b67_actab_41_000);
+	for (core = 0; core < B67_PHY_AC_CORES; core++)
+		b67_actab_write_cells(wl, B67_ACTAB_LOFT(core), 0x000, 16, 128,
+				      b67_actab_42_000);
 	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_write(wl, 0x4645, 0x025c);
-	b67_phy_write(wl, 0x464c, 0x025c);
-	b67_phy_write(wl, 0x46b6, 0x025c);
+}
+
+/* What only the init of an up has, before the chanspec */
+static void b67_phy_ac_init(struct b67_wl *wl)
+{
+	u16 co;
+
+	b67_radio_ac_init(wl);
+	b67_phy_ac_override_init(wl);
+	b67_phy_ac_tables_init(wl);
+	b67_phy_write(wl, B67_PHY_AC_ALL_CORES | 0x0645, 0x025c);
+	b67_phy_write(wl, B67_PHY_AC_ALL_CORES | 0x064c, 0x025c);
+	b67_phy_write(wl, B67_PHY_AC_ALL_CORES | 0x06b6, 0x025c);
 	for_each_core(co) {
 		b67_phy_ac_rewrite(wl, 0x0729 + co);
-		b67_phy_rmw(wl, 0x0721 + co, 0x0001, 0x0001);
+		b67_phy_set(wl, 0x0721 + co, 0x0001);
 	}
 }
 
@@ -5035,7 +5124,7 @@ static int b67_phy_ac_tune(struct b67_wl *wl, struct b67_phy_ac_tune *t)
 	unsigned int timeouts = wl->ac.timeouts;
 
 	if (!t->sw)
-		b67_phy_ac_i01(wl);
+		b67_phy_ac_init(wl);
 	if (t->sw)
 		b67_phy_ac_w01(wl, t);
 	b67_phy_ac_s01(wl, t);
