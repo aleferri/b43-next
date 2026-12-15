@@ -66,10 +66,6 @@ struct b67_phy_ac_chan {
 	u16 phy_1840;
 	const u16 *tab_11_000;
 	const u16 *tab_11_001;
-	u16 peek_70;
-	u16 tab_07_100;
-	u16 tab_07_103;
-	u16 tab_32_063;
 	u16 shm_061e;
 	u16 shm_056e;
 	u16 shm_05c6;

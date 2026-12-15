@@ -95,6 +95,11 @@
 #define  B67_PSM_PHY_HDR_FORCE_CLK		0x0004
 #define  B67_PSM_PHY_HDR_UNK_8000		0x8000
 
+/* The offset of each RF core in turn, of the PHY's registers and the radio's */
+#define for_each_core(co) \
+	for ((co) = 0; (co) < B67_PHY_AC_CORES * B67_PHY_AC_CORE_STRIDE; \
+	     (co) += B67_PHY_AC_CORE_STRIDE)
+
 struct b67_wl;
 
 struct b67_phy_ac {
@@ -102,9 +107,51 @@ struct b67_phy_ac {
 	unsigned int timeouts;
 	/* The last one programmed, 0 before the first */
 	u16 chanspec;
+	/* The radar detector armed once: an up keeps it so */
+	bool radar;
+	/*
+	 * The entry of table 0x70 the TX gains were last taken from: a switch
+	 * takes the nominal one of the chanspec before it, as the calibration
+	 * after it
+	 */
+	u16 txgain_index;
+	/* Each RF core's TSSI with nothing transmitted, of the last init */
+	u16 idle_tssi[B67_PHY_AC_CORES];
 };
 
 int b67_phy_ac_init_chanspec(struct b67_wl *wl, u16 chanspec);
 int b67_phy_ac_switch_chanspec(struct b67_wl *wl, u16 chanspec);
+
+/* phy_ac.c's, for phy_ac_cal.c */
+int b67_phy_ac_poll(struct b67_wl *wl, u16 reg, u16 mask, u16 val);
+void b67_phy_ac_mac_check(struct b67_wl *wl);
+void b67_phy_ac_reset_cca(struct b67_wl *wl);
+void b67_phy_ac_rewrite(struct b67_wl *wl, u16 reg);
+void b67_radio_ac_rewrite(struct b67_wl *wl, u16 reg);
+void b67_phy_ac_write_list(struct b67_wl *wl, u16 co, const u16 (*list)[2],
+			   unsigned int n);
+void b67_phy_ac_rewrite_list(struct b67_wl *wl, u16 co, const u16 *regs,
+			     unsigned int n);
+void b67_radio_ac_rewrite_list(struct b67_wl *wl, u16 co, const u16 *regs,
+			       unsigned int n);
+void b67_phy_ac_carrier_search(struct b67_wl *wl, bool on);
+int b67_phy_ac_rfseq(struct b67_wl *wl, u16 trigger);
+void b67_phy_ac_override_clear(struct b67_wl *wl);
+void b67_phy_ac_override_set(struct b67_wl *wl);
+void b67_phy_ac_06ba_pulse(struct b67_wl *wl);
+
+/* A TX gain: table 0x07's words of an RF core, and its multiplier */
+struct b67_phy_ac_gain {
+	u16 rf[3];
+	u16 bbmult;
+};
+
+/* phy_ac_cal.c */
+void b67_phy_ac_txgain_load(struct b67_wl *wl, unsigned int core, u16 index);
+void b67_phy_ac_txgain_set(struct b67_wl *wl, unsigned int core, u16 index,
+			   const struct b67_phy_ac_gain *gain);
+u16 b67_phy_ac_txgain_nominal(u16 chanspec);
+void b67_phy_ac_idle_tssi(struct b67_wl *wl);
+int b67_phy_ac_calibrate(struct b67_wl *wl);
 
 #endif /* B67_PHY_AC_H_ */

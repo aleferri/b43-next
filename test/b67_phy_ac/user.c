@@ -7,9 +7,10 @@
  * their order. A read the oracle has no more values for returns the last
  * value written there, or 0.
  *
- *   b67-phy-ac ORACLE init|switch CHANSPEC PREV > out.txt
+ *   b67-phy-ac ORACLE init|switch|cal CHANSPEC PREV > out.txt
  *
- * PREV is the chanspec programmed before, 0 for none.
+ * PREV is the chanspec programmed before, 0 for none; a calibration is of
+ * CHANSPEC, programmed.
  */
 #include <errno.h>
 #include <stdarg.h>
@@ -171,14 +172,19 @@ int main(int argc, char **argv)
 
 	if (argc != 5 || sscanf(argv[3], "%x", &cs) != 1 ||
 	    sscanf(argv[4], "%x", &prev) != 1) {
-		fprintf(stderr, "usage: %s ORACLE init|switch CHANSPEC PREV\n",
+		fprintf(stderr,
+			"usage: %s ORACLE init|init-radar|switch|cal CHANSPEC PREV\n",
 			argv[0]);
 		return 2;
 	}
 	load(argv[1]);
 	h_setup();
 	if (!strcmp(argv[2], "init"))
-		err = h_init(cs, prev);
+		err = h_init(cs, prev, 0);
+	else if (!strcmp(argv[2], "init-radar"))
+		err = h_init(cs, prev, 1);
+	else if (!strcmp(argv[2], "cal"))
+		err = h_cal(cs, prev);
 	else
 		err = h_switch(cs, prev);
 	if (err)
