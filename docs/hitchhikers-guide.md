@@ -381,7 +381,10 @@ run.
 Capture two bring-ups: the first attach after loading the driver
 (cold), and a down and up with the driver still loaded (hot). Comparing
 the two shows which initialisation steps run every time and which reuse
-earlier results.
+earlier results. Some chip state survives a reboot and a reload of the
+driver, such as the BCM4331's chip control in ChipCommon, so a cold
+attach after a reboot can differ from one after power-on. Write down
+whether the board was power-cycled before it.
 
 The capture tools check for dropped records. Save their report with the
 run. If a drop falls in the part you need, capture that part again, and
@@ -1222,10 +1225,24 @@ family's todo.
   point under hostapd a station associates with it.
 - Transmission and reception work at 802.11g rates, with traffic
   passing in both directions and no errors in the log.
+- As an access point, iperf3 runs in each direction for at least an
+  hour with no TX stall (`Out of order TX status report`) and no
+  controller restart (`Controller RESET`) in the log. Faults in the TX
+  status path, such as the one fixed in
+  [#124](https://github.com/aleferri/b43-next/pull/124), show only under
+  sustained load; once the chip sends A-MPDUs (step 8), repeat the run
+  with small ones.
 
 Measure throughput with TCP. With the figure, write down the board,
 the band and channel width, the client, the commit of b43-next you
-tested and what else was running.
+tested and what else was running. The figures vary a lot with the
+distance, the interference and the client, so compare two runs only
+under the same conditions. The download is usually below the upload:
+the client's firmware builds the upload's aggregates, while b43-next
+sends each frame from the host and by default does not beamform
+(`txbf`, AC-PHY only). The
+[b43-next build kit](https://github.com/egc112/Broadcom/tree/main/b43-next-build-kit#testing-the-wi-fi-throughput)
+describes how to measure it and what to expect.
 
 ### The calibration statistics
 
