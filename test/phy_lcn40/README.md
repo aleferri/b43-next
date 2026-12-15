@@ -35,11 +35,11 @@ op before its first MAC enable, after its calibrations: #3395-#38599. b43
 runs the PHY calls of its core in its order, as `../phy_lcn` does in flow
 `full`, on channel 1, the one wl writes to the SHM before its init (#3393).
 
-On 2026-12-04, `--min-block 8 --gap-tol 2`:
+On 2026-12-15, `--min-block 8 --gap-tol 2`:
 
 | capture | raw | PHY+radio |
 |---|---|---|
-| attach | 27153/35252 = 77.03% | 29857/29949 = 99.69% |
+| attach | 30615/32535 = 94.10% | 29857/29949 = 99.69% |
 
 The 46 values that differ are the rates' offsets, see below.
 

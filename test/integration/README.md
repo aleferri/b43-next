@@ -195,11 +195,13 @@ firmware names (`fw_from_capture --rev 33`). What differs from the CQ57:
   (its first word at WORD of ChipCommon's SROM window);
 - `B43_SCAN=CH,...`, a station's software scan as mac80211 makes it.
 
-On 2026-12-02, `--min-block 8 --gap-tol 2`: the attach `raw` 40413/50901 =
-79.40%, PHY+radio+MAC 28827/30546 = 94.37%; the switch PHY+radio+MAC
-2010/2028 = 99.11%, no op missing or too many. The values that differ are
+On 2026-12-15, `--min-block 8 --gap-tol 2`: the attach `raw` 42010/53073 =
+79.16%, PHY+radio+MAC 28827/30546 = 94.37%; the switch PHY+radio+MAC
+1972/2066 = 95.45%, no op missing or too many. The values that differ are
 MACCTL's configuration and PHY reads the oracle serves out of the PHY's
-order: `../phy_lcn40` scores the PHY's. The PHY PLL's request is wl's, in
+order: `../phy_lcn40` scores the PHY's. In the switch they are 47: 38 are
+the rates' offsets of `../phy_lcn40`, 7 MACCTL and clk_ctl_st (0x1e0), 2
+reads of 0x4b0. The PHY PLL's request is wl's, in
 psm_corectlsts (0x4f0) after every core reset and taken back before the
 core's disable, with none in clk_ctl_st.
 
