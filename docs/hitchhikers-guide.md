@@ -1503,6 +1503,13 @@ and the chip's ROM is dumped to place the program counters of a trace.
 The D11 ucode is disassembled, and it is run in the interpreter of
 step 4.
 
+The open ucode ([#18](https://github.com/aleferri/b43-next/issues/18),
+[flatstik/b43-open-ucode](https://github.com/flatstik/b43-open-ucode))
+is written clean-room, from what the host and the air see: the virtual
+chip and register traces, never an instruction listing. Work that used
+a disassembly of the vendor's ucode, such as a patched logging image,
+cannot be contributed to it. Its README gives the rules.
+
 b43-next inherited code from upstream b43. List code that has not been
 compared with a capture as *Not reviewed* in the family's todo.
 
@@ -2259,4 +2266,7 @@ Outside:
   `drivers/net/wireless/broadcom/brcm80211/brcmsmac/`;
 - [OpenFWWF](https://github.com/fullstory/openfwwf): a free ucode for
   an early core revision, from which `cond.py` takes the names of the
-  external conditions.
+  external conditions;
+- [flatstik/b43-open-ucode](https://github.com/flatstik/b43-open-ucode):
+  the clean-room open ucode for core revisions 42 and 30
+  ([Sources and scope](#sources-and-scope-of-the-comparison)).
