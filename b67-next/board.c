@@ -3,12 +3,18 @@
  * The board's data, from the firmware file b67/<board>.txt: the stock
  * NVRAM's key=value entries, one a line or NUL-terminated as in the stock
  * firmware's own file (the RAX50v2's /etc/wlan/nvram/RAX50v2.nvm), <board>
- * the first compatible of the device tree's root with '/' as '-'. The
- * WLAN's slice is sb/0/, the only one the BCA host maps. Without the file,
- * or for a key it lacks, the defaults: the values of the board b67 was
- * traced on.
+ * the first compatible of the device tree's root with '/' as '-'. A core's
+ * slice is sb/<its bus>/: sb/0/ of WLAN0, 2.4 GHz, sb/1/ of WLAN1, 5 GHz.
+ * Without the file, or for a key it lacks, the defaults: the values of the
+ * board b67 was traced on.
+ *
+ * The values are wl's (17.10.188, the RAX50v2's) under its locale ALL, as
+ * pmap's map of the NVRAM has them in the virtual RAX50v2 (b43-tools vchip),
+ * at 5 GHz on the RT-AX56U's WLAN1 capture with that board's sb/1/ there,
+ * each key alone and together. Of the TX power and the RX gains, of 20 MHz.
  */
 
+#include <linux/bitfield.h>
 #include <linux/device.h>
 #include <linux/firmware.h>
 #include <linux/kernel.h>
@@ -23,7 +29,23 @@
 #include "phy_ax.h"
 #include "tables_phy_ax.h"
 
-#define B67_NVRAM_PREFIX		"sb/0/"
+static_assert(B67_POWER_SHM_2958 ==
+	      sizeof_field(struct b67_phy_ax_chandata, shm_2958) / sizeof(u16));
+static_assert(B67_POWER_MCS ==
+	      2 * sizeof_field(struct b67_phy_ax_chandata, shmx_1878) / sizeof(u16));
+
+/* The file and the core's slice of it */
+struct b67_nvram {
+	const struct firmware *fw;
+	struct device *dev;
+	char prefix[8];
+	bool is_5g;
+};
+
+/* The 5 GHz subbands' names in the TX power's keys */
+static const char *const b67_subband_names[B67_SUBBANDS] = {
+	"l", "m", "h", "x1", "x2",
+};
 
 /* The end of the entry at @p: its newline or NUL, else @end */
 static const char *b67_nvram_end(const char *p, const char *end)
@@ -37,11 +59,11 @@ static const char *b67_nvram_end(const char *p, const char *end)
  * The first @n numbers of @key's comma list under the slice's prefix,
  * false if the file lacks the key or the list is shorter
  */
-static bool b67_nvram_list(const struct firmware *fw, const char *key,
+static bool b67_nvram_list(const struct b67_nvram *nv, const char *key,
 			   u32 *vals, unsigned int n)
 {
-	const char *p = (const char *)fw->data, *end = p + fw->size;
-	size_t plen = strlen(B67_NVRAM_PREFIX), klen = strlen(key);
+	const char *p = (const char *)nv->fw->data, *end = p + nv->fw->size;
+	size_t plen = strlen(nv->prefix), klen = strlen(key);
 	const char *nl, *v, *c;
 	char buf[16];
 	unsigned int i;
@@ -50,7 +72,7 @@ static bool b67_nvram_list(const struct firmware *fw, const char *key,
 	for (; p < end; p = nl + 1) {
 		nl = b67_nvram_end(p, end);
 		if ((size_t)(nl - p) <= plen + klen ||
-		    memcmp(p, B67_NVRAM_PREFIX, plen) ||
+		    memcmp(p, nv->prefix, plen) ||
 		    memcmp(p + plen, key, klen) || p[plen + klen] != '=')
 			continue;
 		v = p + plen + klen + 1;
@@ -71,22 +93,63 @@ static bool b67_nvram_list(const struct firmware *fw, const char *key,
 	return false;
 }
 
-static bool b67_nvram_u32(const struct firmware *fw, const char *key, u32 *val)
+static __printf(3, 4) bool b67_nvram_u32(const struct b67_nvram *nv,
+					 u32 *val, const char *fmt, ...)
 {
-	return b67_nvram_list(fw, key, val, 1);
+	char key[40];
+	va_list args;
+
+	va_start(args, fmt);
+	vsnprintf(key, sizeof(key), fmt, args);
+	va_end(args);
+	return b67_nvram_list(nv, key, val, 1);
+}
+
+static u8 b67_nibble(u32 v, unsigned int i)
+{
+	return v >> (4 * i) & 0xf;
+}
+
+/* The TX power's and the PAs' subband of a channel at 20 MHz */
+unsigned int b67_board_subband(u16 chanspec)
+{
+	unsigned int ch = FIELD_GET(B67_CHANSPEC_CHAN, chanspec);
+
+	if (b67_chanspec_2g(chanspec))
+		return 0;
+	return ch < 52 ? 0 : ch < 100 ? 1 : ch < 120 ? 2 : ch < 149 ? 3 : 4;
+}
+
+/* The RX gains' subband of a channel at 20 MHz */
+unsigned int b67_board_rx_subband(u16 chanspec)
+{
+	unsigned int ch = FIELD_GET(B67_CHANSPEC_CHAN, chanspec);
+
+	if (b67_chanspec_2g(chanspec))
+		return 0;
+	return ch < 100 ? 0 : ch < 132 ? 1 : 2;
+}
+
+/* AvVmid_cN's pair of a channel at 20 MHz */
+unsigned int b67_board_avvmid_pair(u16 chanspec)
+{
+	unsigned int ch = FIELD_GET(B67_CHANSPEC_CHAN, chanspec);
+
+	if (b67_chanspec_2g(chanspec))
+		return 0;
+	return ch < 52 ? 1 : ch < 100 ? 2 : ch < 149 ? 3 : 4;
 }
 
 /*
- * The cells of each state in the table of a 2.4 GHz init, the 5 GHz ones
- * too, as pmap's map of the RAX50v2's wl has them with swctrlmap4_cfg 3. A
- * core's cell is the state's fem3to0 nibble with its fem7to4 nibble above,
- * the low nibbles core 0's, the high ones core 1's.
+ * The cells of each state in PHY table 0x0a, of both bands, with
+ * swctrlmap4_cfg 3. A core's cell is the state's fem3to0 nibble with its
+ * fem7to4 nibble above, the low nibbles core 0's, the high ones core 1's.
  */
 static const struct {
 	const char *state;
 	u8 cells[8];
 	u8 n;
-} b67_fem_2g_states[] = {
+} b67_fem_states[] = {
 	{ "misc2g", { 0, 1, 4, 5, 8, 10, 12, 14 }, 8 },
 	{ "RX2g", { 2, 6 }, 2 },
 	{ "RXByp2g", { 3, 7 }, 2 },
@@ -97,52 +160,53 @@ static const struct {
 	{ "TX5g", { 25, 27, 29, 31 }, 4 },
 };
 
-static void b67_board_fem_2g(struct b67_board *b, const struct firmware *fw,
-			     struct device *dev)
+static void b67_board_fem(struct b67_board *b, const struct b67_nvram *nv)
 {
-	char key[40];
 	u32 lo, hi;
 	unsigned int i, j, c;
 
-	if (!b67_nvram_u32(fw, "swctrlmap4_cfg", &lo))
+	if (!b67_nvram_u32(nv, &lo, "swctrlmap4_cfg"))
 		return;
 	if (lo != 3) {
-		dev_warn(dev, "swctrlmap4_cfg %u, not 3: the defaults' FEM map\n",
+		dev_warn(nv->dev, "swctrlmap4_cfg %u, not 3: the defaults' FEM map\n",
 			 lo);
 		return;
 	}
-	for (i = 0; i < ARRAY_SIZE(b67_fem_2g_states); i++) {
-		snprintf(key, sizeof(key), "swctrlmap4_%s_fem3to0",
-			 b67_fem_2g_states[i].state);
-		if (!b67_nvram_u32(fw, key, &lo))
-			continue;
-		snprintf(key, sizeof(key), "swctrlmap4_%s_fem7to4",
-			 b67_fem_2g_states[i].state);
-		if (!b67_nvram_u32(fw, key, &hi))
+	for (i = 0; i < ARRAY_SIZE(b67_fem_states); i++) {
+		if (!b67_nvram_u32(nv, &lo, "swctrlmap4_%s_fem3to0",
+				   b67_fem_states[i].state) ||
+		    !b67_nvram_u32(nv, &hi, "swctrlmap4_%s_fem7to4",
+				   b67_fem_states[i].state))
 			continue;
 		for (c = 0; c < B67_PHY_AX_CORES; c++)
-			for (j = 0; j < b67_fem_2g_states[i].n; j++)
-				b->fem_2g[c][b67_fem_2g_states[i].cells[j]] =
+			for (j = 0; j < b67_fem_states[i].n; j++)
+				b->fem[c][b67_fem_states[i].cells[j]] =
 					(lo >> (4 * c) & 0xf) |
 					(hi >> (4 * c) & 0xf) << 4;
 	}
 }
 
 /*
- * PHY table 0x07's cell of each core's TSSI detector: AvVmid_cN's first
- * pair, the 2.4 GHz one, as (Vmid << 3) | Av (pmap's map of the RAX50v2's
- * wl: Av 3 to 7 and Vmid 0x25 to 0x71 each land there so)
+ * PHY table 0x07's cell of each core's TSSI detector: an AvVmid_cN pair,
+ * the 2.4 GHz one or that of the 5 GHz channel (b67_board_avvmid_pair()),
+ * as (Vmid << 3) | Av. Only with boardflags3 bit 30, as wl, which has a
+ * default of its own without it.
  */
-static void b67_board_avvmid(struct b67_board *b, const struct firmware *fw)
+static void b67_board_avvmid(struct b67_board *b, const struct b67_nvram *nv)
 {
+	u32 v[2 * B67_AVVMID_PAIRS], flags;
+	unsigned int c, i, first = nv->is_5g ? 1 : 0;
+	unsigned int last = nv->is_5g ? B67_AVVMID_PAIRS : 1;
 	char key[16];
-	u32 av_vmid[2];
-	unsigned int c;
 
+	if (!b67_nvram_u32(nv, &flags, "boardflags3") || !(flags & BIT(30)))
+		return;
 	for (c = 0; c < B67_PHY_AX_CORES; c++) {
 		snprintf(key, sizeof(key), "AvVmid_c%u", c);
-		if (b67_nvram_list(fw, key, av_vmid, 2))
-			b->avvmid_2g[c] = av_vmid[1] << 3 | (av_vmid[0] & 7);
+		if (!b67_nvram_list(nv, key, v, 2 * last))
+			continue;
+		for (i = first; i < last; i++)
+			b->avvmid[i][c] = v[2 * i + 1] << 3 | (v[2 * i] & 7);
 	}
 }
 
@@ -162,114 +226,68 @@ static u8 b67_est_power(const s16 *b, int i)
 }
 
 /*
- * PHY table 0x40 (core 0) and 0x60 (core 1) at 2.4 GHz: by cell, the
- * estimated power of 20 MHz OFDM (pa2gaN) in bits 7:0, of 40 MHz OFDM
- * (pa2g40aN) in 15:8, of CCK (pa2g20cckaN) in 23:16. All three or none.
+ * PHY table 0x40 (core 0) and 0x60 (core 1) of each subband: by cell, the
+ * estimated power of 20 MHz OFDM in bits 7:0, of 40 MHz OFDM in 15:8, of
+ * CCK (2.4 GHz) or 80 MHz OFDM (5 GHz) in 23:16: of pa2gaN, pa2g40aN and
+ * pa2g20cckaN, of pa5gaN, pa5g40aN and pa5g80aN's four values of the
+ * subband. All or none.
  */
-static void b67_board_est_2g(struct b67_board *b, const struct firmware *fw)
+static void b67_board_est(struct b67_board *b, const struct b67_nvram *nv)
 {
-	static const char *const keys[] = { "pa2ga", "pa2g40a", "pa2g20ccka" };
-	u32 v[4];
-	s16 pa[ARRAY_SIZE(keys)][4];
+	static const char *const keys[2][3] = {
+		{ "pa2ga", "pa2g40a", "pa2g20ccka" },
+		{ "pa5ga", "pa5g40a", "pa5g80a" },
+	};
+	unsigned int n = nv->is_5g ? B67_SUBBANDS : 1;
+	u32 v[3][4 * B67_SUBBANDS];
+	unsigned int c, k, j, s;
 	char key[16];
-	unsigned int c, k, j;
+	s16 pa[3][4];
 	int i;
 
 	for (c = 0; c < B67_PHY_AX_CORES; c++) {
-		for (k = 0; k < ARRAY_SIZE(keys); k++) {
-			snprintf(key, sizeof(key), "%s%u", keys[k], c);
-			if (!b67_nvram_list(fw, key, v, 4))
+		for (k = 0; k < 3; k++) {
+			snprintf(key, sizeof(key), "%s%u", keys[nv->is_5g][k], c);
+			if (!b67_nvram_list(nv, key, v[k], 4 * n))
 				return;
-			for (j = 0; j < 4; j++)
-				pa[k][j] = (s16)v[j];
 		}
-		for (i = 0; i < B67_EST_CELLS; i++)
-			b->est_2g[c][i] = b67_est_power(pa[0], i) |
-					  b67_est_power(pa[1], i) << 8 |
-					  b67_est_power(pa[2], i) << 16;
+		for (s = 0; s < n; s++) {
+			for (k = 0; k < 3; k++)
+				for (j = 0; j < 4; j++)
+					pa[k][j] = (s16)v[k][4 * s + j];
+			for (i = 0; i < B67_EST_CELLS; i++)
+				b->est[s][c][i] = b67_est_power(pa[0], i) |
+						  b67_est_power(pa[1], i) << 8 |
+						  b67_est_power(pa[2], i) << 16;
+		}
 	}
-	b->est_2g_valid = true;
+	b->est_valid = true;
 }
-
-static u8 b67_nibble(u32 v, unsigned int i)
-{
-	return v >> (4 * i) & 0xf;
-}
-
-enum {
-	B67_PO_MAXP0, B67_PO_MAXP1, B67_PO_MCS, B67_PO_QAM1024, B67_PO_OFDM_LR,
-	B67_PO_OFDM_HR, B67_PO_CCK, B67_PO_EXP8, B67_PO_KEYS = B67_PO_EXP8 + 4,
-};
-
-static_assert(B67_POWER_SHM_2958 ==
-	      sizeof_field(struct b67_phy_ax_chandata, shm_2958) / sizeof(u16));
-static_assert(B67_POWER_MCS ==
-	      2 * sizeof_field(struct b67_phy_ax_chandata, shmx_1878) / sizeof(u16));
-
-static const char *const b67_po_keys[B67_PO_KEYS] = {
-	"maxp2ga0", "maxp2ga1", "mcsbw202gpo", "mcs1024qam2gpo",
-	"ofdmlrbw202gpo", "dot11agofdmhrbw202gpo", "cckbw202gpo",
-	"mcs8poexp", "mcs9poexp", "mcs10poexp", "mcs11poexp",
-};
 
 /*
- * The 2.4 GHz channel set's TX power from the board's limits, as the
- * RAX50v2's wl has it under its locale ALL: pmap's map of its NVRAM, each
- * key alone and together, both cores' maxp apart (82 states, every output
- * exact). Each rate's offset po, in 0.5 dB, is below maxp: 2 po in 0.25 dB,
- * less what of maxp is over 120 at both cores; a response word's in steps
- * of 0.5 dB. The bytes of MCS are those of mcsbw202gpo's nibbles 0, 0, 0,
- * then 1 to 7, then mcs1024qam2gpo's 0 and 1, MCS 1 and 2 with
- * ofdmlrbw202gpo's nibble 2 more, MCS 8 to 11 with 16 more by bit 0 of
- * mcsNpoexp. The target of a core is its maxp up to 120, and to its
+ * The channel set's TX power from maxp of each core and the offsets po of
+ * the rates, in 0.5 dB, as nibbles: 2 po in 0.25 dB below maxp, less what of
+ * maxp is over 120 at both cores; a response word's in steps of 0.5 dB, CCK
+ * at 5 GHz 0x7e. The target of a core is its maxp up to 120, and to its
  * greater core's maxp less the least offset if over the other's; P 0x0646
  * has it less 6. Three SHM words of each of MCS 2 to 11 have what core 1's
  * target is over core 0's, less 6, and the high byte of the second that
- * more the MCS's byte. All keys or none; a nibble 2 of ofdmlrbw202gpo of 8
- * or more is signed to wl, which then raises the targets: not taken.
+ * more the MCS's byte. The beacon's word has the band's lowest rate's byte
+ * twice (inferred: the guest writes none; the tables' have it so).
  */
-static void b67_board_power_2g(struct b67_board *b, const struct firmware *fw,
-			       struct device *dev)
+static void b67_board_power_of(struct b67_board_power *p, const u32 *v_maxp,
+			       const u8 *mcs, const u8 *legacy, bool is_5g)
 {
-	struct b67_board_power *p = &b->power_2g;
-	u8 mcs[B67_POWER_MCS], legacy[B67_POWER_LEGACY];
-	u32 v[B67_PO_KEYS];
 	int maxp[B67_PHY_AX_CORES], t[B67_PHY_AX_CORES];
 	int lo, hi, least = INT_MAX, over, top, d, dd;
-	unsigned int i;
+	unsigned int i, first = is_5g ? B67_POWER_OFDM_6 : 0;
 
-	for (i = 0; i < B67_PO_KEYS; i++)
-		if (!b67_nvram_u32(fw, b67_po_keys[i], &v[i]))
-			return;
-	if (b67_nibble(v[B67_PO_OFDM_LR], 2) >= 8) {
-		dev_warn(dev, "ofdmlrbw202gpo 0x%x: the defaults' TX power\n",
-			 v[B67_PO_OFDM_LR]);
-		return;
-	}
-
-	mcs[0] = b67_nibble(v[B67_PO_MCS], 0);
-	mcs[1] = mcs[0] + b67_nibble(v[B67_PO_OFDM_LR], 2);
-	mcs[2] = mcs[1];
-	for (i = 3; i < 10; i++)
-		mcs[i] = b67_nibble(v[B67_PO_MCS], i - 2);
-	for (i = 10; i < B67_POWER_MCS; i++)
-		mcs[i] = b67_nibble(v[B67_PO_QAM1024], i - 10);
-	for (i = 8; i < B67_POWER_MCS; i++)
-		mcs[i] += 16 * (v[B67_PO_EXP8 + i - 8] & 1);
-	for (i = 0; i < 4; i++) {
-		legacy[B67_POWER_CCK_1 + i] = b67_nibble(v[B67_PO_CCK], i);
-		legacy[B67_POWER_OFDM_6 + i] =
-			b67_nibble(v[B67_PO_OFDM_LR], i / 2);
-		legacy[B67_POWER_OFDM_6 + 4 + i] =
-			b67_nibble(v[B67_PO_OFDM_HR], i);
-	}
 	for (i = 0; i < B67_POWER_MCS; i++)
 		least = min_t(int, least, mcs[i]);
-	for (i = 0; i < B67_POWER_LEGACY; i++)
+	for (i = first; i < B67_POWER_LEGACY; i++)
 		least = min_t(int, least, legacy[i]);
-
 	for (i = 0; i < B67_PHY_AX_CORES; i++)
-		maxp[i] = min_t(u32, v[B67_PO_MAXP0 + i], 0xff);
+		maxp[i] = min_t(u32, v_maxp[i], 0xff);
 	lo = min(maxp[0], maxp[1]);
 	hi = max(maxp[0], maxp[1]);
 	over = max(lo - 120, 0);
@@ -281,7 +299,10 @@ static void b67_board_power_2g(struct b67_board *b, const struct firmware *fw,
 	for (i = 0; i < B67_POWER_MCS; i++)
 		p->mcs[i] = max(2 * mcs[i] - over, 0);
 	for (i = 0; i < B67_POWER_LEGACY; i++)
-		p->legacy[i] = max(2 * legacy[i] - 2 * (over / 2), 0);
+		p->legacy[i] = i < first ? 0x7e :
+			       max(2 * legacy[i] - 2 * (over / 2), 0);
+	p->shm_0190 = p->legacy[is_5g ? B67_POWER_OFDM_6 : B67_POWER_CCK_1] *
+		      0x0101;
 	d = max(t[1] - t[0], 0);
 	dd = max(d - 6, 0);
 	memset(p->shm_2958, 0, sizeof(p->shm_2958));
@@ -290,7 +311,93 @@ static void b67_board_power_2g(struct b67_board *b, const struct firmware *fw,
 		p->shm_2958[3 * i + 1] =
 			dd | min(max(p->mcs[i + 2] + d - 6, 0), 0xff) << 8;
 	}
-	b->power_2g_valid = true;
+}
+
+/*
+ * The offsets of MCS 0 to 11: an MCS nibbles' key's nibbles 0, 0, 0, then 1
+ * to 7, then those of a 1024-QAM key's nibbles 0 and 1, MCS 1 and 2 with
+ * @lr more, MCS 8 to 11 with 16 more by bit @exp of mcsNpoexp. False of a
+ * key it lacks, or of @lr of 8 or more, which wl takes as signed, raising
+ * the targets: not taken.
+ */
+static bool b67_board_mcs_po(const struct b67_nvram *nv, u8 *mcs, u32 v,
+			     u32 qam1024, u8 lr, unsigned int exp)
+{
+	unsigned int i;
+	u32 poexp;
+
+	if (lr >= 8) {
+		dev_warn(nv->dev, "MCS 1 and 2 offset %u: the defaults' TX power\n",
+			 lr);
+		return false;
+	}
+	mcs[0] = b67_nibble(v, 0);
+	mcs[1] = mcs[0] + lr;
+	mcs[2] = mcs[1];
+	for (i = 3; i < 10; i++)
+		mcs[i] = b67_nibble(v, i - 2);
+	for (i = 10; i < B67_POWER_MCS; i++)
+		mcs[i] = b67_nibble(qam1024, i - 10);
+	for (i = 8; i < B67_POWER_MCS; i++) {
+		if (!b67_nvram_u32(nv, &poexp, "mcs%upoexp", i))
+			return false;
+		mcs[i] += 16 * (poexp >> exp & 1);
+	}
+	return true;
+}
+
+/*
+ * At 2.4 GHz: maxp2gaN, the MCS of mcsbw202gpo and mcs1024qam2gpo with
+ * ofdmlrbw202gpo's nibble 2 (bit 0 of mcsNpoexp), CCK of cckbw202gpo's
+ * nibbles, OFDM 6 to 18 Mbit/s of ofdmlrbw202gpo's 0, 0, 1, 1, 24 to 54 of
+ * dot11agofdmhrbw202gpo's. At 5 GHz, of each subband s: maxp5gbsaN, the MCS
+ * of mcsbw205gXpo and mcs1024qam5gXpo with mcslr5gXpo's nibble 0 (bit 1 +
+ * s), OFDM 6 to 54 Mbit/s of MCS 0, 0, 1, 2, 3, 4, 5, 6. All keys or none.
+ */
+static void b67_board_power(struct b67_board *b, const struct b67_nvram *nv)
+{
+	u8 mcs[B67_POWER_MCS], legacy[B67_POWER_LEGACY];
+	static const u8 ofdm_mcs[8] = { 0, 0, 1, 2, 3, 4, 5, 6 };
+	u32 maxp[B67_PHY_AX_CORES], v, q, lr, hr, cck;
+	unsigned int s, i, c;
+	const char *x;
+
+	if (!nv->is_5g) {
+		for (c = 0; c < B67_PHY_AX_CORES; c++)
+			if (!b67_nvram_u32(nv, &maxp[c], "maxp2ga%u", c))
+				return;
+		if (!b67_nvram_u32(nv, &v, "mcsbw202gpo") ||
+		    !b67_nvram_u32(nv, &q, "mcs1024qam2gpo") ||
+		    !b67_nvram_u32(nv, &lr, "ofdmlrbw202gpo") ||
+		    !b67_nvram_u32(nv, &hr, "dot11agofdmhrbw202gpo") ||
+		    !b67_nvram_u32(nv, &cck, "cckbw202gpo") ||
+		    !b67_board_mcs_po(nv, mcs, v, q, b67_nibble(lr, 2), 0))
+			return;
+		for (i = 0; i < 4; i++) {
+			legacy[B67_POWER_CCK_1 + i] = b67_nibble(cck, i);
+			legacy[B67_POWER_OFDM_6 + i] = b67_nibble(lr, i / 2);
+			legacy[B67_POWER_OFDM_6 + 4 + i] = b67_nibble(hr, i);
+		}
+		b67_board_power_of(&b->power[0], maxp, mcs, legacy, false);
+		b->power_valid = true;
+		return;
+	}
+	for (s = 0; s < B67_SUBBANDS; s++) {
+		x = b67_subband_names[s];
+		for (c = 0; c < B67_PHY_AX_CORES; c++)
+			if (!b67_nvram_u32(nv, &maxp[c], "maxp5gb%ua%u", s, c))
+				return;
+		if (!b67_nvram_u32(nv, &v, "mcsbw205g%spo", x) ||
+		    !b67_nvram_u32(nv, &q, "mcs1024qam5g%spo", x) ||
+		    !b67_nvram_u32(nv, &lr, "mcslr5g%spo", x) ||
+		    !b67_board_mcs_po(nv, mcs, v, q, b67_nibble(lr, 0), 1 + s))
+			return;
+		memset(legacy, 0, sizeof(legacy));
+		for (i = 0; i < ARRAY_SIZE(ofdm_mcs); i++)
+			legacy[B67_POWER_OFDM_6 + i] = mcs[ofdm_mcs[i]];
+		b67_board_power_of(&b->power[s], maxp, mcs, legacy, true);
+	}
+	b->power_valid = true;
 }
 
 /*
@@ -330,109 +437,195 @@ static void b67_rxgain_clip(int g, u16 b, u16 *code)
 }
 
 /*
- * Of each cell of PHY table 0x46 after the first: its gain through the
- * eLNA, and the greatest 2 trisoa + (1 - trelnabypa) eLNA gain at which it
- * takes the bypass path (bit 0), of trisoa 2 dB more and 8 dB above
+ * Of each band: the initial and the clip gains in dB over the eLNA's; of
+ * each cell of PHY table 0x46 after the first, its gain through the eLNA,
+ * and the greatest 2 trisoa + (1 - trelnabypa) eLNA gain at which it takes
+ * the bypass path (bit 0), of trisoa 2 dB more and 8 dB above; P 0x06ee
+ * bits 3:2 from 0 or 1 by one at each of two such values; the highest
+ * trelnabypa mapped
  */
-static const s8 b67_rxgain_ladder[B67_RXGAIN_LADDER][2] = {
-	{ 0, 0 },
-	{ 40, -128 }, { 33, -8 }, { 26, 0 }, { 22, 8 }, { 18, 20 },
-	{ 12, 26 }, { 9, 34 }, { 5, 48 }, { -2, 127 }, { -8, 127 },
+static const struct {
+	u8 init;
+	u8 clip[B67_RXGAIN_CLIPS];
+	s8 ladder[B67_RXGAIN_LADDER][2];
+	u8 p06ee;
+	u8 p06ee_steps[2];
+	u8 bypass_max;
+} b67_rxgain_bands[2] = {
+	{
+		46, { 44, 29, 31, 26 },
+		{ { 0, 0 }, { 40, -128 }, { 33, -8 }, { 26, 0 }, { 22, 8 },
+		  { 18, 20 }, { 12, 26 }, { 9, 34 }, { 5, 48 }, { -2, 127 },
+		  { -8, 127 } },
+		0, { 32, 48 }, 2,
+	}, {
+		42, { 40, 25, 27, 22 },
+		{ { 0, 0 }, { 41, -128 }, { 36, -128 }, { 29, -128 },
+		  { 24, -128 }, { 22, -4 }, { 18, 10 }, { 11, 24 }, { 4, 36 },
+		  { -2, 127 }, { -6, 127 } },
+		1, { 32, 255 }, 1,
+	},
 };
 
 /*
- * The 2.4 GHz RX gains of each core from rxgains2gelnagainaN, trisoaN and
- * trelnabypaN, as the RAX50v2's wl sets them at 20 MHz: pmap's map of its
- * NVRAM, the three of each core over their ranges and together (373
- * states), exact in all 125 of eLNA 2 to 4 and bypass up to 2, the
- * RT-AX56U's NVRAM among them; outside, the defaults'. The eLNA's gain G is
- * 2 elna + 6 dB. The initial gain of 46 - G dB is bits 4:2, 15:12 and 19:18
- * of a table 0x46 code (b67_rxgain_code(), 0xf in 11:8, at most 2 in
- * 19:18); P 0x06dd has the last two in 6:4 and 13:12, LNA1 2 in 3:1. The
- * clip gains are 44, 29, 31 + 2 trisoa and 26 dB less G. P 0x06f9's TR loss
- * is trisoa + 4. From a 2 trisoa + (1 - trelnabypa) G of 32 and of 48, P
- * 0x06ee bits 3:2 are 1 and 2.
+ * The RX gains of each core of a subband from its eLNA gain, TR isolation
+ * and bypass: rxgains2g{elnagaina,trisoa,trelnabypa}N, at 5 GHz
+ * rxgains5g{,m,h}... of 36 to 64, 100 to 128 and 132 to 165. Exact in the
+ * 125 states of eLNA 2 to 4 and bypass up to 2 at 2.4 GHz, the RT-AX56U's
+ * NVRAM among them, in the 128 of eLNA 2 to 4 and bypass up to 1 at 5 GHz,
+ * of all three subbands; outside, the defaults'. The eLNA's gain G is 2
+ * elna + 6 dB. The initial gain of b67_rxgain_bands' less G is bits 4:2,
+ * 15:12 and 19:18 of a table 0x46 code (b67_rxgain_code(), 0xf in 11:8, at
+ * most 2 in 19:18); P 0x06dd has the last two in 6:4 and 13:12, LNA1 2 in
+ * 3:1, but for 2 and 0 the first pass 1 and 1. The clip gains are its
+ * clip's, of the third 2 trisoa more, less G. P 0x06f9's TR loss is
+ * trisoa + 4.
  */
-static void b67_board_rxgain_2g(struct b67_board *b, const struct firmware *fw,
-				struct device *dev)
+static void b67_board_rxgain(struct b67_board *b, const struct b67_nvram *nv)
 {
-	static const u8 clip_db[B67_RXGAIN_CLIPS] = { 44, 29, 31, 26 };
 	static const u16 clip_b[B67_RXGAIN_CLIPS] = { 0x4, 0x4, 0x8, 0x4 };
-	static const char *const keys[] = {
-		"rxgains2gelnagaina", "rxgains2gtrisoa", "rxgains2gtrelnabypa",
-	};
-	u32 v[B67_PHY_AX_CORES][ARRAY_SIZE(keys)];
-	struct b67_board_rxgain *rg;
+	static const char *const keys[] = { "elnagaina", "trisoa", "trelnabypa" };
+	static const char *const subs[B67_RX_SUBBANDS] = { "", "m", "h" };
+	const typeof(b67_rxgain_bands[0]) *band = &b67_rxgain_bands[nv->is_5g];
+	unsigned int n = nv->is_5g ? B67_RX_SUBBANDS : 1;
+	u32 v[B67_RX_SUBBANDS][B67_PHY_AX_CORES][ARRAY_SIZE(keys)];
 	int g, tr, init, z, l, x, path, k;
-	unsigned int c, i;
-	char key[32];
+	struct b67_board_rxgain *rg;
+	unsigned int s, c, i;
+	bool ok;
 
-	for (c = 0; c < B67_PHY_AX_CORES; c++) {
-		for (i = 0; i < ARRAY_SIZE(keys); i++) {
-			snprintf(key, sizeof(key), "%s%u", keys[i], c);
-			if (!b67_nvram_u32(fw, key, &v[c][i]))
+	for (s = 0; s < n; s++) {
+		for (c = 0; c < B67_PHY_AX_CORES; c++) {
+			for (i = 0; i < ARRAY_SIZE(keys); i++) {
+				if (nv->is_5g)
+					ok = b67_nvram_u32(nv, &v[s][c][i],
+							   "rxgains5g%s%s%u",
+							   subs[s], keys[i], c);
+				else
+					ok = b67_nvram_u32(nv, &v[s][c][i],
+							   "rxgains2g%s%u",
+							   keys[i], c);
+				if (!ok)
+					return;
+			}
+			if (v[s][c][0] < 2 || v[s][c][0] > 4 ||
+			    v[s][c][1] > 15 || v[s][c][2] > band->bypass_max) {
+				dev_warn(nv->dev, "RX gains of core %u %u/%u/%u, unmapped: the defaults'\n",
+					 c, v[s][c][0], v[s][c][1], v[s][c][2]);
 				return;
-		}
-		if (v[c][0] < 2 || v[c][0] > 4 || v[c][1] > 15 || v[c][2] > 2) {
-			dev_warn(dev, "rxgains2g of core %u %u/%u/%u, unmapped: the defaults' RX gain\n",
-				 c, v[c][0], v[c][1], v[c][2]);
-			return;
+			}
 		}
 	}
 
-	for (c = 0; c < B67_PHY_AX_CORES; c++) {
-		rg = &b->rxgain_2g[c];
-		g = 2 * v[c][0] + 6;
-		tr = v[c][1];
-		rg->elna = g;
-		init = 46 - g;
-		z = min(init / 6, 4);
-		l = min((init - 6 * z) / 3, 3);
-		x = min((init - 6 * z - 3 * l) / 2, 2);
-		rg->init = x << 12 | l << 4 | 0x0004;
-		rg->t07_f6 = x;
-		rg->t07_f9 = l << 10 | (0x3d8 + z);
-		rg->ladder[0] = BIT(22) | x << 18 | l << 12 | 0xf << 8 |
-				(0x18 + z) << 2;
-		for (i = 0; i < B67_RXGAIN_CLIPS; i++)
-			b67_rxgain_clip(clip_db[i] + (i == 2 ? 2 * tr : 0) - g,
-					clip_b[i], rg->clip[i]);
-		rg->trloss = tr + 4;
-		path = 2 * tr + (1 - (int)v[c][2]) * g;
-		rg->bypass = path >= 48 ? 2 : path >= 32;
-		for (i = 1; i < B67_RXGAIN_LADDER; i++) {
-			k = b67_rxgain_ladder[i][0];
-			if (path <= b67_rxgain_ladder[i][1])
-				rg->ladder[i] = b67_rxgain_code(k + 8 + 2 * tr) | 1;
-			else
-				rg->ladder[i] = b67_rxgain_code(k);
-		}
-		if (!c) {
-			b->rxgain_2g_shm[0] = 0x03df | x << 10;
-			b->rxgain_2g_shm[1] = 0x009f | (x >> 1) << 6;
-			b->rxgain_2g_shm[2] = l;
+	for (s = 0; s < n; s++) {
+		for (c = 0; c < B67_PHY_AX_CORES; c++) {
+			rg = &b->rxgain[s][c];
+			g = 2 * v[s][c][0] + 6;
+			tr = v[s][c][1];
+			rg->elna = g;
+			init = band->init - g;
+			z = min(init / 6, 4);
+			l = min((init - 6 * z) / 3, 3);
+			x = min((init - 6 * z - 3 * l) / 2, 2);
+			for (i = 0; i < 2; i++) {
+				if (!i && !x && l == 2) {
+					rg->init[i] = 1 << 12 | 1 << 4 | 0x0004;
+					rg->t07_f6[i] = 1;
+					rg->t07_f9[i] = 1 << 10 | (0x3d8 + z);
+					continue;
+				}
+				rg->init[i] = x << 12 | l << 4 | 0x0004;
+				rg->t07_f6[i] = x;
+				rg->t07_f9[i] = l << 10 | (0x3d8 + z);
+			}
+			rg->ladder[0] = BIT(22) | x << 18 | l << 12 | 0xf << 8 |
+					(0x18 + z) << 2;
+			for (i = 0; i < B67_RXGAIN_CLIPS; i++)
+				b67_rxgain_clip(band->clip[i] +
+						(i == 2 ? 2 * tr : 0) - g,
+						clip_b[i], rg->clip[i]);
+			rg->trloss = tr + 4;
+			path = 2 * tr + (1 - (int)v[s][c][2]) * g;
+			rg->p06ee = 1 | (band->p06ee +
+					 (path >= band->p06ee_steps[0]) +
+					 (path >= band->p06ee_steps[1])) << 2;
+			for (i = 1; i < B67_RXGAIN_LADDER; i++) {
+				k = band->ladder[i][0];
+				if (path <= band->ladder[i][1])
+					rg->ladder[i] =
+						b67_rxgain_code(k + 8 + 2 * tr) | 1;
+				else
+					rg->ladder[i] = b67_rxgain_code(k);
+			}
+			if (!c) {
+				b->rxgain_shm[s][0] = 0x03df | x << 10;
+				b->rxgain_shm[s][1] = 0x009f | (x >> 1) << 6;
+				b->rxgain_shm[s][2] = l;
+			}
 		}
 	}
-	b->rxgain_2g_valid = true;
+	b->rxgain_valid = true;
+}
+
+/*
+ * PHY table 0x71's cells 0 to 9 of each 5 GHz subband s: of
+ * pdoffset20in80m5gbs cells 0, 7, 8 and 9, of pdoffset40in80m5gbs 1 and
+ * 6, of pdoffset20in40m5gbs 2 and 4; bits 4:0 of a value, signed, are core
+ * 0's byte, bits 9:5 core 1's. A missing key is 0, as to wl.
+ */
+static void b67_board_pdoffset(struct b67_board *b, const struct b67_nvram *nv)
+{
+	static const struct {
+		const char *key;
+		u8 cells[4];
+		u8 n;
+	} pd[] = {
+		{ "pdoffset20in80m5gb%u", { 0, 7, 8, 9 }, 4 },
+		{ "pdoffset40in80m5gb%u", { 1, 6 }, 2 },
+		{ "pdoffset20in40m5gb%u", { 2, 4 }, 2 },
+	};
+	unsigned int s, i, j;
+	u32 v, cell;
+
+	if (!nv->is_5g)
+		return;
+	memset(b->pdoffset, 0, sizeof(b->pdoffset));
+	for (s = 0; s < B67_SUBBANDS; s++) {
+		for (i = 0; i < ARRAY_SIZE(pd); i++) {
+			if (!b67_nvram_u32(nv, &v, pd[i].key, s))
+				continue;
+			cell = (u8)sign_extend32(v, 4) |
+			       (u8)sign_extend32(v >> 5, 4) << 8;
+			for (j = 0; j < pd[i].n; j++)
+				b->pdoffset[s][pd[i].cells[j]] = cell;
+		}
+	}
+	b->pdoffset_valid = true;
 }
 
 int b67_board_load(struct b67_wl *wl)
 {
 	struct b67_board *b = &wl->board;
-	struct device *dev = &wl->core->dev;
-	const struct firmware *fw;
+	struct b67_nvram nv = {
+		.dev = &wl->core->dev,
+		.is_5g = !b67_band_2g(wl),
+	};
 	const char *board;
 	char name[96], *s;
-	unsigned int c;
+	unsigned int c, i;
 	int err;
 
 	for (c = 0; c < B67_PHY_AX_CORES; c++) {
-		memcpy(b->fem_2g[c], b67_axtab_0x0a_2g, sizeof(b->fem_2g[c]));
-		b->avvmid_2g[c] = B67_AVVMID_DEFAULT;
+		memcpy(b->fem[c], nv.is_5g ? b67_axtab_0x0a_5g :
+					     b67_axtab_0x0a_2g,
+		       sizeof(b->fem[c]));
+		for (i = 0; i < B67_AVVMID_PAIRS; i++)
+			b->avvmid[i][c] = B67_AVVMID_DEFAULT;
 	}
-	b->est_2g_valid = false;
-	b->power_2g_valid = false;
-	b->rxgain_2g_valid = false;
+	b->est_valid = false;
+	b->power_valid = false;
+	b->rxgain_valid = false;
+	b->pdoffset_valid = false;
 
 	if (of_property_read_string(of_root, "compatible", &board))
 		return 0;
@@ -440,20 +633,22 @@ int b67_board_load(struct b67_wl *wl)
 	for (s = name + strlen("b67/"); *s; s++)
 		if (*s == '/')
 			*s = '-';
-	err = firmware_request_nowarn(&fw, name, dev);
+	err = firmware_request_nowarn(&nv.fw, name, nv.dev);
 	if (err == -ENOENT) {
-		dev_info_once(dev, "no %s: the defaults' board data\n", name);
+		dev_info_once(nv.dev, "no %s: the defaults' board data\n", name);
 		return 0;
 	}
 	if (err) {
-		dev_err(dev, "%s: request failed (%d)\n", name, err);
+		dev_err(nv.dev, "%s: request failed (%d)\n", name, err);
 		return err;
 	}
-	b67_board_fem_2g(b, fw, dev);
-	b67_board_avvmid(b, fw);
-	b67_board_est_2g(b, fw);
-	b67_board_power_2g(b, fw, dev);
-	b67_board_rxgain_2g(b, fw, dev);
-	release_firmware(fw);
+	snprintf(nv.prefix, sizeof(nv.prefix), "sb/%u/", wl->core->bus->num);
+	b67_board_fem(b, &nv);
+	b67_board_avvmid(b, &nv);
+	b67_board_est(b, &nv);
+	b67_board_power(b, &nv);
+	b67_board_rxgain(b, &nv);
+	b67_board_pdoffset(b, &nv);
+	release_firmware(nv.fw);
 	return 0;
 }

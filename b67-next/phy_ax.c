@@ -1805,10 +1805,7 @@ static const u32 b67_phy_ax_t148[] = {
 static void b67_phy_ax_band_tables(struct b67_wl *wl,
 				   const struct b67_phy_ax_tune *t)
 {
-	const u16 *t0a[] = {
-		t->is_5g ? b67_axtab_0x0a_5g : wl->board.fem_2g[0],
-		t->is_5g ? b67_axtab_0x0a_5g : wl->board.fem_2g[1],
-	};
+	const u16 *t0a[] = { wl->board.fem[0], wl->board.fem[1] };
 
 	if (t->is_5g)
 		fsleep(45);
@@ -2245,13 +2242,11 @@ static void b67_phy_ax_deltaphase_setup(struct b67_wl *wl,
 static void b67_phy_ax_0601_setup(struct b67_wl *wl,
 				  const struct b67_phy_ax_tune *t)
 {
-	const u16 *avvmid = wl->board.avvmid_2g;
-	static const u16 avvmid_5g[] = { B67_AVVMID_DEFAULT, B67_AVVMID_DEFAULT };
+	static const u16 wide[] = { B67_AVVMID_DEFAULT, B67_AVVMID_DEFAULT };
+	const u16 *avvmid = t->bw ? wide :
+		wl->board.avvmid[b67_board_avvmid_pair(t->cs->chanspec)];
 	unsigned int core;
 	u16 co;
-
-	if (t->is_5g)
-		avvmid = avvmid_5g;
 	b67_phy_ax_rewrite(wl, 0x0175);
 	b67_phy_read(wl, 0x0601);
 	b67_phy_write(wl, B67_PHY_AX_BOTH_CORES | 0x0601, 0x10c9);
@@ -2478,15 +2473,16 @@ static void b67_phy_ax_gainlimits(struct b67_wl *wl,
 }
 
 /*
- * The board's RX gain of a core (b67_board_rxgain_2g()), or NULL: at 2.4 GHz
- * of 20 MHz alone, where it is mapped
+ * The board's RX gain of a core of the chanspec's subband, or NULL: at 20 MHz
+ * alone, where it is mapped
  */
 static const struct b67_board_rxgain *
 b67_phy_ax_rxgain(const struct b67_wl *wl, const struct b67_phy_ax_tune *t,
 		  unsigned int core)
 {
-	return wl->board.rxgain_2g_valid && !t->is_5g && !t->bw ?
-	       &wl->board.rxgain_2g[core] : NULL;
+	return wl->board.rxgain_valid && !t->bw ?
+	       &wl->board.rxgain[b67_board_rx_subband(t->cs->chanspec)][core] :
+	       NULL;
 }
 
 static void b67_phy_ax_gaintbl_core_init(struct b67_wl *wl,
@@ -2640,7 +2636,7 @@ static void b67_phy_ax_tab15_peek(struct b67_wl *wl,
 	b67_axtab_peek(wl, 0x15, b67_phy_ax_tab15_offset(t, 0), 16, 1);
 }
 
-/* The initial gain: P 0x06dd, T 0x07's cells; of the tables, @first's */
+/* The initial gain: P 0x06dd, T 0x07's cells; @first: an init's first pass */
 static void b67_phy_ax_init_gain(struct b67_wl *wl,
 				 const struct b67_phy_ax_tune *t,
 				 unsigned int core, bool first, bool locked)
@@ -2654,9 +2650,9 @@ static void b67_phy_ax_init_gain(struct b67_wl *wl,
 	u16 f6 = first;
 
 	if (rg) {
-		code = rg->init;
-		f9 = rg->t07_f9;
-		f6 = rg->t07_f6;
+		code = rg->init[!first];
+		f9 = rg->t07_f9[!first];
+		f6 = rg->t07_f6[!first];
 	}
 	b67_phy_write(wl, 0x06dc + co, 0x07b8);
 	b67_phy_write(wl, 0x06dd + co, code);
@@ -2861,8 +2857,8 @@ static int b67_phy_ax_06dc_setup(struct b67_wl *wl,
 		b67_phy_ax_mod(wl, 0x06ee + co,
 			       t->is_5g ? up & 0x0003 : 0, 0x0002);
 		if (rg)
-			b67_phy_ax_mod(wl, 0x06ee + co, up & 0x000c,
-				       rg->bypass << 2);
+			b67_phy_ax_mod(wl, 0x06ee + co, up & 0x000f,
+				       rg->p06ee);
 		else
 			b67_phy_ax_mod(wl, 0x06ee + co,
 				       t->is_5g ? up & 0x0004 : 0, 0x0004);
@@ -2896,7 +2892,8 @@ static void b67_phy_ax_0324_setup(struct b67_wl *wl,
 	u16 m, i;
 
 	const u16 *shm = b67_phy_ax_rxgain(wl, t, 0) ?
-			 wl->board.rxgain_2g_shm : NULL;
+		wl->board.rxgain_shm[b67_board_rx_subband(t->cs->chanspec)] :
+		NULL;
 
 	b67_phy_ax_tab15_peek(wl, t);
 	b67_shm_write16(wl, B67_SHM_SHARED, 0x02f2, shm ? shm[0] :
@@ -4615,14 +4612,14 @@ static void b67_phy_ax_shm_rates_clear(struct b67_wl *wl,
 }
 
 /*
- * The board's channel set of a 2.4 GHz chanspec of 20 MHz, from its NVRAM
- * (b67_board_load()), or NULL: that of the chanspec's tables then
+ * The board's channel set of a chanspec of 20 MHz, its subband's from its
+ * NVRAM (b67_board_load()), or NULL: that of the chanspec's tables then
  */
 static const struct b67_board_power *
 b67_phy_ax_board(const struct b67_wl *wl, const struct b67_phy_ax_chanspec *cs)
 {
-	return wl->board.power_2g_valid && b67_chanspec_2g(cs->chanspec) &&
-	       !b67_chanspec_bw(cs->chanspec) ? &wl->board.power_2g : NULL;
+	return wl->board.power_valid && !b67_chanspec_bw(cs->chanspec) ?
+	       &wl->board.power[b67_board_subband(cs->chanspec)] : NULL;
 }
 
 /* The target of a core of the channel set, P 0x0646's */
@@ -4646,17 +4643,13 @@ static u16 b67_phy_ax_set_shmx(const struct b67_wl *wl,
 		    cs->data->shmx_1878[k];
 }
 
-/*
- * The beacon's word of the channel set: of the board, its CCK 1 Mbps byte
- * twice, as the tables' 0x0808 of b67's board is with CCK's response byte
- * 0x08 (inferred: the RAX50v2's wl in pmap's guest writes no beacon word)
- */
+/* The beacon's word of the channel set */
 static u16 b67_phy_ax_set_0190(const struct b67_wl *wl,
 			       const struct b67_phy_ax_chanspec *cs)
 {
 	const struct b67_board_power *bp = b67_phy_ax_board(wl, cs);
 
-	return bp ? bp->legacy[B67_POWER_CCK_1] * 0x0101 : cs->data->shm_0190;
+	return bp ? bp->shm_0190 : cs->data->shm_0190;
 }
 
 /*
@@ -5462,22 +5455,29 @@ static void b67_phy_ax_est_power(struct b67_wl *wl,
 				 const struct b67_phy_ax_tune *t)
 {
 	const struct b67_phy_ax_chandata *d = t->cs->data;
-	bool board = !t->is_5g && wl->board.est_2g_valid;
+	unsigned int s = b67_board_subband(t->cs->chanspec);
+	bool board = wl->board.est_valid && !t->bw;
+	const u32 *t71 = d->tab_71;
+	u32 pd[64] = { };
 
+	if (wl->board.pdoffset_valid && t->is_5g && !t->bw) {
+		memcpy(pd, wl->board.pdoffset[s], sizeof(wl->board.pdoffset[s]));
+		t71 = pd;
+	}
 	b67_phy_ax_gap(t, 34, 36, 30, 34);
 	b67_phy_ax_tbl_lock(wl);
 	b67_axtab_write_bulk_locked(wl, 0x40, 0x000, 32, 128,
-				    board ? wl->board.est_2g[0] : d->tab_40);
+				    board ? wl->board.est[s][0] : d->tab_40);
 	b67_phy_ax_gap(t, 278, 295, 259, 261);
 	b67_phy_ax_tbl_unlock(wl);
 	b67_phy_ax_gap(t, 26, 31, 25, 28);
 	b67_phy_ax_tbl_lock(wl);
 	b67_axtab_write_bulk_locked(wl, 0x60, 0x000, 32, 128,
-				    board ? wl->board.est_2g[1] : d->tab_60);
+				    board ? wl->board.est[s][1] : d->tab_60);
 	b67_phy_ax_gap(t, 290, 286, 259, 259);
 	b67_phy_ax_tbl_unlock(wl);
 	b67_phy_ax_tbl_lock(wl);
-	b67_axtab_write_bulk_locked(wl, 0x71, 0x000, 32, 64, d->tab_71);
+	b67_axtab_write_bulk_locked(wl, 0x71, 0x000, 32, ARRAY_SIZE(pd), t71);
 	b67_phy_ax_gap(t, 159, 146, 129, 130);
 	b67_phy_ax_tbl_unlock(wl);
 	b67_phy_read(wl, 0x0646);
