@@ -76,10 +76,11 @@ void h_setup(void)
 	h_wl->core = &h_core;
 }
 
-int h_init(u16 chanspec, u16 prev)
+int h_init(u16 chanspec, u16 prev, int radar)
 {
 	h_wl->chanspec = chanspec;
 	h_wl->ac.chanspec = prev;
+	h_wl->ac.radar = radar;
 	return b67_phy_ac_init_chanspec(h_wl, chanspec);
 }
 
@@ -88,6 +89,14 @@ int h_switch(u16 chanspec, u16 prev)
 	h_wl->chanspec = chanspec;
 	h_wl->ac.chanspec = prev;
 	return b67_phy_ac_switch_chanspec(h_wl, chanspec);
+}
+
+int h_cal(u16 chanspec, u16 prev)
+{
+	h_wl->chanspec = chanspec;
+	h_wl->ac.chanspec = chanspec;
+	h_wl->ac.txgain_index = b67_phy_ac_txgain_nominal(prev);
+	return b67_phy_ac_calibrate(h_wl);
 }
 
 /* main.c's, which the harness does not build */

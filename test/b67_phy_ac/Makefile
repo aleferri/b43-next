@@ -40,7 +40,7 @@ KFLAGS += $(if $(shell grep -s '^CONFIG_FUNCTION_TRACER=y' $(AUTOCONF)),-DCC_USI
 
 UFLAGS := -O2 -g -Wall -Werror -std=gnu11
 
-DRIVER := phy_common.c phy_ac.c tables_phy_ac.c
+DRIVER := phy_common.c phy_ac.c phy_ac_cal.c tables_phy_ac.c qmath.c
 OBJS := $(addprefix $(B)/,$(DRIVER:.c=.o)) $(B)/bus.o $(B)/kshim.o \
         $(B)/user.o
 
@@ -58,21 +58,44 @@ APS := ap-01:ap:d028:d024:$(SWEEP)/01-ch40-bw20:311da:3e7fd \
        ap-07:ap:e02a:d89f:$(SWEEP)/07-ch36-bw80:137a28:14503f \
        ap-08:ap:e09b:e02a:$(SWEEP)/08-ch149-bw80:16ee5c:17c475 \
        ap-09:ap:e03a:e09b:$(SWEEP)/09-ch52-bw80:1a8df7:1b641f \
-       ap-10:ap:e06a:e03a:$(SWEEP)/10-ch100-bw80:1fbf08:20952d \
-       ap-11:ap:e08a:e06a:$(SWEEP)/11-ch132-bw80:2552bf:2628e4 \
-       ap-12:ap:d024:e08a:$(SWEEP)/12-ch36-bw20:2b1fa1:2bf5d0 \
-       ap-13:ap:d028:d024:$(SWEEP)/13-ch40-bw20:2da432:2e7a61 \
-       ap-14:ap:d02c:d028:$(SWEEP)/14-ch44-bw20:3069aa:313fd9 \
-       ap-15:ap:d030:d02c:$(SWEEP)/15-ch48-bw20:330809:33de3c \
-       ap-16:ap:d090:d030:$(SWEEP)/16-ch144-bw20:35b09e:3686cf \
-       ap-17:ap:d095:d090:$(SWEEP)/17-ch149-bw20:3794af:386ad4 \
-       ap-dfs-01:ap:d038:d034:$(DFS)/01-ch56-bw20:56311:63944 \
-       ap-dfs-02:ap:d03c:d038:$(DFS)/02-ch60-bw20:a3210:b0843
+       ap-10:apr:e06a:e03a:$(SWEEP)/10-ch100-bw80:1fbf08:20952d \
+       ap-11:apr:e08a:e06a:$(SWEEP)/11-ch132-bw80:2552bf:2628e4 \
+       ap-12:apr:d024:e08a:$(SWEEP)/12-ch36-bw20:2b1fa1:2bf5d0 \
+       ap-13:apr:d028:d024:$(SWEEP)/13-ch40-bw20:2da432:2e7a61 \
+       ap-14:apr:d02c:d028:$(SWEEP)/14-ch44-bw20:3069aa:313fd9 \
+       ap-15:apr:d030:d02c:$(SWEEP)/15-ch48-bw20:330809:33de3c \
+       ap-16:apr:d090:d030:$(SWEEP)/16-ch144-bw20:35b09e:3686cf \
+       ap-17:apr:d095:d090:$(SWEEP)/17-ch149-bw20:3794af:386ad4 \
+       ap-dfs-01:apr:d038:d034:$(DFS)/01-ch56-bw20:56311:63944 \
+       ap-dfs-02:apr:d03c:d038:$(DFS)/02-ch60-bw20:a3210:b0843
+
+CALS := cal-36:cal:d024:d090:$(CAPTURE):de093:e8469 \
+	cal-40:cal:d028:d028:$(SWEEP)/01-ch40-bw20:40106:4b22e \
+	cal-44:cal:d02c:d02c:$(SWEEP)/02-ch44-bw20:6c19e:76b3e \
+	cal-36-40:cal:d826:d826:$(SWEEP)/03-ch36-bw40:94b56:9f66e \
+	cal-44-40:cal:d82e:d82e:$(SWEEP)/04-ch44-bw40:c0348:cad80 \
+	cal-149-40:cal:d897:d897:$(SWEEP)/05-ch149-bw40:ec811:f6ca7 \
+	cal-157-40:cal:d89f:d89f:$(SWEEP)/06-ch157-bw40:113791:11daa7 \
+	cal-36-80:cal:e02a:e02a:$(SWEEP)/07-ch36-bw80:146951:159ce2 \
+	cal-149-80:cal:e09b:e09b:$(SWEEP)/08-ch149-bw80:17dd84:18ffa1 \
+	cal-52-80:cal:e03a:e03a:$(SWEEP)/09-ch52-bw80:1cc0ba:1e0e05 \
+	cal-100-80:cal:e06a:e06a:$(SWEEP)/10-ch100-bw80:2234e5:23826e \
+	cal-132-80:cal:e08a:e08a:$(SWEEP)/11-ch132-bw80:27911c:28d1bb \
+	cal-36b:cal:d024:d024:$(SWEEP)/12-ch36-bw20:2c0ed7:2cb3cb \
+	cal-40b:cal:d028:d028:$(SWEEP)/13-ch40-bw20:2e9366:2f4622 \
+	cal-44b:cal:d02c:d02c:$(SWEEP)/14-ch44-bw20:3158dd:320279 \
+	cal-48:cal:d030:d030:$(SWEEP)/15-ch48-bw20:33f73b:34a0ef \
+	cal-149:cal:d095:d095:$(SWEEP)/17-ch149-bw20:3883db:3925d1 \
+	cal-56:cal:d038:d038:$(DFS)/01-ch56-bw20:7a48b:873b3
 
 # A segment: name, mode, chanspec, the one programmed before, capture, first
 # and last seq. An ap is the init of an up as an AP (capture_efw_ap.sh), from
 # its chanspec to the MAC's enable; the first up after the firmware's boot
-# (00 of each sweep) is not one.
+# (00 of each sweep) is not one. An apr is one after an up on a DFS
+# channel, with the radar detector armed. A cal is the calibration that follows an
+# up or the way back of a scan, from the TX power control's reads to the
+# MAC's enable, with the chanspec whose nominal TX gain it starts from: the
+# up's own, the way back's chanspec before it.
 SEGMENTS := up-36:init:d024:d024:$(CAPTURE):18426:258ed \
 	    sw-40:switch:d028:d024:$(CAPTURE):26519:2cf06 \
 	    sw-44:switch:d02c:d028:$(CAPTURE):2da75:34462 \
@@ -99,17 +122,18 @@ SEGMENTS := up-36:init:d024:d024:$(CAPTURE):18426:258ed \
 	    sw-140:switch:d08c:d088:$(CAPTURE):c8199:ceb86 \
 	    sw-144:switch:d090:d08c:$(CAPTURE):cf6a8:d6095 \
 	    ret-36:switch:d024:d090:$(CAPTURE):d6c38:dd62c \
-	    $(APS)
+	    $(APS) $(CALS)
 
 # Every capture a segment reads, decoded
 OPS := $(sort $(foreach s,$(SEGMENTS),$(B)/$(word 5,$(subst :, ,$(s))).ops))
 
-# The least score of an init (without the up's calibration), of a switch
-# and of an ap (also without the measured values of an AP that runs), in
-# percent of the capture's ops
-MIN_init := 89.6
+# The least score of a segment, in percent of the capture's ops: an ap's
+# misses are the values an AP that runs has measured, a switch's and a
+# cal's those the firmware derives from its own estimates
+MIN_init := 99.9
 MIN_switch := 99.9
-MIN_ap := 89.1
+MIN_ap := 99.3
+MIN_cal := 99.9
 
 .PHONY: check gen clean
 check: b67-phy-ac $(OPS)
@@ -119,14 +143,16 @@ check: b67-phy-ac $(OPS)
 	    python3 trace.py oracle $$ops $$6 $$7 $(B)/$$1.oracle && \
 	    python3 trace.py cut $$ops $$6 $$7 $(B)/$$1.want && \
 	    { ./b67-phy-ac $(B)/$$1.oracle \
-		$$([ $$2 = switch ] && echo switch || echo init) $$3 $$4 \
+		$$(case $$2 in ap) echo init;; apr) echo init-radar;; \
+		*) echo $$2;; esac) $$3 $$4 \
 		> $(B)/$$1.raw || true; } && \
 	    python3 trace.py ops $(B)/$$1.raw $(B)/$$1.ops && \
 	    python3 trace.py cut $(B)/$$1.ops 0 ffffffff $(B)/$$1.got && \
 	    printf '%-10s ' $$1 && \
 	    python3 trace.py score $(B)/$$1.want $(B)/$$1.got \
 		--min $$(case $$2 in init) echo $(MIN_init);; \
-			ap) echo $(MIN_ap);; *) echo $(MIN_switch);; esac) \
+			ap|apr) echo $(MIN_ap);; cal) echo $(MIN_cal);; \
+			*) echo $(MIN_switch);; esac) \
 		|| fail=1; \
 	done; exit $$fail
 
@@ -142,7 +168,7 @@ $(B)/%.ops: $(EFW)/%.txt.gz
 b67-phy-ac: $(OBJS)
 	gcc -no-pie -o $@ $(OBJS)
 
-$(B)/%.o: $(REPO)/b67-next/%.c | $(B)
+$(B)/%.o: $(REPO)/b67-next/%.c $(wildcard $(REPO)/b67-next/*.h) | $(B)
 	gcc $(KFLAGS) -c $< -o $@
 
 $(B)/bus.o: bus.c harness.h | $(B)

@@ -18,7 +18,9 @@ scan and the way back to 36 are aligned to it, and give each of its sites
 the value of each channel: a constant, or a field of the channel's row. The
 up is aligned to it too: the sites it has give the init's values where they
 differ from the switch's, its other blocks are the init's own steps. The
-up's calibration is left out (its results are measured).
+up's idle TSSI, phy_ac_cal.c's, is left out, and so are the TX gain words
+of a switch, which phy_ac.c takes from table 0x70
+(b67_phy_ac_txgain_load()): no row has them.
 
 The INITs are aligned to the reference and to the up. A chanspec that only
 they have (40 and 80 MHz) gets a row of their values. A value that is the
@@ -615,6 +617,19 @@ def bw_of(cs):
 BWS = (20, 40, 80)
 
 
+# The TX gain of a switch: the read of table 0x70's entry, its words of
+# table 0x07 and its multipliers of table 0x32
+TXGAIN_TABLE = 0x70
+TXGAIN_WORDS = {0x07: (0x100, 0x101, 0x102, 0x103, 0x104, 0x105, 0x501,
+                       0x504),
+                0x32: (0x063, 0x067, 0x06b, 0x06f, 0x073, 0x077, 0x07b,
+                       0x07f)}
+
+
+def txgain_word(s):
+    return s.k[:2] == 'TW' and s.extra[0] in TXGAIN_WORDS.get(s.a, ())
+
+
 def field_base(s):
     if s.k[0] == 'T':
         return f"tab_{s.a:02x}_{s.extra[0]:03x}"
@@ -765,6 +780,8 @@ class Prog:
         if vec is None:
             ref = next(k for k in si.obs if isinstance(k, int))
             return self.lit(s, si.val(ref))
+        if txgain_word(s):
+            return "gain"
         if s.k == 'OW' and s.a == 0x00a0:
             return "t->c->chanspec"
         sw, rest = vec[:self.nsw], vec[self.nsw:]
@@ -910,6 +927,8 @@ class Prog:
     def peek_line(self, si):
         """A table read, at an offset of the channel's where they differ"""
         s = si.s
+        if s.a == TXGAIN_TABLE:
+            return render(s, None)
         offs = []
         for cs in self.chans:
             x = si.obs.get(self.label(cs)) or si.obs.get('up')
