@@ -27,7 +27,7 @@ is refused at the probe as an unsupported PHY.
 | LCN40 | BCMA | rev 3, radio 2065 rev 0: the BCM43142 | partial, see [below](#the-lcn40-phy) |
 | AC | BCMA | rev 1 or lower, radio 2069 | BCM4352 and BCM4360 only, see [below](#the-ac-phy); rev 18 (BCM43602) is recognised, not up |
 | AX | BCMA | core rev 130, AX-PHY rev 51 with two RF cores, radio 20704 | b67's driver (`b67-next/`), on bcma-next's BCA host only |
-| AC (b67) | BCMA | core rev 65, AC-PHY rev 33 with four RF cores, radio 0x03eb: the BCM4366c0 | the PHY's init and channel switch in b67 (built with `ax`), not called yet: see [`b67-4366c0.md`](b67-4366c0.md) |
+| AC (b67) | BCMA | core rev 65, AC-PHY rev 33 with four RF cores, radio 0x03eb: the BCM4366c0 | the PHY's init at 20, 40 and 80 MHz and channel switch at 20 MHz in b67 (built with `ax`), not called yet: see [`b67-4366c0.md`](b67-4366c0.md) |
 
 ## The LP-PHY
 
