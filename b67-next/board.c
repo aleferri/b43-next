@@ -778,42 +778,61 @@ static void b67_board_rxgain(struct b67_board *b, const struct b67_nvram *nv)
 	b->rxgain_valid = true;
 }
 
+/* A PD offset key's cells in PHY table 0x71 */
+struct b67_board_pd {
+	const char *key;
+	u8 cells[4];
+	u8 n;
+};
+
+static void b67_board_pd(u32 *cells, const struct b67_nvram *nv,
+			 const struct b67_board_pd *pd, unsigned int n,
+			 unsigned int s)
+{
+	unsigned int i, j;
+	u32 v, cell;
+
+	for (i = 0; i < n; i++) {
+		if (!b67_nvram_u32(nv, &v, pd[i].key, s))
+			continue;
+		cell = (u8)sign_extend32(v, 4) |
+		       (u8)sign_extend32(v >> 5, 4) << 8;
+		for (j = 0; j < pd[i].n; j++)
+			cells[pd[i].cells[j]] = cell;
+	}
+}
+
 /*
  * PHY table 0x71's cells of the PD offsets, at every bandwidth. Of each 5
  * GHz subband s: of pdoffset20in80m5gbs cells 0, 7, 8 and 9, of
- * pdoffset40in80m5gbs 1 and 6, of pdoffset20in40m5gbs 2 and 4. At 2.4 GHz:
- * of pdoffset20in40m2g cells 2 and 4, of pdoffsetcck20m 0x10 and 0x12, of
- * pdoffsetcck 0x11. Bits 4:0 of a value, signed, are core 0's byte, bits
- * 9:5 core 1's. A missing key is 0, as to wl.
+ * pdoffset40in80m5gbs 1 and 6, of pdoffset20in40m5gbs 2 and 4. At 2.4 GHz
+ * of pdoffset20in40m2g cells 2 and 4. At both, of pdoffsetcck20m 0x10 and
+ * 0x12, of pdoffsetcck 0x11. Bits 4:0 of a value, signed, are core 0's
+ * byte, bits 9:5 core 1's. A missing key is 0, as to wl.
  */
 static void b67_board_pdoffset(struct b67_board *b, const struct b67_nvram *nv)
 {
-	static const struct {
-		const char *key;
-		u8 cells[4];
-		u8 n;
-	} pd[2][3] = { {
+	static const struct b67_board_pd pd_2g[] = {
 		{ "pdoffset20in40m2g", { 2, 4 }, 2 },
-		{ "pdoffsetcck20m", { 0x10, 0x12 }, 2 },
-		{ "pdoffsetcck", { 0x11 }, 1 },
-	}, {
+	}, pd_5g[] = {
 		{ "pdoffset20in80m5gb%u", { 0, 7, 8, 9 }, 4 },
 		{ "pdoffset40in80m5gb%u", { 1, 6 }, 2 },
 		{ "pdoffset20in40m5gb%u", { 2, 4 }, 2 },
-	} };
-	unsigned int s, i, j, n = nv->is_5g ? B67_SUBBANDS : 1;
-	u32 v, cell;
+	}, pd_cck[] = {
+		{ "pdoffsetcck20m", { 0x10, 0x12 }, 2 },
+		{ "pdoffsetcck", { 0x11 }, 1 },
+	};
+	unsigned int s, n = nv->is_5g ? B67_SUBBANDS : 1;
 
 	memset(b->pdoffset, 0, sizeof(b->pdoffset));
 	for (s = 0; s < n; s++) {
-		for (i = 0; i < ARRAY_SIZE(pd[0]); i++) {
-			if (!b67_nvram_u32(nv, &v, pd[nv->is_5g][i].key, s))
-				continue;
-			cell = (u8)sign_extend32(v, 4) |
-			       (u8)sign_extend32(v >> 5, 4) << 8;
-			for (j = 0; j < pd[nv->is_5g][i].n; j++)
-				b->pdoffset[s][pd[nv->is_5g][i].cells[j]] = cell;
-		}
+		if (nv->is_5g)
+			b67_board_pd(b->pdoffset[s], nv, pd_5g,
+				     ARRAY_SIZE(pd_5g), s);
+		else
+			b67_board_pd(b->pdoffset[s], nv, pd_2g,
+				     ARRAY_SIZE(pd_2g), s);
+		b67_board_pd(b->pdoffset[s], nv, pd_cck, ARRAY_SIZE(pd_cck), s);
 	}
 	b->pdoffset_valid = true;
 }
