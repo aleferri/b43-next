@@ -22,7 +22,7 @@ for a switch.
 
 | segment | ops | score |
 |---|---|---|
-| init, 36 | 42607 | 89.68% |
+| init, 36 | 42607 | 89.69% |
 | switches, 24 of the scan | 21324-21329 | 19 at 100%, 5 at 99.98% |
 | way back to 36 | 21329 | 99.96% |
 

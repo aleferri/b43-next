@@ -26,7 +26,9 @@
 #define B67_PHY_AC_TABLE_DATA_WIDE		0x011	/* 48-bit cells */
 #define B67_PHY_AC_TPC				0x070
 #define  B67_PHY_AC_TPC_ON			0xe000
-#define B67_PHY_AC_CLASSCTL			0x140
+#define B67_PHY_AC_CLASSCTL			0x140	/* As b43's */
+#define  B67_PHY_AC_CLASSCTL_CCKEN		0x0001
+#define  B67_PHY_AC_CLASSCTL_OFDMEN		0x0002
 #define B67_PHY_AC_RXCORES			0x160
 #define B67_PHY_AC_UNK_16C			0x16c
 #define B67_PHY_AC_UNK_173			0x173
@@ -55,6 +57,7 @@
 #define B67_PHY_AC_TPC_START			0x644
 #define  B67_PHY_AC_TPC_START_SET		0x1000
 #define  B67_PHY_AC_TPC_START_INDEX		0x007f
+#define  B67_PHY_AC_TPC_START_INIT		0x0032	/* The index of an init */
 #define B67_PHY_AC_TPC_TARGET			0x646
 #define B67_PHY_AC_CLIP				0x6d4	/* Of core 0, as b43's */
 #define  B67_PHY_AC_CLIP_OFF			0x4000
