@@ -2472,15 +2472,12 @@ static void b67_phy_ax_gainlimits(struct b67_wl *wl,
 	}
 }
 
-/*
- * The board's RX gain of a core of the chanspec's subband, or NULL: at 20 MHz
- * alone, where it is mapped
- */
+/* The board's RX gain of a core of the chanspec's subband, or NULL */
 static const struct b67_board_rxgain *
 b67_phy_ax_rxgain(const struct b67_wl *wl, const struct b67_phy_ax_tune *t,
 		  unsigned int core)
 {
-	return wl->board.rxgain_valid && !t->bw ?
+	return wl->board.rxgain_valid ?
 	       &wl->board.rxgain[b67_board_rx_subband(t->cs->chanspec)][core] :
 	       NULL;
 }
@@ -2786,8 +2783,9 @@ static const u32 *b67_phy_ax_tab46(const struct b67_wl *wl,
 {
 	const struct b67_board_rxgain *rg = b67_phy_ax_rxgain(wl, t, core);
 
-	if (rg)
-		return rg->ladder;
+	/* At 2.4 GHz 40 MHz wl's is the tables' on every board */
+	if (rg && (t->is_5g || !t->bw))
+		return rg->ladder[t->bw];
 	return t->is_5g ? b67_phy_ax_tab46_5g[t->bw] :
 			  b67_phy_ax_tab46_2g[t->bw];
 }
@@ -2858,7 +2856,7 @@ static int b67_phy_ax_06dc_setup(struct b67_wl *wl,
 			       t->is_5g ? up & 0x0003 : 0, 0x0002);
 		if (rg)
 			b67_phy_ax_mod(wl, 0x06ee + co, up & 0x000f,
-				       rg->p06ee);
+				       rg->p06ee[t->bw]);
 		else
 			b67_phy_ax_mod(wl, 0x06ee + co,
 				       t->is_5g ? up & 0x0004 : 0, 0x0004);

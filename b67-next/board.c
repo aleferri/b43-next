@@ -443,33 +443,54 @@ static void b67_rxgain_clip(int g, u16 b, u16 *code)
 }
 
 /*
- * Of each band: the initial and the clip gains in dB over the eLNA's; of
- * each cell of PHY table 0x46 after the first, its gain through the eLNA,
- * and the greatest 2 trisoa + (1 - trelnabypa) eLNA gain at which it takes
- * the bypass path (bit 0), of trisoa 2 dB more and 8 dB above; P 0x06ee
- * bits 3:2 from 0 or 1 by one at each of two such values; the highest
- * trelnabypa mapped
+ * Of each band: the initial and the clip gains in dB over the eLNA's; P
+ * 0x06ee bits 3:2's first value; the highest trelnabypa mapped; the
+ * bandwidths with a ladder of the board's. Of each bandwidth: of each cell
+ * of PHY table 0x46 after the first, its gain through the eLNA, and the
+ * greatest 2 trisoa + (1 - trelnabypa) eLNA gain at which it takes the
+ * bypass path (bit 0), of trisoa 2 dB more and 8 dB above; the two such
+ * values from which P 0x06ee bits 3:2 are one more each.
  */
 static const struct {
 	u8 init;
 	u8 clip[B67_RXGAIN_CLIPS];
-	s8 ladder[B67_RXGAIN_LADDER][2];
 	u8 p06ee;
-	u8 p06ee_steps[2];
 	u8 bypass_max;
+	u8 ladders;
+	struct {
+		s8 ladder[B67_RXGAIN_LADDER][2];
+		u8 p06ee_steps[2];
+	} bw[B67_BWS];
 } b67_rxgain_bands[2] = {
 	{
-		46, { 44, 29, 31, 26 },
-		{ { 0, 0 }, { 40, -128 }, { 33, -8 }, { 26, 0 }, { 22, 8 },
-		  { 18, 20 }, { 12, 26 }, { 9, 34 }, { 5, 48 }, { -2, 127 },
-		  { -8, 127 } },
-		0, { 32, 48 }, 2,
+		46, { 44, 29, 31, 26 }, 0, 2, 1,
+		{ {
+			{ { 0, 0 }, { 40, -128 }, { 33, -8 }, { 26, 0 },
+			  { 22, 8 }, { 18, 20 }, { 12, 26 }, { 9, 34 },
+			  { 5, 48 }, { -2, 127 }, { -8, 127 } },
+			{ 32, 48 },
+		}, {
+			{ },
+			{ 30, 44 },
+		} },
 	}, {
-		42, { 40, 25, 27, 22 },
-		{ { 0, 0 }, { 41, -128 }, { 36, -128 }, { 29, -128 },
-		  { 24, -128 }, { 22, -4 }, { 18, 10 }, { 11, 24 }, { 4, 36 },
-		  { -2, 127 }, { -6, 127 } },
-		1, { 32, 255 }, 1,
+		42, { 40, 25, 27, 22 }, 1, 1, 3,
+		{ {
+			{ { 0, 0 }, { 41, -128 }, { 36, -128 }, { 29, -128 },
+			  { 24, -128 }, { 22, -4 }, { 18, 10 }, { 11, 24 },
+			  { 4, 36 }, { -2, 127 }, { -6, 127 } },
+			{ 32, 255 },
+		}, {
+			{ { 0, 0 }, { 42, -128 }, { 38, -128 }, { 30, -128 },
+			  { 26, -128 }, { 24, -128 }, { 20, 8 }, { 13, 22 },
+			  { 6, 34 }, { 0, 127 }, { -4, 127 } },
+			{ 30, 255 },
+		}, {
+			{ { 0, 0 }, { 44, -128 }, { 39, -128 }, { 33, -128 },
+			  { 27, -128 }, { 26, -128 }, { 22, 4 }, { 14, 18 },
+			  { 7, 30 }, { 2, 127 }, { -2, 127 } },
+			{ 26, 255 },
+		} },
 	},
 };
 
@@ -479,13 +500,15 @@ static const struct {
  * rxgains5g{,m,h}... of 36 to 64, 100 to 128 and 132 to 165. Exact in the
  * 125 states of eLNA 2 to 4 and bypass up to 2 at 2.4 GHz, the RT-AX56U's
  * NVRAM among them, in the 128 of eLNA 2 to 4 and bypass up to 1 at 5 GHz,
- * of all three subbands; outside, the defaults'. The eLNA's gain G is 2
- * elna + 6 dB. The initial gain of b67_rxgain_bands' less G is bits 4:2,
- * 15:12 and 19:18 of a table 0x46 code (b67_rxgain_code(), 0xf in 11:8, at
- * most 2 in 19:18); P 0x06dd has the last two in 6:4 and 13:12, LNA1 2 in
- * 3:1, but for 2 and 0 the first pass 1 and 1. The clip gains are its
- * clip's, of the third 2 trisoa more, less G. P 0x06f9's TR loss is
- * trisoa + 4.
+ * of all three subbands, at 20 MHz; at 40 and 80 MHz in 170 of them, of
+ * each bandwidth. Outside, the defaults': wl's P 0x06ee is not monotonic
+ * in them. The eLNA's gain G is 2 elna + 6 dB. The initial gain of
+ * b67_rxgain_bands' less G is bits 4:2, 15:12 and 19:18 of a table 0x46
+ * code (b67_rxgain_code(), 0xf in 11:8, at most 2 in 19:18); P 0x06dd has
+ * the last two in 6:4 and 13:12, LNA1 2 in 3:1, but for 2 and 0 the first
+ * pass 1 and 1. The clip gains are its clip's, of the third 2 trisoa more,
+ * less G. P 0x06f9's TR loss is trisoa + 4. At 2.4 GHz 40 MHz the ladder
+ * is the tables'.
  */
 static void b67_board_rxgain(struct b67_board *b, const struct b67_nvram *nv)
 {
@@ -494,10 +517,11 @@ static void b67_board_rxgain(struct b67_board *b, const struct b67_nvram *nv)
 	static const char *const subs[B67_RX_SUBBANDS] = { "", "m", "h" };
 	const typeof(b67_rxgain_bands[0]) *band = &b67_rxgain_bands[nv->is_5g];
 	unsigned int n = nv->is_5g ? B67_RX_SUBBANDS : 1;
+	unsigned int bws = nv->is_5g ? B67_BWS : 2;
 	u32 v[B67_RX_SUBBANDS][B67_PHY_AX_CORES][ARRAY_SIZE(keys)];
 	int g, tr, init, z, l, x, path, k;
 	struct b67_board_rxgain *rg;
-	unsigned int s, c, i;
+	unsigned int s, c, i, bw;
 	bool ok;
 
 	for (s = 0; s < n; s++) {
@@ -544,24 +568,29 @@ static void b67_board_rxgain(struct b67_board *b, const struct b67_nvram *nv)
 				rg->t07_f6[i] = x;
 				rg->t07_f9[i] = l << 10 | (0x3d8 + z);
 			}
-			rg->ladder[0] = BIT(22) | x << 18 | l << 12 | 0xf << 8 |
-					(0x18 + z) << 2;
 			for (i = 0; i < B67_RXGAIN_CLIPS; i++)
 				b67_rxgain_clip(band->clip[i] +
 						(i == 2 ? 2 * tr : 0) - g,
 						clip_b[i], rg->clip[i]);
 			rg->trloss = tr + 4;
 			path = 2 * tr + (1 - (int)v[s][c][2]) * g;
-			rg->p06ee = 1 | (band->p06ee +
-					 (path >= band->p06ee_steps[0]) +
-					 (path >= band->p06ee_steps[1])) << 2;
-			for (i = 1; i < B67_RXGAIN_LADDER; i++) {
-				k = band->ladder[i][0];
-				if (path <= band->ladder[i][1])
-					rg->ladder[i] =
-						b67_rxgain_code(k + 8 + 2 * tr) | 1;
-				else
-					rg->ladder[i] = b67_rxgain_code(k);
+			for (bw = 0; bw < bws; bw++) {
+				rg->p06ee[bw] = 1 | (band->p06ee +
+					(path >= band->bw[bw].p06ee_steps[0]) +
+					(path >= band->bw[bw].p06ee_steps[1])) << 2;
+				if (bw >= band->ladders)
+					continue;
+				rg->ladder[bw][0] = BIT(22) | x << 18 | l << 12 |
+						    0xf << 8 | (0x18 + z) << 2;
+				for (i = 1; i < B67_RXGAIN_LADDER; i++) {
+					k = band->bw[bw].ladder[i][0];
+					if (path <= band->bw[bw].ladder[i][1])
+						rg->ladder[bw][i] =
+							b67_rxgain_code(k + 8 + 2 * tr) | 1;
+					else
+						rg->ladder[bw][i] =
+							b67_rxgain_code(k);
+				}
 			}
 			if (!c) {
 				b->rxgain_shm[s][0] = 0x03df | x << 10;
