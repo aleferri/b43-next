@@ -13,13 +13,38 @@
  * 14 of a write for every core.
  */
 
+#define B67_PHY_AC_BBCFG			0x001
+#define  B67_PHY_AC_BBCFG_RSTCCA		0x4000	/* Reset CCA */
+#define B67_PHY_AC_BANDCTL			0x003
+#define  B67_PHY_AC_BANDCTL_5GHZ		0x0100
+#define B67_PHY_AC_CORECAP			0x00b
+#define  B67_PHY_AC_CORECAP_CORES		0x0007	/* Number of RF cores */
 #define B67_PHY_AC_TABLE_ID			0x00d
 #define B67_PHY_AC_TABLE_OFFSET			0x00e
 #define B67_PHY_AC_TABLE_DATA_LO		0x00f
 #define B67_PHY_AC_TABLE_DATA_HI		0x010
 #define B67_PHY_AC_TABLE_DATA_WIDE		0x011	/* 48-bit cells */
+#define B67_PHY_AC_TPC				0x070
+#define  B67_PHY_AC_TPC_ON			0xe000
+#define B67_PHY_AC_CLASSCTL			0x140
+#define B67_PHY_AC_RXCORES			0x160
+#define B67_PHY_AC_UNK_16C			0x16c
+#define B67_PHY_AC_UNK_173			0x173
 #define B67_PHY_AC_TBL_GATE			0x19e
+#define  B67_PHY_AC_TBL_GATE_BIT0		0x0001	/* Of an RF sequence, of a switch */
 #define  B67_PHY_AC_TBL_GATE_LOCK		0x0002
+#define B67_PHY_AC_CCA_OFF			0x339	/* 0: off, 0x0fff: on */
+#define B67_PHY_AC_RFSEQ_MODE			0x400
+#define  B67_PHY_AC_RFSEQ_MODE_CORES		0x0001	/* RF core override */
+#define  B67_PHY_AC_RFSEQ_MODE_TROVER		0x0002	/* Trigger override */
+#define B67_PHY_AC_RFSEQ_CORES			0x401
+#define  B67_PHY_AC_RFSEQ_CORES_TX		0x000f
+#define B67_PHY_AC_RFSEQ_TRIGGER		0x402
+#define  B67_PHY_AC_RFSEQ_RX2TX			0x0001
+#define  B67_PHY_AC_RFSEQ_TX2RX			0x0002
+#define  B67_PHY_AC_RFSEQ_RESET2RX		0x0020
+#define B67_PHY_AC_RFSEQ_STATUS			0x403	/* The trigger's bits, until done */
+#define B67_PHY_AC_RFCTL_CMD			0x408	/* As b43's B43_PHY_AC_RFCTL_CMD */
 /*
  * The hardware's TX power loop of core 0, the others' at the core stride,
  * as the AX-PHY's (phy_ax.h): its estimate, and the index it starts from,
@@ -30,8 +55,12 @@
 #define B67_PHY_AC_TPC_START			0x644
 #define  B67_PHY_AC_TPC_START_SET		0x1000
 #define  B67_PHY_AC_TPC_START_INDEX		0x007f
+#define B67_PHY_AC_TPC_TARGET			0x646
+#define B67_PHY_AC_CLIP				0x6d4	/* Of core 0, as b43's */
+#define  B67_PHY_AC_CLIP_OFF			0x4000
 
 #define B67_PHY_AC_CORE_STRIDE			0x200
+#define B67_PHY_AC_ALL_CORES			0x4000	/* Of a write, for every core */
 #define B67_PHY_AC_CORES			4
 
 /*
@@ -40,6 +69,27 @@
  */
 #define B67_RADIO_AC_CORE_STRIDE		0x200
 #define B67_RADIO_AC_PLLS			2
+
+/* Inference: the RC calibration's engine, as b43's of the radio 2069 */
+#define B67_RADIO_AC_RCCAL_CFG0			0x87a
+#define  B67_RADIO_AC_RCCAL_CFG0_EN		0x0001
+#define B67_RADIO_AC_RCCAL_CFG1			0x87b
+#define  B67_RADIO_AC_RCCAL_CFG1_START		0x0001
+#define B67_RADIO_AC_RCCAL_CFG2			0x87c
+#define B67_RADIO_AC_RCCAL_STAT			0x87d
+#define  B67_RADIO_AC_RCCAL_STAT_DONE		0x0001
+#define B67_RADIO_AC_RCCAL_RES			0x87e	/* And on, one a register */
+#define B67_RADIO_AC_VCOCAL_STAT		0x94e
+#define  B67_RADIO_AC_VCOCAL_DONE		0x0001
+
+/*
+ * The 802.11 core rev 65's register of the PHY's clock on the MAC's side,
+ * where rev 129 has B67_MMIO_WEPCTL's bits (b43's B43_MMIO_PSM_PHY_HDR)
+ */
+#define B67_MMIO_PSM_PHY_HDR			0x492
+#define  B67_PSM_PHY_HDR_CLOCK_EN		0x0002
+#define  B67_PSM_PHY_HDR_FORCE_CLK		0x0004
+#define  B67_PSM_PHY_HDR_UNK_8000		0x8000
 
 struct b67_wl;
 
