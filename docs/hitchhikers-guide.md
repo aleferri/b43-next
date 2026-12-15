@@ -109,8 +109,7 @@ A capture is a recording of the accesses the stock driver makes to the
 chip, with the values the chip returned. The capture tools live in
 b43-next-trace-tools. The tools that run on a board are under
 `device/`, and those for chips that run their own firmware are under
-`src/efw-*`. Use the `tracer-v2` branch for the x86 build of `wl-diag`,
-for `efw-bpdump` and for `capture_efw_ap.sh`.
+`src/efw-*`.
 
 The same repository holds `b43trace`, the Python package that decodes
 and analyses captures. Install it on the machine that will collect
@@ -2223,9 +2222,7 @@ The repositories:
 - [aleferri/b43-next-traces](https://github.com/aleferri/b43-next-traces):
   the captures and the board data, one directory per chip and board;
 - [aleferri/b43-next-trace-tools](https://github.com/aleferri/b43-next-trace-tools):
-  the tracers (`device/`, `src/efw-*`) and the `b43trace` package; branch
-  [`tracer-v2`](https://github.com/aleferri/b43-next-trace-tools/tree/tracer-v2)
-  for the x86 `wl-diag`, `efw-bpdump` and the dhd support;
+  the tracers (`device/`, `src/efw-*`) and the `b43trace` package;
 - [aleferri/b43-tools, branch `vchip`](https://github.com/aleferri/b43-tools/tree/vchip):
   QEMU's `bcm-board` and the SoC machines, the virtual chip, pmap,
   `capture/`, the assembler, the macro assembler and the disassembler;
