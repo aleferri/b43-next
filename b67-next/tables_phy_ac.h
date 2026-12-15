@@ -6,6 +6,22 @@
 
 struct b67_wl;
 
+#define B67_ACTAB_RFSEQ			0x07	/* As b43's */
+#define B67_ACTAB_FEMCTRL		0x0a	/* As b43's */
+#define B67_ACTAB_RPCAL			0x11	/* b43's rpcal fill */
+
+/*
+ * The tables of each RF core, at a stride of 0x20: b43's IDs on the AC-PHY
+ * rev 1, and by inference the coefficients' between them and the RX gains'
+ * after them, which the AX-PHY's code loads as these
+ */
+#define B67_ACTAB_CORE_STRIDE		0x20
+#define B67_ACTAB_ESTPWR(core)		(0x40 + B67_ACTAB_CORE_STRIDE * (core))
+#define B67_ACTAB_IQCOEFF(core)		(0x41 + B67_ACTAB_CORE_STRIDE * (core))
+#define B67_ACTAB_LOFT(core)		(0x42 + B67_ACTAB_CORE_STRIDE * (core))
+#define B67_ACTAB_GAIN(core)		(0x44 + B67_ACTAB_CORE_STRIDE * (core))
+#define B67_ACTAB_GAINBITS(core)	(0x45 + B67_ACTAB_CORE_STRIDE * (core))
+
 /*
  * What each chanspec has of its own, and the tables the steps write: from
  * test/b67_phy_ac/gen.py
@@ -247,12 +263,15 @@ extern const struct b67_phy_ac_chan b67_phy_ac_chans[];
 extern const unsigned int b67_phy_ac_n_chans;
 
 /*
- * The gate of the tables, B67_PHY_AC_TBL_GATE: a run of bursts holds it, and
- * a burst of the run (_locked) reads nothing before it; any other burst reads
- * the gate first, also with the gate held. The gate is not nested.
+ * The gate of the tables, B67_PHY_AC_TBL_GATE, as b43's on the AC-PHY rev 1:
+ * a lock gives the gate as it was, which a nested one puts back with
+ * _restore() (the gate stays held), and the outermost releases with
+ * _unlock(). A burst of a run (_locked) reads nothing before it; any other
+ * burst reads the gate first, also with the gate held.
  */
-void b67_phy_ac_tbl_lock(struct b67_wl *wl);
+u16 b67_phy_ac_tbl_lock(struct b67_wl *wl);
 void b67_phy_ac_tbl_unlock(struct b67_wl *wl);
+void b67_phy_ac_tbl_restore(struct b67_wl *wl, u16 gate);
 
 /*
  * The cells are u16 for a 16-bit table, u32 for a 32-bit one, and three u16

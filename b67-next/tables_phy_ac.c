@@ -3380,15 +3380,23 @@ const struct b67_phy_ac_chan b67_phy_ac_chans[] = {
 
 const unsigned int b67_phy_ac_n_chans = ARRAY_SIZE(b67_phy_ac_chans);
 
-void b67_phy_ac_tbl_lock(struct b67_wl *wl)
+u16 b67_phy_ac_tbl_lock(struct b67_wl *wl)
 {
-	b67_phy_read(wl, B67_PHY_AC_TBL_GATE);
+	u16 gate = b67_phy_read(wl, B67_PHY_AC_TBL_GATE);
+
 	b67_phy_set(wl, B67_PHY_AC_TBL_GATE, B67_PHY_AC_TBL_GATE_LOCK);
+	return gate;
 }
 
 void b67_phy_ac_tbl_unlock(struct b67_wl *wl)
 {
 	b67_phy_clear(wl, B67_PHY_AC_TBL_GATE, B67_PHY_AC_TBL_GATE_LOCK);
+}
+
+void b67_phy_ac_tbl_restore(struct b67_wl *wl, u16 gate)
+{
+	b67_phy_rmw(wl, B67_PHY_AC_TBL_GATE, B67_PHY_AC_TBL_GATE_LOCK,
+		    gate & B67_PHY_AC_TBL_GATE_LOCK);
 }
 
 /* What a burst outside a run reads first, whether the gate is held or not */
