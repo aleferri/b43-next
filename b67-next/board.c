@@ -189,8 +189,9 @@ static void b67_board_fem(struct b67_board *b, const struct b67_nvram *nv)
 /*
  * PHY table 0x07's cell of each core's TSSI detector: an AvVmid_cN pair,
  * the 2.4 GHz one or that of the 5 GHz channel (b67_board_avvmid_pair()),
- * as (Vmid << 3) | Av. Only with boardflags3 bit 30, as wl, which has a
- * default of its own without it.
+ * as (Vmid << 3) | Av. Only with boardflags3 bit 30, as wl; without it
+ * wl's own, Av 4 Vmid 85 at 2.4 GHz, Av 2 Vmid 140 at 5 GHz, of every
+ * channel and bandwidth.
  */
 static void b67_board_avvmid(struct b67_board *b, const struct b67_nvram *nv)
 {
@@ -199,8 +200,14 @@ static void b67_board_avvmid(struct b67_board *b, const struct b67_nvram *nv)
 	unsigned int last = nv->is_5g ? B67_AVVMID_PAIRS : 1;
 	char key[16];
 
-	if (!b67_nvram_u32(nv, &flags, "boardflags3") || !(flags & BIT(30)))
+	if (!b67_nvram_u32(nv, &flags, "boardflags3"))
 		return;
+	if (!(flags & BIT(30))) {
+		for (c = 0; c < B67_PHY_AX_CORES; c++)
+			for (i = 0; i < B67_AVVMID_PAIRS; i++)
+				b->avvmid[i][c] = nv->is_5g ? 0x0462 : 0x02ac;
+		return;
+	}
 	for (c = 0; c < B67_PHY_AX_CORES; c++) {
 		snprintf(key, sizeof(key), "AvVmid_c%u", c);
 		if (!b67_nvram_list(nv, key, v, 2 * last))
