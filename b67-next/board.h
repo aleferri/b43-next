@@ -10,10 +10,13 @@ struct b67_wl;
 
 /* PHY table 0x0a of each RF core, 2.4 GHz: the FEM's switch states */
 #define B67_FEM_CELLS			32
+/* Av 4, Vmid 80: the board b67 was traced on, on both bands */
+#define B67_AVVMID_DEFAULT		0x0284
 
 /* The board's data: b67/<board>.txt (b67_board_load()), else the defaults */
 struct b67_board {
 	u16 fem_2g[B67_PHY_AX_CORES][B67_FEM_CELLS];
+	u16 avvmid_2g[B67_PHY_AX_CORES];
 };
 
 int b67_board_load(struct b67_wl *wl);

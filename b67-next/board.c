@@ -30,14 +30,19 @@ static const char *b67_nvram_end(const char *p, const char *end)
 	return p;
 }
 
-/* The value of @key under the slice's prefix, false if the file lacks it */
-static bool b67_nvram_u32(const struct firmware *fw, const char *key, u32 *val)
+/*
+ * The first @n numbers of @key's comma list under the slice's prefix,
+ * false if the file lacks the key or the list is shorter
+ */
+static bool b67_nvram_list(const struct firmware *fw, const char *key,
+			   u32 *vals, unsigned int n)
 {
 	const char *p = (const char *)fw->data, *end = p + fw->size;
 	size_t plen = strlen(B67_NVRAM_PREFIX), klen = strlen(key);
-	const char *nl, *v;
+	const char *nl, *v, *c;
 	char buf[16];
-	size_t n;
+	unsigned int i;
+	size_t len;
 
 	for (; p < end; p = nl + 1) {
 		nl = b67_nvram_end(p, end);
@@ -46,16 +51,26 @@ static bool b67_nvram_u32(const struct firmware *fw, const char *key, u32 *val)
 		    memcmp(p + plen, key, klen) || p[plen + klen] != '=')
 			continue;
 		v = p + plen + klen + 1;
-		n = nl - v;
-		if (n && v[n - 1] == '\r')
-			n--;
-		if (!n || n >= sizeof(buf))
-			return false;
-		memcpy(buf, v, n);
-		buf[n] = '\0';
-		return !kstrtou32(buf, 0, val);
+		if (nl > v && nl[-1] == '\r')
+			nl--;
+		for (i = 0; i < n; i++, v = c + 1) {
+			c = memchr(v, ',', nl - v) ?: nl;
+			len = c - v;
+			if (v > nl || !len || len >= sizeof(buf))
+				return false;
+			memcpy(buf, v, len);
+			buf[len] = '\0';
+			if (kstrtou32(buf, 0, &vals[i]))
+				return false;
+		}
+		return true;
 	}
 	return false;
+}
+
+static bool b67_nvram_u32(const struct firmware *fw, const char *key, u32 *val)
+{
+	return b67_nvram_list(fw, key, val, 1);
 }
 
 /*
@@ -110,6 +125,24 @@ static void b67_board_fem_2g(struct b67_board *b, const struct firmware *fw,
 	}
 }
 
+/*
+ * PHY table 0x07's cell of each core's TSSI detector: AvVmid_cN's first
+ * pair, the 2.4 GHz one, as (Vmid << 3) | Av (pmap's map of the RAX50v2's
+ * wl: Av 3 to 7 and Vmid 0x25 to 0x71 each land there so)
+ */
+static void b67_board_avvmid(struct b67_board *b, const struct firmware *fw)
+{
+	char key[16];
+	u32 av_vmid[2];
+	unsigned int c;
+
+	for (c = 0; c < B67_PHY_AX_CORES; c++) {
+		snprintf(key, sizeof(key), "AvVmid_c%u", c);
+		if (b67_nvram_list(fw, key, av_vmid, 2))
+			b->avvmid_2g[c] = av_vmid[1] << 3 | (av_vmid[0] & 7);
+	}
+}
+
 int b67_board_load(struct b67_wl *wl)
 {
 	struct b67_board *b = &wl->board;
@@ -120,8 +153,10 @@ int b67_board_load(struct b67_wl *wl)
 	unsigned int c;
 	int err;
 
-	for (c = 0; c < B67_PHY_AX_CORES; c++)
+	for (c = 0; c < B67_PHY_AX_CORES; c++) {
 		memcpy(b->fem_2g[c], b67_axtab_0x0a_2g, sizeof(b->fem_2g[c]));
+		b->avvmid_2g[c] = B67_AVVMID_DEFAULT;
+	}
 
 	if (of_property_read_string(of_root, "compatible", &board))
 		return 0;
@@ -139,6 +174,7 @@ int b67_board_load(struct b67_wl *wl)
 		return err;
 	}
 	b67_board_fem_2g(b, fw, dev);
+	b67_board_avvmid(b, fw);
 	release_firmware(fw);
 	return 0;
 }

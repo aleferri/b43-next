@@ -2245,9 +2245,13 @@ static void b67_phy_ax_deltaphase_setup(struct b67_wl *wl,
 static void b67_phy_ax_0601_setup(struct b67_wl *wl,
 				  const struct b67_phy_ax_tune *t)
 {
+	const u16 *avvmid = wl->board.avvmid_2g;
+	static const u16 avvmid_5g[] = { B67_AVVMID_DEFAULT, B67_AVVMID_DEFAULT };
 	unsigned int core;
 	u16 co;
 
+	if (t->is_5g)
+		avvmid = avvmid_5g;
 	b67_phy_ax_rewrite(wl, 0x0175);
 	b67_phy_read(wl, 0x0601);
 	b67_phy_write(wl, B67_PHY_AX_BOTH_CORES | 0x0601, 0x10c9);
@@ -2255,10 +2259,10 @@ static void b67_phy_ax_0601_setup(struct b67_wl *wl,
 	b67_radio_ax_rewrite(wl, 0x0288);
 	b67_phy_ax_tbl_lock(wl);
 	b67_axtab_peek_locked(wl, 0x07, 0x3cd, 16, 1);
-	b67_axtab_write_locked(wl, 0x07, 0x3cd, 16, 0x0284);
+	b67_axtab_write_locked(wl, 0x07, 0x3cd, 16, avvmid[0]);
 	b67_axtab_peek_locked(wl, 0x07, 0x3dd, 16, 1);
 	b67_phy_ax_gap(t, 33, 0, 0, 0);
-	b67_axtab_write_locked(wl, 0x07, 0x3dd, 16, 0x0284);
+	b67_axtab_write_locked(wl, 0x07, 0x3dd, 16, avvmid[1]);
 	b67_phy_ax_tbl_unlock(wl);
 	b67_phy_ax_tbl_lock(wl);
 	if (!t->sw)
