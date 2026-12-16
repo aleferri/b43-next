@@ -8731,6 +8731,19 @@ static const struct b67_chip b67_chips[] = {
 	},
 #ifdef CONFIG_B43_NEXT_PHY_AC
 	{
+		/* scripts/b67-fwcutter.py's files of linux-firmware's image */
+		.chip_id	= BCMN_CHIP_ID_BCM43465,
+		.core_rev	= 65,
+		.ucode		= "ucode65",
+		.ucodex		= "ucodex65",
+		.initvals	= "ac33initvals65",
+		.initvalsx	= "ac33initvalsx65",
+		.bsinitvals	= "ac33bsinitvals65",
+		.chanspec	= { 0xd024, 0xd024 },	/* 36/20 */
+		.ac		= true,
+		.lmac		= &b67_lmac_rev65,
+	},
+	{
 		/* scripts/b67-fwcutter.py's files of the RTV1907's firmware */
 		.chip_id	= BCMN_CHIP_ID_BCM43664,
 		.core_rev	= 65,
