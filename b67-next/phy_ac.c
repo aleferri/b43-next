@@ -645,6 +645,87 @@ static void b67_phy_ac_rfseq_init(struct b67_wl *wl)
 	b67_actab_write_bulk(wl, B67_ACTAB_RFSEQ, 0x080, 16, 16, b67_actab_07_080);
 }
 
+/*
+ * Table 0x30 from 0x1000: three sections, of rows of 12, 8 and 6 cells, each
+ * after a head of 3 cells and 5 cells the same in all three. Each section's
+ * 56 rows are of its own 16, which it takes in the same order as the others.
+ */
+static const u8 b67_phy_ac_tab30_order[56] = {
+	0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+	0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15,
+	0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+	0, 1, 2, 3, 4, 5, 6, 7, 8,
+};
+
+static const struct b67_phy_ac_tab30_sect {
+	const u32 *head;
+	unsigned int width;
+	const u32 *rows[16];
+} b67_phy_ac_tab30_sects[] = {
+	{
+		.head = b67_actab_30_1000,
+		.width = 12,
+		.rows = {
+			b67_actab_30_1008, b67_actab_30_1014,
+			b67_actab_30_1020, b67_actab_30_102c,
+			b67_actab_30_1038, b67_actab_30_1044,
+			b67_actab_30_1050, b67_actab_30_105c,
+			b67_actab_30_1068, b67_actab_30_1074,
+			b67_actab_30_1080, b67_actab_30_108c,
+			b67_actab_30_1098, b67_actab_30_10a4,
+			b67_actab_30_10b0, b67_actab_30_10bc,
+		},
+	},
+	{
+		.head = b67_actab_30_12a8,
+		.width = 8,
+		.rows = {
+			b67_actab_30_12b0, b67_actab_30_12b8,
+			b67_actab_30_12c0, b67_actab_30_12c8,
+			b67_actab_30_12d0, b67_actab_30_12d8,
+			b67_actab_30_12e0, b67_actab_30_12e8,
+			b67_actab_30_12f0, b67_actab_30_12f8,
+			b67_actab_30_1300, b67_actab_30_1308,
+			b67_actab_30_1310, b67_actab_30_1318,
+			b67_actab_30_1320, b67_actab_30_1328,
+		},
+	},
+	{
+		.head = b67_actab_30_1470,
+		.width = 6,
+		.rows = {
+			b67_actab_30_1478, b67_actab_30_147e,
+			b67_actab_30_1484, b67_actab_30_148a,
+			b67_actab_30_1490, b67_actab_30_1496,
+			b67_actab_30_149c, b67_actab_30_14a2,
+			b67_actab_30_14a8, b67_actab_30_14ae,
+			b67_actab_30_14b4, b67_actab_30_14ba,
+			b67_actab_30_14c0, b67_actab_30_14c6,
+			b67_actab_30_14cc, b67_actab_30_14d2,
+		},
+	},
+};
+
+static void b67_phy_ac_tab30_init(struct b67_wl *wl)
+{
+	const struct b67_phy_ac_tab30_sect *sect;
+	unsigned int i, k;
+	u16 off = 0x1000;
+
+	for (i = 0; i < ARRAY_SIZE(b67_phy_ac_tab30_sects); i++) {
+		sect = &b67_phy_ac_tab30_sects[i];
+		b67_actab_write_bulk(wl, 0x30, off, 32, 3, sect->head);
+		off += 3;
+		b67_actab_write_bulk(wl, 0x30, off, 32, 5, b67_actab_30_1003);
+		off += 5;
+		for (k = 0; k < ARRAY_SIZE(b67_phy_ac_tab30_order); k++) {
+			b67_actab_write_bulk(wl, 0x30, off, 32, sect->width,
+					     sect->rows[b67_phy_ac_tab30_order[k]]);
+			off += sect->width;
+		}
+	}
+}
+
 /* Tables 0x19, 0x14, 0x30 and 0x10, after the RF sequencer's */
 static void b67_phy_ac_tables_on_reset(struct b67_wl *wl)
 {
@@ -659,180 +740,7 @@ static void b67_phy_ac_tables_on_reset(struct b67_wl *wl)
 	b67_actab_write_bulk(wl, 0x14, 0x002, 48, 1, b67_actab_14_000);
 	b67_actab_write_bulk(wl, 0x14, 0x003, 48, 1, b67_actab_14_003);
 	b67_actab_write(wl, 0x30, 0x8000, 32, 0x4);
-	b67_actab_write_bulk(wl, 0x30, 0x1000, 32, 3, b67_actab_30_1000);
-	b67_actab_write_bulk(wl, 0x30, 0x1003, 32, 5, b67_actab_30_1003);
-	b67_actab_write_bulk(wl, 0x30, 0x1008, 32, 12, b67_actab_30_1008);
-	b67_actab_write_bulk(wl, 0x30, 0x1014, 32, 12, b67_actab_30_1014);
-	b67_actab_write_bulk(wl, 0x30, 0x1020, 32, 12, b67_actab_30_1020);
-	b67_actab_write_bulk(wl, 0x30, 0x102c, 32, 12, b67_actab_30_102c);
-	b67_actab_write_bulk(wl, 0x30, 0x1038, 32, 12, b67_actab_30_1038);
-	b67_actab_write_bulk(wl, 0x30, 0x1044, 32, 12, b67_actab_30_1044);
-	b67_actab_write_bulk(wl, 0x30, 0x1050, 32, 12, b67_actab_30_1050);
-	b67_actab_write_bulk(wl, 0x30, 0x105c, 32, 12, b67_actab_30_105c);
-	b67_actab_write_bulk(wl, 0x30, 0x1068, 32, 12, b67_actab_30_1068);
-	b67_actab_write_bulk(wl, 0x30, 0x1074, 32, 12, b67_actab_30_1074);
-	b67_actab_write_bulk(wl, 0x30, 0x1080, 32, 12, b67_actab_30_1080);
-	b67_actab_write_bulk(wl, 0x30, 0x108c, 32, 12, b67_actab_30_108c);
-	b67_actab_write_bulk(wl, 0x30, 0x1098, 32, 12, b67_actab_30_1098);
-	b67_actab_write_bulk(wl, 0x30, 0x10a4, 32, 12, b67_actab_30_10a4);
-	b67_actab_write_bulk(wl, 0x30, 0x10b0, 32, 12, b67_actab_30_10b0);
-	b67_actab_write_bulk(wl, 0x30, 0x10bc, 32, 12, b67_actab_30_10bc);
-	b67_actab_write_bulk(wl, 0x30, 0x10c8, 32, 12, b67_actab_30_1008);
-	b67_actab_write_bulk(wl, 0x30, 0x10d4, 32, 12, b67_actab_30_1014);
-	b67_actab_write_bulk(wl, 0x30, 0x10e0, 32, 12, b67_actab_30_1020);
-	b67_actab_write_bulk(wl, 0x30, 0x10ec, 32, 12, b67_actab_30_102c);
-	b67_actab_write_bulk(wl, 0x30, 0x10f8, 32, 12, b67_actab_30_1038);
-	b67_actab_write_bulk(wl, 0x30, 0x1104, 32, 12, b67_actab_30_1044);
-	b67_actab_write_bulk(wl, 0x30, 0x1110, 32, 12, b67_actab_30_1050);
-	b67_actab_write_bulk(wl, 0x30, 0x111c, 32, 12, b67_actab_30_105c);
-	b67_actab_write_bulk(wl, 0x30, 0x1128, 32, 12, b67_actab_30_1068);
-	b67_actab_write_bulk(wl, 0x30, 0x1134, 32, 12, b67_actab_30_1074);
-	b67_actab_write_bulk(wl, 0x30, 0x1140, 32, 12, b67_actab_30_1080);
-	b67_actab_write_bulk(wl, 0x30, 0x114c, 32, 12, b67_actab_30_108c);
-	b67_actab_write_bulk(wl, 0x30, 0x1158, 32, 12, b67_actab_30_10a4);
-	b67_actab_write_bulk(wl, 0x30, 0x1164, 32, 12, b67_actab_30_10b0);
-	b67_actab_write_bulk(wl, 0x30, 0x1170, 32, 12, b67_actab_30_10bc);
-	b67_actab_write_bulk(wl, 0x30, 0x117c, 32, 12, b67_actab_30_1008);
-	b67_actab_write_bulk(wl, 0x30, 0x1188, 32, 12, b67_actab_30_1014);
-	b67_actab_write_bulk(wl, 0x30, 0x1194, 32, 12, b67_actab_30_1020);
-	b67_actab_write_bulk(wl, 0x30, 0x11a0, 32, 12, b67_actab_30_102c);
-	b67_actab_write_bulk(wl, 0x30, 0x11ac, 32, 12, b67_actab_30_1038);
-	b67_actab_write_bulk(wl, 0x30, 0x11b8, 32, 12, b67_actab_30_1044);
-	b67_actab_write_bulk(wl, 0x30, 0x11c4, 32, 12, b67_actab_30_1050);
-	b67_actab_write_bulk(wl, 0x30, 0x11d0, 32, 12, b67_actab_30_105c);
-	b67_actab_write_bulk(wl, 0x30, 0x11dc, 32, 12, b67_actab_30_1068);
-	b67_actab_write_bulk(wl, 0x30, 0x11e8, 32, 12, b67_actab_30_1074);
-	b67_actab_write_bulk(wl, 0x30, 0x11f4, 32, 12, b67_actab_30_1080);
-	b67_actab_write_bulk(wl, 0x30, 0x1200, 32, 12, b67_actab_30_108c);
-	b67_actab_write_bulk(wl, 0x30, 0x120c, 32, 12, b67_actab_30_1098);
-	b67_actab_write_bulk(wl, 0x30, 0x1218, 32, 12, b67_actab_30_10a4);
-	b67_actab_write_bulk(wl, 0x30, 0x1224, 32, 12, b67_actab_30_10b0);
-	b67_actab_write_bulk(wl, 0x30, 0x1230, 32, 12, b67_actab_30_10bc);
-	b67_actab_write_bulk(wl, 0x30, 0x123c, 32, 12, b67_actab_30_1008);
-	b67_actab_write_bulk(wl, 0x30, 0x1248, 32, 12, b67_actab_30_1014);
-	b67_actab_write_bulk(wl, 0x30, 0x1254, 32, 12, b67_actab_30_1020);
-	b67_actab_write_bulk(wl, 0x30, 0x1260, 32, 12, b67_actab_30_102c);
-	b67_actab_write_bulk(wl, 0x30, 0x126c, 32, 12, b67_actab_30_1038);
-	b67_actab_write_bulk(wl, 0x30, 0x1278, 32, 12, b67_actab_30_1044);
-	b67_actab_write_bulk(wl, 0x30, 0x1284, 32, 12, b67_actab_30_1050);
-	b67_actab_write_bulk(wl, 0x30, 0x1290, 32, 12, b67_actab_30_105c);
-	b67_actab_write_bulk(wl, 0x30, 0x129c, 32, 12, b67_actab_30_1068);
-	b67_actab_write_bulk(wl, 0x30, 0x12a8, 32, 3, b67_actab_30_12a8);
-	b67_actab_write_bulk(wl, 0x30, 0x12ab, 32, 5, b67_actab_30_1003);
-	b67_actab_write_bulk(wl, 0x30, 0x12b0, 32, 8, b67_actab_30_12b0);
-	b67_actab_write_bulk(wl, 0x30, 0x12b8, 32, 8, b67_actab_30_12b8);
-	b67_actab_write_bulk(wl, 0x30, 0x12c0, 32, 8, b67_actab_30_12c0);
-	b67_actab_write_bulk(wl, 0x30, 0x12c8, 32, 8, b67_actab_30_12c8);
-	b67_actab_write_bulk(wl, 0x30, 0x12d0, 32, 8, b67_actab_30_12d0);
-	b67_actab_write_bulk(wl, 0x30, 0x12d8, 32, 8, b67_actab_30_12d8);
-	b67_actab_write_bulk(wl, 0x30, 0x12e0, 32, 8, b67_actab_30_12e0);
-	b67_actab_write_bulk(wl, 0x30, 0x12e8, 32, 8, b67_actab_30_12e8);
-	b67_actab_write_bulk(wl, 0x30, 0x12f0, 32, 8, b67_actab_30_12f0);
-	b67_actab_write_bulk(wl, 0x30, 0x12f8, 32, 8, b67_actab_30_12f8);
-	b67_actab_write_bulk(wl, 0x30, 0x1300, 32, 8, b67_actab_30_1300);
-	b67_actab_write_bulk(wl, 0x30, 0x1308, 32, 8, b67_actab_30_1308);
-	b67_actab_write_bulk(wl, 0x30, 0x1310, 32, 8, b67_actab_30_1310);
-	b67_actab_write_bulk(wl, 0x30, 0x1318, 32, 8, b67_actab_30_1318);
-	b67_actab_write_bulk(wl, 0x30, 0x1320, 32, 8, b67_actab_30_1320);
-	b67_actab_write_bulk(wl, 0x30, 0x1328, 32, 8, b67_actab_30_1328);
-	b67_actab_write_bulk(wl, 0x30, 0x1330, 32, 8, b67_actab_30_12b0);
-	b67_actab_write_bulk(wl, 0x30, 0x1338, 32, 8, b67_actab_30_12b8);
-	b67_actab_write_bulk(wl, 0x30, 0x1340, 32, 8, b67_actab_30_12c0);
-	b67_actab_write_bulk(wl, 0x30, 0x1348, 32, 8, b67_actab_30_12c8);
-	b67_actab_write_bulk(wl, 0x30, 0x1350, 32, 8, b67_actab_30_12d0);
-	b67_actab_write_bulk(wl, 0x30, 0x1358, 32, 8, b67_actab_30_12d8);
-	b67_actab_write_bulk(wl, 0x30, 0x1360, 32, 8, b67_actab_30_12e0);
-	b67_actab_write_bulk(wl, 0x30, 0x1368, 32, 8, b67_actab_30_12e8);
-	b67_actab_write_bulk(wl, 0x30, 0x1370, 32, 8, b67_actab_30_12f0);
-	b67_actab_write_bulk(wl, 0x30, 0x1378, 32, 8, b67_actab_30_12f8);
-	b67_actab_write_bulk(wl, 0x30, 0x1380, 32, 8, b67_actab_30_1300);
-	b67_actab_write_bulk(wl, 0x30, 0x1388, 32, 8, b67_actab_30_1308);
-	b67_actab_write_bulk(wl, 0x30, 0x1390, 32, 8, b67_actab_30_1318);
-	b67_actab_write_bulk(wl, 0x30, 0x1398, 32, 8, b67_actab_30_1320);
-	b67_actab_write_bulk(wl, 0x30, 0x13a0, 32, 8, b67_actab_30_1328);
-	b67_actab_write_bulk(wl, 0x30, 0x13a8, 32, 8, b67_actab_30_12b0);
-	b67_actab_write_bulk(wl, 0x30, 0x13b0, 32, 8, b67_actab_30_12b8);
-	b67_actab_write_bulk(wl, 0x30, 0x13b8, 32, 8, b67_actab_30_12c0);
-	b67_actab_write_bulk(wl, 0x30, 0x13c0, 32, 8, b67_actab_30_12c8);
-	b67_actab_write_bulk(wl, 0x30, 0x13c8, 32, 8, b67_actab_30_12d0);
-	b67_actab_write_bulk(wl, 0x30, 0x13d0, 32, 8, b67_actab_30_12d8);
-	b67_actab_write_bulk(wl, 0x30, 0x13d8, 32, 8, b67_actab_30_12e0);
-	b67_actab_write_bulk(wl, 0x30, 0x13e0, 32, 8, b67_actab_30_12e8);
-	b67_actab_write_bulk(wl, 0x30, 0x13e8, 32, 8, b67_actab_30_12f0);
-	b67_actab_write_bulk(wl, 0x30, 0x13f0, 32, 8, b67_actab_30_12f8);
-	b67_actab_write_bulk(wl, 0x30, 0x13f8, 32, 8, b67_actab_30_1300);
-	b67_actab_write_bulk(wl, 0x30, 0x1400, 32, 8, b67_actab_30_1308);
-	b67_actab_write_bulk(wl, 0x30, 0x1408, 32, 8, b67_actab_30_1310);
-	b67_actab_write_bulk(wl, 0x30, 0x1410, 32, 8, b67_actab_30_1318);
-	b67_actab_write_bulk(wl, 0x30, 0x1418, 32, 8, b67_actab_30_1320);
-	b67_actab_write_bulk(wl, 0x30, 0x1420, 32, 8, b67_actab_30_1328);
-	b67_actab_write_bulk(wl, 0x30, 0x1428, 32, 8, b67_actab_30_12b0);
-	b67_actab_write_bulk(wl, 0x30, 0x1430, 32, 8, b67_actab_30_12b8);
-	b67_actab_write_bulk(wl, 0x30, 0x1438, 32, 8, b67_actab_30_12c0);
-	b67_actab_write_bulk(wl, 0x30, 0x1440, 32, 8, b67_actab_30_12c8);
-	b67_actab_write_bulk(wl, 0x30, 0x1448, 32, 8, b67_actab_30_12d0);
-	b67_actab_write_bulk(wl, 0x30, 0x1450, 32, 8, b67_actab_30_12d8);
-	b67_actab_write_bulk(wl, 0x30, 0x1458, 32, 8, b67_actab_30_12e0);
-	b67_actab_write_bulk(wl, 0x30, 0x1460, 32, 8, b67_actab_30_12e8);
-	b67_actab_write_bulk(wl, 0x30, 0x1468, 32, 8, b67_actab_30_12f0);
-	b67_actab_write_bulk(wl, 0x30, 0x1470, 32, 3, b67_actab_30_1470);
-	b67_actab_write_bulk(wl, 0x30, 0x1473, 32, 5, b67_actab_30_1003);
-	b67_actab_write_bulk(wl, 0x30, 0x1478, 32, 6, b67_actab_30_1478);
-	b67_actab_write_bulk(wl, 0x30, 0x147e, 32, 6, b67_actab_30_147e);
-	b67_actab_write_bulk(wl, 0x30, 0x1484, 32, 6, b67_actab_30_1484);
-	b67_actab_write_bulk(wl, 0x30, 0x148a, 32, 6, b67_actab_30_148a);
-	b67_actab_write_bulk(wl, 0x30, 0x1490, 32, 6, b67_actab_30_1490);
-	b67_actab_write_bulk(wl, 0x30, 0x1496, 32, 6, b67_actab_30_1496);
-	b67_actab_write_bulk(wl, 0x30, 0x149c, 32, 6, b67_actab_30_149c);
-	b67_actab_write_bulk(wl, 0x30, 0x14a2, 32, 6, b67_actab_30_14a2);
-	b67_actab_write_bulk(wl, 0x30, 0x14a8, 32, 6, b67_actab_30_14a8);
-	b67_actab_write_bulk(wl, 0x30, 0x14ae, 32, 6, b67_actab_30_14ae);
-	b67_actab_write_bulk(wl, 0x30, 0x14b4, 32, 6, b67_actab_30_14b4);
-	b67_actab_write_bulk(wl, 0x30, 0x14ba, 32, 6, b67_actab_30_14ba);
-	b67_actab_write_bulk(wl, 0x30, 0x14c0, 32, 6, b67_actab_30_14c0);
-	b67_actab_write_bulk(wl, 0x30, 0x14c6, 32, 6, b67_actab_30_14c6);
-	b67_actab_write_bulk(wl, 0x30, 0x14cc, 32, 6, b67_actab_30_14cc);
-	b67_actab_write_bulk(wl, 0x30, 0x14d2, 32, 6, b67_actab_30_14d2);
-	b67_actab_write_bulk(wl, 0x30, 0x14d8, 32, 6, b67_actab_30_1478);
-	b67_actab_write_bulk(wl, 0x30, 0x14de, 32, 6, b67_actab_30_147e);
-	b67_actab_write_bulk(wl, 0x30, 0x14e4, 32, 6, b67_actab_30_1484);
-	b67_actab_write_bulk(wl, 0x30, 0x14ea, 32, 6, b67_actab_30_148a);
-	b67_actab_write_bulk(wl, 0x30, 0x14f0, 32, 6, b67_actab_30_1490);
-	b67_actab_write_bulk(wl, 0x30, 0x14f6, 32, 6, b67_actab_30_1496);
-	b67_actab_write_bulk(wl, 0x30, 0x14fc, 32, 6, b67_actab_30_149c);
-	b67_actab_write_bulk(wl, 0x30, 0x1502, 32, 6, b67_actab_30_14a2);
-	b67_actab_write_bulk(wl, 0x30, 0x1508, 32, 6, b67_actab_30_14a8);
-	b67_actab_write_bulk(wl, 0x30, 0x150e, 32, 6, b67_actab_30_14ae);
-	b67_actab_write_bulk(wl, 0x30, 0x1514, 32, 6, b67_actab_30_14b4);
-	b67_actab_write_bulk(wl, 0x30, 0x151a, 32, 6, b67_actab_30_14ba);
-	b67_actab_write_bulk(wl, 0x30, 0x1520, 32, 6, b67_actab_30_14c6);
-	b67_actab_write_bulk(wl, 0x30, 0x1526, 32, 6, b67_actab_30_14cc);
-	b67_actab_write_bulk(wl, 0x30, 0x152c, 32, 6, b67_actab_30_14d2);
-	b67_actab_write_bulk(wl, 0x30, 0x1532, 32, 6, b67_actab_30_1478);
-	b67_actab_write_bulk(wl, 0x30, 0x1538, 32, 6, b67_actab_30_147e);
-	b67_actab_write_bulk(wl, 0x30, 0x153e, 32, 6, b67_actab_30_1484);
-	b67_actab_write_bulk(wl, 0x30, 0x1544, 32, 6, b67_actab_30_148a);
-	b67_actab_write_bulk(wl, 0x30, 0x154a, 32, 6, b67_actab_30_1490);
-	b67_actab_write_bulk(wl, 0x30, 0x1550, 32, 6, b67_actab_30_1496);
-	b67_actab_write_bulk(wl, 0x30, 0x1556, 32, 6, b67_actab_30_149c);
-	b67_actab_write_bulk(wl, 0x30, 0x155c, 32, 6, b67_actab_30_14a2);
-	b67_actab_write_bulk(wl, 0x30, 0x1562, 32, 6, b67_actab_30_14a8);
-	b67_actab_write_bulk(wl, 0x30, 0x1568, 32, 6, b67_actab_30_14ae);
-	b67_actab_write_bulk(wl, 0x30, 0x156e, 32, 6, b67_actab_30_14b4);
-	b67_actab_write_bulk(wl, 0x30, 0x1574, 32, 6, b67_actab_30_14ba);
-	b67_actab_write_bulk(wl, 0x30, 0x157a, 32, 6, b67_actab_30_14c0);
-	b67_actab_write_bulk(wl, 0x30, 0x1580, 32, 6, b67_actab_30_14c6);
-	b67_actab_write_bulk(wl, 0x30, 0x1586, 32, 6, b67_actab_30_14cc);
-	b67_actab_write_bulk(wl, 0x30, 0x158c, 32, 6, b67_actab_30_14d2);
-	b67_actab_write_bulk(wl, 0x30, 0x1592, 32, 6, b67_actab_30_1478);
-	b67_actab_write_bulk(wl, 0x30, 0x1598, 32, 6, b67_actab_30_147e);
-	b67_actab_write_bulk(wl, 0x30, 0x159e, 32, 6, b67_actab_30_1484);
-	b67_actab_write_bulk(wl, 0x30, 0x15a4, 32, 6, b67_actab_30_148a);
-	b67_actab_write_bulk(wl, 0x30, 0x15aa, 32, 6, b67_actab_30_1490);
-	b67_actab_write_bulk(wl, 0x30, 0x15b0, 32, 6, b67_actab_30_1496);
-	b67_actab_write_bulk(wl, 0x30, 0x15b6, 32, 6, b67_actab_30_149c);
-	b67_actab_write_bulk(wl, 0x30, 0x15bc, 32, 6, b67_actab_30_14a2);
-	b67_actab_write_bulk(wl, 0x30, 0x15c2, 32, 6, b67_actab_30_14a8);
+	b67_phy_ac_tab30_init(wl);
 	b67_actab_write_bulk(wl, 0x10, 0x1030, 32, 2, b67_actab_10_1030);
 }
 
@@ -849,16 +757,15 @@ static void b67_phy_ac_txgain_init(struct b67_wl *wl)
 		0x8a3, 0x8a3, 0x8a4, 0x8a4, 0x8a7, 0x8a9, 0x8ab, 0x8ad, 0x89c,
 		0x89c,
 	};
+	unsigned int core;
 	u16 co;
 
 	b67_phy_ac_tbl_lock(wl);
 	b67_phy_rmw(wl, 0x02e4, 0x0c00, 0x0800);
 	b67_phy_write(wl, 0x01ec, 0x9c40);
 	b67_phy_rmw(wl, 0x029e, 0x0001, 0x0001);
-	b67_actab_write_bulk(wl, 0x70, 0x000, 48, 128, b67_actab_70_000);
-	b67_actab_write_bulk(wl, 0x70, 0x000, 48, 128, b67_actab_70_000);
-	b67_actab_write_bulk(wl, 0x70, 0x000, 48, 128, b67_actab_70_000);
-	b67_actab_write_bulk(wl, 0x70, 0x000, 48, 128, b67_actab_70_000);
+	for (core = 0; core < B67_PHY_AC_CORES; core++)
+		b67_actab_write_bulk(wl, 0x70, 0x000, 48, 128, b67_actab_70_000);
 	b67_phy_rewrite(wl, 0x0419);
 	b67_phy_rewrite(wl, 0x0419);
 	b67_radio_rewrite_list(wl, 0, radio_regs, ARRAY_SIZE(radio_regs));
@@ -872,22 +779,14 @@ static void b67_phy_ac_txgain_init(struct b67_wl *wl)
 	}
 	b67_shm_write16(wl, B67_SHM_SHARED, 0x02f2, 0x05d7);
 	b67_shm_write16(wl, B67_SHM_SHARED, 0x02f4, 0x0457);
-	b67_actab_write_bulk(wl, 0x32, 0x060, 16, 2, b67_actab_32_060);
-	b67_actab_write(wl, 0x32, 0x062, 16, 0x0);
-	b67_phy_write(wl, 0x06a0, 0x0000);
-	b67_phy_write(wl, 0x06a1, 0x0000);
-	b67_actab_write_bulk(wl, 0x32, 0x064, 16, 2, b67_actab_32_060);
-	b67_actab_write(wl, 0x32, 0x066, 16, 0x0);
-	b67_phy_write(wl, 0x08a0, 0x0000);
-	b67_phy_write(wl, 0x08a1, 0x0000);
-	b67_actab_write_bulk(wl, 0x32, 0x068, 16, 2, b67_actab_32_060);
-	b67_actab_write(wl, 0x32, 0x06a, 16, 0x0);
-	b67_phy_write(wl, 0x0aa0, 0x0000);
-	b67_phy_write(wl, 0x0aa1, 0x0000);
-	b67_actab_write_bulk(wl, 0x32, 0x06c, 16, 2, b67_actab_32_060);
-	b67_actab_write(wl, 0x32, 0x06e, 16, 0x0);
-	b67_phy_write(wl, 0x0ca0, 0x0000);
-	b67_phy_write(wl, 0x0ca1, 0x0000);
+	for (core = 0; core < B67_PHY_AC_CORES; core++) {
+		co = core * B67_PHY_AC_CORE_STRIDE;
+		b67_actab_write_bulk(wl, 0x32, 0x060 + 4 * core, 16, 2,
+				     b67_actab_32_060);
+		b67_actab_write(wl, 0x32, 0x062 + 4 * core, 16, 0x0);
+		b67_phy_write(wl, 0x06a0 + co, 0x0000);
+		b67_phy_write(wl, 0x06a1 + co, 0x0000);
+	}
 	b67_phy_ac_tbl_unlock(wl);
 }
 
@@ -1143,6 +1042,11 @@ static void b67_phy_ac_rxcore_setstate(struct b67_wl *wl)
 	b67_phy_ac_reset_cca(wl);
 }
 
+/* 0x0321 to 0x0336, in the firmware's order */
+static const u16 b67_phy_ac_crs_regs[] = {
+	0x0324, 0x0330, 0x0321, 0x032d, 0x032a, 0x0336, 0x0327, 0x0333,
+};
+
 /*
  * Banks of the RX: 0x0321 to 0x0336, each core's 0x0710 to 0x0713 (b43's
  * CRS minimum power bank on the AC-PHY rev 1), core 0's cleared, and 0x1640
@@ -1157,62 +1061,36 @@ static void b67_phy_ac_rx_banks(struct b67_wl *wl,
 		{ 0x0713, 0x0003 }, { 0x0713, 0x0300 },
 	};
 	unsigned int i;
-	u16 co;
+	u16 co, mask, val;
 
-	for_each_core(co) {
+	for_each_core(co)
 		b67_phy_read(wl, 0x06dd + co);
-	}
 	b67_phy_ac_mac_check(wl);
-	b67_phy_rmw(wl, 0x0324, 0x007e, t->c->phy_0324);
-	b67_phy_rmw(wl, 0x0330, 0x007e, t->c->phy_0324);
-	b67_phy_rmw(wl, 0x0321, 0x007e, t->c->phy_0324);
-	b67_phy_rmw(wl, 0x032d, 0x007e, t->c->phy_0324);
-	b67_phy_rmw(wl, 0x032a, 0x007e, t->c->phy_0324);
-	b67_phy_rmw(wl, 0x0336, 0x007e, t->c->phy_0324);
-	b67_phy_rmw(wl, 0x0327, 0x007e, t->c->phy_0324);
-	b67_phy_rmw(wl, 0x0333, 0x007e, t->c->phy_0324);
+	for (i = 0; i < ARRAY_SIZE(b67_phy_ac_crs_regs); i++)
+		b67_phy_rmw(wl, b67_phy_ac_crs_regs[i], 0x007e, t->c->phy_0324);
 	for (i = 0; i < ARRAY_SIZE(regs_071x); i++)
 		b67_phy_clear(wl, regs_071x[i][0], regs_071x[i][1]);
-	b67_phy_rmw(wl, 0x0910, 0x0800, t->c->phy_0910);
-	b67_phy_rmw(wl, 0x0910, 0x0008, t->c->phy_0910_2);
-	b67_phy_rmw(wl, 0x0912, 0x0800, t->c->phy_0910);
-	b67_phy_rmw(wl, 0x0912, 0x0008, t->c->phy_0910_2);
-	b67_phy_rmw(wl, 0x0911, 0x0008, t->c->phy_0910_2);
-	b67_phy_rmw(wl, 0x0911, 0x0800, t->c->phy_0910);
-	b67_phy_rmw(wl, 0x0913, 0x0008, t->c->phy_0910_2);
-	b67_phy_rmw(wl, 0x0913, 0x0800, t->c->phy_0910);
-	b67_phy_rmw(wl, 0x0b10, 0x0800, t->c->phy_0910);
-	b67_phy_rmw(wl, 0x0b10, 0x0008, t->c->phy_0910_2);
-	b67_phy_rmw(wl, 0x0b12, 0x0800, t->c->phy_0910);
-	b67_phy_rmw(wl, 0x0b12, 0x0008, t->c->phy_0910_2);
-	b67_phy_rmw(wl, 0x0b11, 0x0008, t->c->phy_0910_2);
-	b67_phy_rmw(wl, 0x0b11, 0x0800, t->c->phy_0910);
-	b67_phy_rmw(wl, 0x0b13, 0x0008, t->c->phy_0910_2);
-	b67_phy_rmw(wl, 0x0b13, 0x0800, t->c->phy_0910);
-	b67_phy_rmw(wl, 0x0d10, 0x0800, t->c->phy_0910);
-	b67_phy_rmw(wl, 0x0d10, 0x0008, t->c->phy_0910_2);
-	b67_phy_rmw(wl, 0x0d12, 0x0800, t->c->phy_0910);
-	b67_phy_rmw(wl, 0x0d12, 0x0008, t->c->phy_0910_2);
-	b67_phy_rmw(wl, 0x0d11, 0x0008, t->c->phy_0910_2);
-	b67_phy_rmw(wl, 0x0d11, 0x0800, t->c->phy_0910);
-	b67_phy_rmw(wl, 0x0d13, 0x0008, t->c->phy_0910_2);
-	b67_phy_rmw(wl, 0x0d13, 0x0800, t->c->phy_0910);
-	b67_phy_rmw(wl, 0x1640, 0x0076, b67_phy_ac_sel(t, 0x0020, t->c->phy_1640));
-	b67_phy_rmw(wl, 0x1646, 0x0076, b67_phy_ac_sel(t, 0x0020, t->c->phy_1640));
-	b67_phy_rmw(wl, 0x1647, 0x0076, b67_phy_ac_sel(t, 0x0020, t->c->phy_1640));
-	b67_phy_rmw(wl, 0x1648, 0x0076, b67_phy_ac_sel(t, 0x0020, t->c->phy_1640));
-	b67_phy_rmw(wl, 0x1840, 0x0056, b67_phy_ac_sel(t, 0x0016, t->c->phy_1840));
-	b67_phy_rmw(wl, 0x1846, 0x0056, b67_phy_ac_sel(t, 0x0016, t->c->phy_1840));
-	b67_phy_rmw(wl, 0x1847, 0x0056, b67_phy_ac_sel(t, 0x0016, t->c->phy_1840));
-	b67_phy_rmw(wl, 0x1848, 0x0056, b67_phy_ac_sel(t, 0x0016, t->c->phy_1840));
-	b67_phy_rmw(wl, 0x1a40, 0x0056, b67_phy_ac_sel(t, 0x0016, t->c->phy_1840));
-	b67_phy_rmw(wl, 0x1a46, 0x0056, b67_phy_ac_sel(t, 0x0016, t->c->phy_1840));
-	b67_phy_rmw(wl, 0x1a47, 0x0056, b67_phy_ac_sel(t, 0x0016, t->c->phy_1840));
-	b67_phy_rmw(wl, 0x1a48, 0x0056, b67_phy_ac_sel(t, 0x0016, t->c->phy_1840));
-	b67_phy_rmw(wl, 0x1c40, 0x0056, b67_phy_ac_sel(t, 0x0016, t->c->phy_1840));
-	b67_phy_rmw(wl, 0x1c46, 0x0056, b67_phy_ac_sel(t, 0x0016, t->c->phy_1840));
-	b67_phy_rmw(wl, 0x1c47, 0x0056, b67_phy_ac_sel(t, 0x0016, t->c->phy_1840));
-	b67_phy_rmw(wl, 0x1c48, 0x0056, b67_phy_ac_sel(t, 0x0016, t->c->phy_1840));
+	for (co = B67_PHY_AC_CORE_STRIDE;
+	     co < B67_PHY_AC_CORES * B67_PHY_AC_CORE_STRIDE;
+	     co += B67_PHY_AC_CORE_STRIDE) {
+		b67_phy_rmw(wl, 0x0710 + co, 0x0800, t->c->phy_0910);
+		b67_phy_rmw(wl, 0x0710 + co, 0x0008, t->c->phy_0910_2);
+		b67_phy_rmw(wl, 0x0712 + co, 0x0800, t->c->phy_0910);
+		b67_phy_rmw(wl, 0x0712 + co, 0x0008, t->c->phy_0910_2);
+		b67_phy_rmw(wl, 0x0711 + co, 0x0008, t->c->phy_0910_2);
+		b67_phy_rmw(wl, 0x0711 + co, 0x0800, t->c->phy_0910);
+		b67_phy_rmw(wl, 0x0713 + co, 0x0008, t->c->phy_0910_2);
+		b67_phy_rmw(wl, 0x0713 + co, 0x0800, t->c->phy_0910);
+	}
+	for_each_core(co) {
+		mask = co ? 0x0056 : 0x0076;
+		val = co ? b67_phy_ac_sel(t, 0x0016, t->c->phy_1840) :
+			   b67_phy_ac_sel(t, 0x0020, t->c->phy_1640);
+		b67_phy_rmw(wl, 0x1640 + co, mask, val);
+		b67_phy_rmw(wl, 0x1646 + co, mask, val);
+		b67_phy_rmw(wl, 0x1647 + co, mask, val);
+		b67_phy_rmw(wl, 0x1648 + co, mask, val);
+	}
 }
 
 /*
@@ -1455,163 +1333,6 @@ static const u16 b67_phy_ac_rfseq_f6[B67_PHY_AC_CORES] = {
 	0x0f6, 0x0f7, 0x0f8, 0x506,
 };
 
-/* Every core's RX gains of a setting */
-static void b67_phy_ac_agc_gains(struct b67_wl *wl,
-				 const struct b67_phy_ac_agc *p)
-{
-	b67_phy_ac_mac_check(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_bulk_locked(wl, 0x5e, 0x010, 16, 7, b67_actab_5e_010);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_bulk_locked(wl, 0x5e, 0x050, 16, 7, b67_actab_5e_010);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_bulk_locked(wl, 0x5e, 0x020, 16, 13, b67_actab_5e_020);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_bulk_locked(wl, 0x5e, 0x060, 16, 13, b67_actab_5e_020);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_bulk_locked(wl, 0x7e, 0x010, 16, 7, b67_actab_5e_010);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_bulk_locked(wl, 0x7e, 0x050, 16, 7, b67_actab_5e_010);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_bulk_locked(wl, 0x7e, 0x020, 16, 13, b67_actab_5e_020);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_bulk_locked(wl, 0x7e, 0x060, 16, 13, b67_actab_5e_020);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_bulk_locked(wl, 0x9e, 0x010, 16, 7, b67_actab_5e_010);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_bulk_locked(wl, 0x9e, 0x050, 16, 7, b67_actab_5e_010);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_bulk_locked(wl, 0x9e, 0x020, 16, 13, b67_actab_5e_020);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_bulk_locked(wl, 0x9e, 0x060, 16, 13, b67_actab_5e_020);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_bulk_locked(wl, 0xbe, 0x010, 16, 7, b67_actab_5e_010);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_bulk_locked(wl, 0xbe, 0x050, 16, 7, b67_actab_5e_010);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_bulk_locked(wl, 0xbe, 0x020, 16, 13, b67_actab_5e_020);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_bulk_locked(wl, 0xbe, 0x060, 16, 13, b67_actab_5e_020);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_bulk_locked(wl, 0x5e, 0x010, 16, 7, b67_actab_5e_010);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_bulk_locked(wl, 0x5e, 0x050, 16, 7, b67_actab_5e_010);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_bulk_locked(wl, 0x5e, 0x020, 16, 13, b67_actab_5e_020);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_bulk_locked(wl, 0x5e, 0x060, 16, 13, b67_actab_5e_020);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_bulk_locked(wl, 0x7e, 0x010, 16, 7, b67_actab_5e_010);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_bulk_locked(wl, 0x7e, 0x050, 16, 7, b67_actab_5e_010);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_bulk_locked(wl, 0x7e, 0x020, 16, 13, b67_actab_5e_020);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_bulk_locked(wl, 0x7e, 0x060, 16, 13, b67_actab_5e_020);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_bulk_locked(wl, 0x9e, 0x010, 16, 7, b67_actab_5e_010);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_bulk_locked(wl, 0x9e, 0x050, 16, 7, b67_actab_5e_010);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_bulk_locked(wl, 0x9e, 0x020, 16, 13, b67_actab_5e_020);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_bulk_locked(wl, 0x9e, 0x060, 16, 13, b67_actab_5e_020);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_bulk_locked(wl, 0xbe, 0x010, 16, 7, b67_actab_5e_010);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_bulk_locked(wl, 0xbe, 0x050, 16, 7, b67_actab_5e_010);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_bulk_locked(wl, 0xbe, 0x020, 16, 13, b67_actab_5e_020);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_bulk_locked(wl, 0xbe, 0x060, 16, 13, b67_actab_5e_020);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_cells(wl, 0x15, 0x008, 16, 6, b67_actab_15_008);
-	b67_phy_rmw(wl, 0x0730, 0x0018, p->r0730);
-	b67_actab_write_cells(wl, 0x15, 0x020, 16, 6, b67_actab_15_008);
-	b67_phy_rmw(wl, 0x0930, 0x0018, p->r0730);
-	b67_actab_write_cells(wl, 0x15, 0x038, 16, 6, b67_actab_15_008);
-	b67_phy_rmw(wl, 0x0b30, 0x0018, p->r0730);
-	b67_actab_write_cells(wl, 0x15, 0x050, 16, 6, b67_actab_15_008);
-	b67_phy_rmw(wl, 0x0d30, 0x0018, p->r0730);
-	b67_actab_write_bulk(wl, 0x44, 0x008, 16, 6, b67_actab_44_008);
-	b67_actab_write_bulk(wl, 0x45, 0x008, 16, 6, b67_actab_45_008);
-	b67_actab_write_bulk(wl, 0x64, 0x008, 16, 6, b67_actab_44_008);
-	b67_actab_write_bulk(wl, 0x65, 0x008, 16, 6, b67_actab_45_008);
-	b67_actab_write_bulk(wl, 0x84, 0x008, 16, 6, b67_actab_44_008);
-	b67_actab_write_bulk(wl, 0x85, 0x008, 16, 6, b67_actab_45_008);
-	b67_actab_write_bulk(wl, 0xa4, 0x008, 16, 6, b67_actab_44_008);
-	b67_actab_write_bulk(wl, 0xa5, 0x008, 16, 6, b67_actab_45_008);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_cells(wl, 0x15, 0x008, 16, 6, b67_actab_15_008);
-	b67_phy_rewrite(wl, 0x0730);
-	b67_actab_write_cells(wl, 0x15, 0x020, 16, 6, b67_actab_15_008);
-	b67_phy_rewrite(wl, 0x0930);
-	b67_actab_write_cells(wl, 0x15, 0x038, 16, 6, b67_actab_15_008);
-	b67_phy_rewrite(wl, 0x0b30);
-	b67_actab_write_cells(wl, 0x15, 0x050, 16, 6, b67_actab_15_008);
-	b67_phy_rewrite(wl, 0x0d30);
-	b67_actab_write_bulk(wl, 0x44, 0x010, 16, 7, p->gain_010);
-	b67_actab_write_bulk(wl, 0x45, 0x010, 16, 7, p->bits_010);
-	b67_actab_write_bulk(wl, 0x64, 0x010, 16, 7, p->gain_010);
-	b67_actab_write_bulk(wl, 0x65, 0x010, 16, 7, p->bits_010);
-	b67_actab_write_bulk(wl, 0x84, 0x010, 16, 7, p->gain_010);
-	b67_actab_write_bulk(wl, 0x85, 0x010, 16, 7, p->bits_010);
-	b67_actab_write_bulk(wl, 0xa4, 0x010, 16, 7, p->gain_010);
-	b67_actab_write_bulk(wl, 0xa5, 0x010, 16, 7, p->bits_010);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_bulk(wl, 0x44, 0x020, 16, 13, p->gain_020);
-	b67_actab_write_bulk(wl, 0x45, 0x020, 16, 13, p->bits_020);
-	b67_actab_write_bulk(wl, 0x5e, 0x020, 16, 13, b67_actab_5e_020);
-	b67_actab_write_bulk(wl, 0x5e, 0x060, 16, 13, b67_actab_5e_020);
-	b67_actab_write_bulk(wl, 0x64, 0x020, 16, 13, p->gain_020);
-	b67_actab_write_bulk(wl, 0x65, 0x020, 16, 13, p->bits_020);
-	b67_actab_write_bulk(wl, 0x7e, 0x020, 16, 13, b67_actab_5e_020);
-	b67_actab_write_bulk(wl, 0x7e, 0x060, 16, 13, b67_actab_5e_020);
-	b67_actab_write_bulk(wl, 0x84, 0x020, 16, 13, p->gain_020);
-	b67_actab_write_bulk(wl, 0x85, 0x020, 16, 13, p->bits_020);
-	b67_actab_write_bulk(wl, 0x9e, 0x020, 16, 13, b67_actab_5e_020);
-	b67_actab_write_bulk(wl, 0x9e, 0x060, 16, 13, b67_actab_5e_020);
-	b67_actab_write_bulk(wl, 0xa4, 0x020, 16, 13, p->gain_020);
-	b67_actab_write_bulk(wl, 0xa5, 0x020, 16, 13, p->bits_020);
-	b67_actab_write_bulk(wl, 0xbe, 0x020, 16, 13, b67_actab_5e_020);
-	b67_actab_write_bulk(wl, 0xbe, 0x060, 16, 13, b67_actab_5e_020);
-	b67_phy_ac_tbl_unlock(wl);
-}
-
 /* A table write under its own lock */
 static void b67_phy_ac_agc_tab(struct b67_wl *wl, u16 id, u16 offset,
 			       size_t len, const u16 *cells)
@@ -1619,6 +1340,83 @@ static void b67_phy_ac_agc_tab(struct b67_wl *wl, u16 id, u16 offset,
 	b67_phy_ac_tbl_lock(wl);
 	b67_actab_write_bulk_locked(wl, id, offset, 16, len, cells);
 	b67_phy_ac_tbl_unlock(wl);
+}
+
+/* Table 0x5e of every core, twice, each write under its own lock */
+static void b67_phy_ac_agc_tab5e(struct b67_wl *wl)
+{
+	unsigned int core, pass;
+	u16 id;
+
+	for (pass = 0; pass < 2; pass++) {
+		for (core = 0; core < B67_PHY_AC_CORES; core++) {
+			id = 0x5e + core * B67_ACTAB_CORE_STRIDE;
+			b67_phy_ac_agc_tab(wl, id, 0x010, 7, b67_actab_5e_010);
+			b67_phy_ac_agc_tab(wl, id, 0x050, 7, b67_actab_5e_010);
+			b67_phy_ac_agc_tab(wl, id, 0x020, 13, b67_actab_5e_020);
+			b67_phy_ac_agc_tab(wl, id, 0x060, 13, b67_actab_5e_020);
+		}
+	}
+}
+
+/* Every core's RX gains of a setting */
+static void b67_phy_ac_agc_gains(struct b67_wl *wl,
+				 const struct b67_phy_ac_agc *p)
+{
+	unsigned int core;
+	u16 co, id;
+
+	b67_phy_ac_mac_check(wl);
+	b67_phy_ac_agc_tab5e(wl);
+	b67_phy_ac_tbl_lock(wl);
+	for (core = 0; core < B67_PHY_AC_CORES; core++) {
+		co = core * B67_PHY_AC_CORE_STRIDE;
+		b67_actab_write_cells(wl, 0x15, 0x008 + core * 0x18, 16, 6,
+				      b67_actab_15_008);
+		b67_phy_rmw(wl, 0x0730 + co, 0x0018, p->r0730);
+	}
+	for (core = 0; core < B67_PHY_AC_CORES; core++) {
+		b67_actab_write_bulk(wl, B67_ACTAB_GAIN(core), 0x008, 16, 6,
+				     b67_actab_44_008);
+		b67_actab_write_bulk(wl, B67_ACTAB_GAINBITS(core), 0x008, 16, 6,
+				     b67_actab_45_008);
+	}
+	b67_phy_ac_tbl_unlock(wl);
+	b67_phy_ac_tbl_lock(wl);
+	b67_phy_ac_tab15_load(wl);
+	for (core = 0; core < B67_PHY_AC_CORES; core++) {
+		b67_actab_write_bulk(wl, B67_ACTAB_GAIN(core), 0x010, 16, 7,
+				     p->gain_010);
+		b67_actab_write_bulk(wl, B67_ACTAB_GAINBITS(core), 0x010, 16, 7,
+				     p->bits_010);
+	}
+	b67_phy_ac_tbl_unlock(wl);
+	b67_phy_ac_tbl_lock(wl);
+	for (core = 0; core < B67_PHY_AC_CORES; core++) {
+		id = 0x5e + core * B67_ACTAB_CORE_STRIDE;
+		b67_actab_write_bulk(wl, B67_ACTAB_GAIN(core), 0x020, 16, 13,
+				     p->gain_020);
+		b67_actab_write_bulk(wl, B67_ACTAB_GAINBITS(core), 0x020, 16, 13,
+				     p->bits_020);
+		b67_actab_write_bulk(wl, id, 0x020, 16, 13, b67_actab_5e_020);
+		b67_actab_write_bulk(wl, id, 0x060, 16, 13, b67_actab_5e_020);
+	}
+	b67_phy_ac_tbl_unlock(wl);
+}
+
+/* A core's RX gains of a setting, each write under its own lock */
+static void b67_phy_ac_agc_core_gains(struct b67_wl *wl,
+				      const struct b67_phy_ac_agc *p,
+				      unsigned int core)
+{
+	u16 gain = B67_ACTAB_GAIN(core), bits = B67_ACTAB_GAINBITS(core);
+
+	b67_phy_ac_agc_tab(wl, bits, 0x008, 6, b67_actab_45_008);
+	b67_phy_ac_agc_tab(wl, gain, 0x008, 6, b67_actab_44_008);
+	b67_phy_ac_agc_tab(wl, bits, 0x010, 7, p->bits_010);
+	b67_phy_ac_agc_tab(wl, gain, 0x010, 7, p->gain_010);
+	b67_phy_ac_agc_tab(wl, bits, 0x020, 13, p->core_bits_020);
+	b67_phy_ac_agc_tab(wl, gain, 0x020, 13, p->core_gain_020);
 }
 
 /*
@@ -1631,7 +1429,6 @@ static void b67_phy_ac_agc_core(struct b67_wl *wl,
 				unsigned int core, u16 r06ee, u16 radio_0b6)
 {
 	u16 co = core * B67_PHY_AC_CORE_STRIDE;
-	u16 gain = B67_ACTAB_GAIN(core), bits = B67_ACTAB_GAINBITS(core);
 	const u16 regs[][2] = {
 		{ 0x06de + co, p->r06de }, { 0x06df + co, 0x0204 },
 		{ 0x06e0 + co, p->r06e0 }, { 0x06e1 + co, 0x0204 },
@@ -1640,12 +1437,7 @@ static void b67_phy_ac_agc_core(struct b67_wl *wl,
 	};
 	unsigned int i;
 
-	b67_phy_ac_agc_tab(wl, bits, 0x008, 6, b67_actab_45_008);
-	b67_phy_ac_agc_tab(wl, gain, 0x008, 6, b67_actab_44_008);
-	b67_phy_ac_agc_tab(wl, bits, 0x010, 7, p->bits_010);
-	b67_phy_ac_agc_tab(wl, gain, 0x010, 7, p->gain_010);
-	b67_phy_ac_agc_tab(wl, bits, 0x020, 13, p->core_bits_020);
-	b67_phy_ac_agc_tab(wl, gain, 0x020, 13, p->core_gain_020);
+	b67_phy_ac_agc_core_gains(wl, p, core);
 	b67_phy_write(wl, 0x06dc + co, p->r06dc);
 	b67_phy_write(wl, 0x06dd + co, p->r06dd);
 	b67_phy_ac_tbl_lock(wl);
@@ -1681,7 +1473,7 @@ static void b67_phy_ac_agc_setting(struct b67_wl *wl,
 				   u16 r06ee, u16 radio_0b6)
 {
 	const struct b67_phy_ac_bw *bw = t->bw;
-	unsigned int core, pass;
+	unsigned int core, pass, i;
 
 	for (pass = 0; pass < 2; pass++) {
 		b67_phy_rewrite(wl, 0x01aa);
@@ -1692,14 +1484,8 @@ static void b67_phy_ac_agc_setting(struct b67_wl *wl,
 		b67_phy_read(wl, 0x06dd);
 	}
 	b67_phy_ac_mac_check(wl);
-	b67_phy_rmw(wl, 0x0324, 0x1600, 0x0000);
-	b67_phy_rmw(wl, 0x0330, 0x1600, 0x0000);
-	b67_phy_rmw(wl, 0x0321, 0x1600, 0x0000);
-	b67_phy_rmw(wl, 0x032d, 0x1600, 0x0000);
-	b67_phy_rmw(wl, 0x032a, 0x1600, 0x0000);
-	b67_phy_rmw(wl, 0x0336, 0x1600, 0x0000);
-	b67_phy_rmw(wl, 0x0327, 0x1600, 0x0000);
-	b67_phy_rmw(wl, 0x0333, 0x1600, 0x0000);
+	for (i = 0; i < ARRAY_SIZE(b67_phy_ac_crs_regs); i++)
+		b67_phy_rmw(wl, b67_phy_ac_crs_regs[i], 0x1600, 0x0000);
 	b67_phy_rmw(wl, 0x1140, 0x0002, 0x0002);
 	b67_phy_rmw(wl, 0x1140, 0x0001, 0x0001);
 	b67_phy_rmw(wl, 0x1156, 0x00c0, 0x0080);
@@ -1723,7 +1509,9 @@ static void b67_phy_ac_agc_setting(struct b67_wl *wl,
 
 /*
  * Each core's AGC registers copied to its bank at 0x1720 (the AX-PHY's
- * b67_phy_ax_1720_copy()), between the two settings
+ * b67_phy_ax_1720_copy()), between the two settings, and its RX gain tables
+ * read, then written to their bank from table 0x144 of core 0 on: as the
+ * capture has them, not as they were read
  */
 static void b67_phy_ac_agc_copy(struct b67_wl *wl)
 {
@@ -1735,8 +1523,23 @@ static void b67_phy_ac_agc_copy(struct b67_wl *wl)
 		0x06e1, 0x06e2, 0x06e3, 0x06e4, 0x06e5, 0x079b, 0x06fe, 0x06e8,
 		0x06d0, 0x06d1, 0x06d3, 0x06d7, 0x06ea, 0x06f2, 0x06f0, 0x06e6,
 	};
-	unsigned int i;
-	u16 co;
+	/* Table 0x39 by 8 cells, after reads of table 0x15 at each */
+	static const u16 *const tab39[] = {
+		b67_actab_39_000, b67_actab_39_008, b67_actab_15_010,
+		b67_actab_39_018, b67_actab_39_008, b67_actab_15_010,
+		b67_actab_39_030, b67_actab_39_008, b67_actab_15_010,
+		b67_actab_39_048, b67_actab_39_008, b67_actab_15_010,
+	};
+	static const u16 *const gains[B67_PHY_AC_CORES] = {
+		b67_actab_145_000, b67_actab_165_000, b67_actab_185_000,
+		b67_actab_1a5_000,
+	};
+	static const u32 *const tab147[B67_PHY_AC_CORES] = {
+		b67_actab_147_000, b67_actab_167_000, b67_actab_187_000,
+		b67_actab_1a7_000,
+	};
+	unsigned int i, core;
+	u16 co, id;
 
 	b67_phy_write(wl, 0x1246, 0x3344);
 	b67_phy_write(wl, 0x1247, 0x262a);
@@ -1748,70 +1551,38 @@ static void b67_phy_ac_agc_copy(struct b67_wl *wl)
 		for (i = 0; i < ARRAY_SIZE(regs); i++)
 			b67_phy_write(wl, 0x1720 + i + co,
 				      b67_phy_read(wl, regs[i] + co));
-	b67_actab_peek(wl, 0x15, 0x000, 16, 7);
-	b67_actab_write_bulk(wl, 0x39, 0x000, 16, 7, b67_actab_39_000);
-	b67_actab_peek(wl, 0x15, 0x008, 16, 7);
-	b67_actab_write_bulk(wl, 0x39, 0x008, 16, 7, b67_actab_39_008);
-	b67_actab_peek(wl, 0x15, 0x010, 16, 7);
-	b67_actab_write_bulk(wl, 0x39, 0x010, 16, 7, b67_actab_15_010);
-	b67_actab_peek(wl, 0x15, 0x018, 16, 7);
-	b67_actab_write_bulk(wl, 0x39, 0x018, 16, 7, b67_actab_39_018);
-	b67_actab_peek(wl, 0x15, 0x020, 16, 7);
-	b67_actab_write_bulk(wl, 0x39, 0x020, 16, 7, b67_actab_39_008);
-	b67_actab_peek(wl, 0x15, 0x028, 16, 7);
-	b67_actab_write_bulk(wl, 0x39, 0x028, 16, 7, b67_actab_15_010);
-	b67_actab_peek(wl, 0x15, 0x030, 16, 7);
-	b67_actab_write_bulk(wl, 0x39, 0x030, 16, 7, b67_actab_39_030);
-	b67_actab_peek(wl, 0x15, 0x038, 16, 7);
-	b67_actab_write_bulk(wl, 0x39, 0x038, 16, 7, b67_actab_39_008);
-	b67_actab_peek(wl, 0x15, 0x040, 16, 7);
-	b67_actab_write_bulk(wl, 0x39, 0x040, 16, 7, b67_actab_15_010);
-	b67_actab_peek(wl, 0x15, 0x048, 16, 7);
-	b67_actab_write_bulk(wl, 0x39, 0x048, 16, 7, b67_actab_39_048);
-	b67_actab_peek(wl, 0x15, 0x050, 16, 7);
-	b67_actab_write_bulk(wl, 0x39, 0x050, 16, 7, b67_actab_39_008);
-	b67_actab_peek(wl, 0x15, 0x058, 16, 7);
-	b67_actab_write_bulk(wl, 0x39, 0x058, 16, 7, b67_actab_15_010);
-	b67_actab_peek(wl, 0x44, 0x000, 16, 119);
-	b67_actab_write_bulk(wl, 0x145, 0x000, 16, 119, b67_actab_145_000);
-	b67_actab_peek(wl, 0x64, 0x000, 16, 119);
-	b67_actab_write_bulk(wl, 0x165, 0x000, 16, 119, b67_actab_165_000);
-	b67_actab_peek(wl, 0x84, 0x000, 16, 119);
-	b67_actab_write_bulk(wl, 0x185, 0x000, 16, 119, b67_actab_185_000);
-	b67_actab_peek(wl, 0xa4, 0x000, 16, 119);
-	b67_actab_write_bulk(wl, 0x1a5, 0x000, 16, 119, b67_actab_1a5_000);
-	b67_actab_peek(wl, 0x45, 0x000, 16, 119);
-	b67_actab_write_bulk(wl, 0x146, 0x000, 16, 119, b67_actab_146_000);
-	b67_actab_peek(wl, 0x65, 0x000, 16, 119);
-	b67_actab_write_bulk(wl, 0x166, 0x000, 16, 119, b67_actab_146_000);
-	b67_actab_peek(wl, 0x85, 0x000, 16, 119);
-	b67_actab_write_bulk(wl, 0x186, 0x000, 16, 119, b67_actab_146_000);
-	b67_actab_peek(wl, 0xa5, 0x000, 16, 119);
-	b67_actab_write_bulk(wl, 0x1a6, 0x000, 16, 119, b67_actab_146_000);
-	b67_actab_peek(wl, 0x5e, 0x000, 16, 105);
-	b67_actab_write_bulk(wl, 0x144, 0x000, 16, 105, b67_actab_144_000);
-	b67_actab_peek(wl, 0x7e, 0x000, 16, 105);
-	b67_actab_write_bulk(wl, 0x164, 0x000, 16, 105, b67_actab_144_000);
-	b67_actab_peek(wl, 0x9e, 0x000, 16, 105);
-	b67_actab_write_bulk(wl, 0x184, 0x000, 16, 105, b67_actab_144_000);
-	b67_actab_peek(wl, 0xbe, 0x000, 16, 105);
-	b67_actab_write_bulk(wl, 0x1a4, 0x000, 16, 105, b67_actab_144_000);
-	b67_actab_peek(wl, 0x46, 0x000, 32, 22);
-	b67_actab_write_bulk(wl, 0x147, 0x000, 32, 22, b67_actab_147_000);
-	b67_actab_peek(wl, 0x66, 0x000, 32, 22);
-	b67_actab_write_bulk(wl, 0x167, 0x000, 32, 22, b67_actab_167_000);
-	b67_actab_peek(wl, 0x86, 0x000, 32, 22);
-	b67_actab_write_bulk(wl, 0x187, 0x000, 32, 22, b67_actab_187_000);
-	b67_actab_peek(wl, 0xa6, 0x000, 32, 22);
-	b67_actab_write_bulk(wl, 0x1a7, 0x000, 32, 22, b67_actab_1a7_000);
-	b67_actab_peek(wl, 0x7f, 0x000, 32, 9);
-	b67_actab_write_bulk(wl, 0x148, 0x000, 32, 9, b67_actab_148_000);
-	b67_actab_peek(wl, 0x9f, 0x000, 32, 9);
-	b67_actab_write_bulk(wl, 0x168, 0x000, 32, 9, b67_actab_148_000);
-	b67_actab_peek(wl, 0xbf, 0x000, 32, 9);
-	b67_actab_write_bulk(wl, 0x188, 0x000, 32, 9, b67_actab_148_000);
-	b67_actab_peek(wl, 0xdf, 0x000, 32, 9);
-	b67_actab_write_bulk(wl, 0x1a8, 0x000, 32, 9, b67_actab_148_000);
+	for (i = 0; i < ARRAY_SIZE(tab39); i++) {
+		b67_actab_peek(wl, 0x15, 8 * i, 16, 7);
+		b67_actab_write_bulk(wl, 0x39, 8 * i, 16, 7, tab39[i]);
+	}
+	for (core = 0; core < B67_PHY_AC_CORES; core++) {
+		b67_actab_peek(wl, B67_ACTAB_GAIN(core), 0x000, 16, 119);
+		b67_actab_write_bulk(wl, B67_ACTAB_GAIN_BANK(core), 0x000, 16,
+				     119, gains[core]);
+	}
+	for (core = 0; core < B67_PHY_AC_CORES; core++) {
+		b67_actab_peek(wl, B67_ACTAB_GAINBITS(core), 0x000, 16, 119);
+		b67_actab_write_bulk(wl, B67_ACTAB_GAIN_BANK(core) + 1, 0x000, 16,
+				     119, b67_actab_146_000);
+	}
+	for (core = 0; core < B67_PHY_AC_CORES; core++) {
+		id = core * B67_ACTAB_CORE_STRIDE;
+		b67_actab_peek(wl, 0x5e + id, 0x000, 16, 105);
+		b67_actab_write_bulk(wl, B67_ACTAB_GAIN_BANK(core) - 1, 0x000, 16,
+				     105, b67_actab_144_000);
+	}
+	for (core = 0; core < B67_PHY_AC_CORES; core++) {
+		id = core * B67_ACTAB_CORE_STRIDE;
+		b67_actab_peek(wl, 0x46 + id, 0x000, 32, 22);
+		b67_actab_write_bulk(wl, B67_ACTAB_GAIN_BANK(core) + 2, 0x000, 32,
+				     22, tab147[core]);
+	}
+	for (core = 0; core < B67_PHY_AC_CORES; core++) {
+		id = core * B67_ACTAB_CORE_STRIDE;
+		b67_actab_peek(wl, 0x7f + id, 0x000, 32, 9);
+		b67_actab_write_bulk(wl, B67_ACTAB_GAIN_BANK(core) + 3, 0x000, 32,
+				     9, b67_actab_148_000);
+	}
 	b67_phy_ac_tbl_unlock(wl);
 }
 
@@ -1935,6 +1706,23 @@ static void b67_phy_ac_tpc_start_write(struct b67_wl *wl,
 }
 
 /*
+ * A TX pulse with the TSSI path of the core at @co, which sets its bit 2 of
+ * 0x0727 or reads it back
+ */
+static void b67_phy_ac_tssi_pulse(struct b67_wl *wl, u16 co, bool set)
+{
+	b67_phy_rewrite(wl, 0x0072);
+	b67_phy_rmw(wl, 0x01a5, 0x0004, 0x0004);
+	b67_phy_rewrite(wl, 0x0168);
+	b67_phy_rmw(wl, 0x01a5, 0x0004, 0x0000);
+	if (set)
+		b67_phy_rmw(wl, 0x0727 + co, 0x0004, 0x0004);
+	else
+		b67_phy_rewrite(wl, 0x0727 + co);
+	b67_phy_rewrite(wl, 0x073c + co);
+}
+
+/*
  * The hardware TX power loop off, each core's TSSI path in the radio and a
  * TX pulse of each core (the AX-PHY's __b67_phy_ax_tx_pulse()), the loop on
  * again. A switch keeps each core's estimate and restarts its loop there.
@@ -1951,30 +1739,8 @@ static void b67_phy_ac_tssi_setup(struct b67_wl *wl, struct b67_phy_ac_tune *t)
 		b67_phy_rmw(wl, 0x0678 + co, 0x0004, 0x0004);
 	}
 	b67_phy_write(wl, 0x4641, 0x7f80);
-	b67_phy_rewrite(wl, 0x0072);
-	b67_phy_rmw(wl, 0x01a5, 0x0004, 0x0004);
-	b67_phy_rewrite(wl, 0x0168);
-	b67_phy_rmw(wl, 0x01a5, 0x0004, 0x0000);
-	b67_phy_rmw(wl, 0x0727, 0x0004, 0x0004);
-	b67_phy_rewrite(wl, 0x073c);
-	b67_phy_rewrite(wl, 0x0072);
-	b67_phy_rmw(wl, 0x01a5, 0x0004, 0x0004);
-	b67_phy_rewrite(wl, 0x0168);
-	b67_phy_rmw(wl, 0x01a5, 0x0004, 0x0000);
-	b67_phy_rmw(wl, 0x0927, 0x0004, 0x0004);
-	b67_phy_rewrite(wl, 0x093c);
-	b67_phy_rewrite(wl, 0x0072);
-	b67_phy_rmw(wl, 0x01a5, 0x0004, 0x0004);
-	b67_phy_rewrite(wl, 0x0168);
-	b67_phy_rmw(wl, 0x01a5, 0x0004, 0x0000);
-	b67_phy_rmw(wl, 0x0b27, 0x0004, 0x0004);
-	b67_phy_rewrite(wl, 0x0b3c);
-	b67_phy_rewrite(wl, 0x0072);
-	b67_phy_rmw(wl, 0x01a5, 0x0004, 0x0004);
-	b67_phy_rewrite(wl, 0x0168);
-	b67_phy_rmw(wl, 0x01a5, 0x0004, 0x0000);
-	b67_phy_rmw(wl, 0x0d27, 0x0004, 0x0004);
-	b67_phy_rewrite(wl, 0x0d3c);
+	for_each_core(co)
+		b67_phy_ac_tssi_pulse(wl, co, true);
 	b67_radio_rmw(wl, 0x06f, 0x0001, 0x0001);
 	b67_radio_rewrite(wl, 0x06d);
 	b67_radio_rewrite(wl, 0x06e);
@@ -2056,80 +1822,11 @@ static void b67_phy_ac_gain_reload(struct b67_wl *wl)
 		0x1145, 0x1145, 0x1146, 0x1146, 0x1147, 0x1147, 0x1159, 0x1153,
 		0x125a,
 	};
+	unsigned int core;
 
 	b67_phy_ac_reset_cca(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_bulk_locked(wl, 0x45, 0x008, 16, 6, b67_actab_45_008);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_bulk_locked(wl, 0x44, 0x008, 16, 6, b67_actab_44_008);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_bulk_locked(wl, 0x45, 0x010, 16, 7, b67_actab_45_010);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_bulk_locked(wl, 0x44, 0x010, 16, 7, b67_actab_44_010);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_bulk_locked(wl, 0x45, 0x020, 16, 13, b67_actab_45_020_3);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_bulk_locked(wl, 0x44, 0x020, 16, 13, b67_actab_44_020_3);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_bulk_locked(wl, 0x65, 0x008, 16, 6, b67_actab_45_008);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_bulk_locked(wl, 0x64, 0x008, 16, 6, b67_actab_44_008);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_bulk_locked(wl, 0x65, 0x010, 16, 7, b67_actab_45_010);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_bulk_locked(wl, 0x64, 0x010, 16, 7, b67_actab_44_010);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_bulk_locked(wl, 0x65, 0x020, 16, 13, b67_actab_45_020_3);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_bulk_locked(wl, 0x64, 0x020, 16, 13, b67_actab_44_020_3);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_bulk_locked(wl, 0x85, 0x008, 16, 6, b67_actab_45_008);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_bulk_locked(wl, 0x84, 0x008, 16, 6, b67_actab_44_008);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_bulk_locked(wl, 0x85, 0x010, 16, 7, b67_actab_45_010);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_bulk_locked(wl, 0x84, 0x010, 16, 7, b67_actab_44_010);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_bulk_locked(wl, 0x85, 0x020, 16, 13, b67_actab_45_020_3);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_bulk_locked(wl, 0x84, 0x020, 16, 13, b67_actab_44_020_3);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_bulk_locked(wl, 0xa5, 0x008, 16, 6, b67_actab_45_008);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_bulk_locked(wl, 0xa4, 0x008, 16, 6, b67_actab_44_008);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_bulk_locked(wl, 0xa5, 0x010, 16, 7, b67_actab_45_010);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_bulk_locked(wl, 0xa4, 0x010, 16, 7, b67_actab_44_010);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_bulk_locked(wl, 0xa5, 0x020, 16, 13, b67_actab_45_020_3);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_bulk_locked(wl, 0xa4, 0x020, 16, 13, b67_actab_44_020_3);
-	b67_phy_ac_tbl_unlock(wl);
+	for (core = 0; core < B67_PHY_AC_CORES; core++)
+		b67_phy_ac_agc_core_gains(wl, &b67_phy_ac_agcs[1], core);
 	b67_phy_rewrite_list(wl, 0, list1, ARRAY_SIZE(list1));
 	b67_phy_write(wl, 0x1244, 0x3344);
 	b67_phy_write(wl, 0x1245, 0x262a);
@@ -2149,9 +1846,18 @@ static void b67_phy_ac_02a0_init(struct b67_wl *wl)
 	b67_phy_write(wl, 0x02a1, 0x5ec0);
 }
 
+/* A cell of table 0x0d under its own lock */
+static void b67_phy_ac_tab0d_write(struct b67_wl *wl, u16 off, u32 val)
+{
+	b67_phy_ac_tbl_lock(wl);
+	b67_actab_write_locked(wl, 0x0d, off, 32, val);
+	b67_phy_ac_tbl_unlock(wl);
+}
+
 /*
- * Each core's 0x0660 and table 0x0d, of which the meaning is not known; ten
- * of its cells are the bandwidth's
+ * Each core's 0x0660 and table 0x0d, of which the meaning is not known: 0x001
+ * to 0x003 cleared with 0x041 to 0x043, 0x004 to 0x021, then 0x044 to 0x05f,
+ * ten of which are the bandwidth's, and six cells more
  */
 static void b67_phy_ac_tab0d_setup(struct b67_wl *wl,
 				   const struct b67_phy_ac_tune *t)
@@ -2169,236 +1875,38 @@ static void b67_phy_ac_tab0d_setup(struct b67_wl *wl,
 		{ 0x009c, 0x0077 }, { 0x009d, 0x0014 }, { 0x009e, 0x0028 },
 		{ 0x009f, 0x0014 }, { 0x00a0, 0x0118 }, { 0x00a1, 0x006a },
 	};
-	u16 co;
+	/* 0x044 on; 0: the bandwidth's */
+	static const u32 cells_044[] = {
+		0, 0, 0, 0, 0x89844c, 0x89844c, 0x89844c, 0x89844c,
+		0, 0, 0, 0x89844c, 0x89844c, 0x89844c, 0x89844c, 0x89844c,
+		0, 0, 0, 0x89844c, 0x89844c, 0x89844c, 0x89844c, 0x89844c,
+		0x9604b0, 0x9604b0, 0x9604b0, 0x9604b0,
+	};
+	unsigned int i;
+	u16 co, off;
 
 	b67_phy_rmw(wl, 0x0080, 0x0008, 0x0008);
 	b67_phy_rewrite(wl, 0x0080);
 	b67_phy_rewrite(wl, 0x0080);
 	b67_phy_rmw(wl, 0x0080, 0x0001, 0x0000);
-	for_each_core(co) {
+	for_each_core(co)
 		b67_phy_rmw(wl, 0x0660 + co, 0x0080, 0x0080);
-	}
 	b67_phy_write_list(wl, 0, list1, ARRAY_SIZE(list1));
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_locked(wl, 0x0d, 0x001, 32, 0x0);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_locked(wl, 0x0d, 0x041, 32, 0x0);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_locked(wl, 0x0d, 0x002, 32, 0x0);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_locked(wl, 0x0d, 0x042, 32, 0x0);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_locked(wl, 0x0d, 0x003, 32, 0x0);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_locked(wl, 0x0d, 0x043, 32, 0x0);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_locked(wl, 0x0d, 0x004, 32, 0x80);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_locked(wl, 0x0d, 0x005, 32, 0x80);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_locked(wl, 0x0d, 0x006, 32, 0x80);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_locked(wl, 0x0d, 0x007, 32, 0x80);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_locked(wl, 0x0d, 0x008, 32, 0x80);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_locked(wl, 0x0d, 0x009, 32, 0x80);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_locked(wl, 0x0d, 0x00a, 32, 0x80);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_locked(wl, 0x0d, 0x00b, 32, 0x80);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_locked(wl, 0x0d, 0x00c, 32, 0x80);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_locked(wl, 0x0d, 0x00d, 32, 0x80);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_locked(wl, 0x0d, 0x00e, 32, 0x80);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_locked(wl, 0x0d, 0x00f, 32, 0x80);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_locked(wl, 0x0d, 0x010, 32, 0x80);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_locked(wl, 0x0d, 0x011, 32, 0x80);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_locked(wl, 0x0d, 0x012, 32, 0x80);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_locked(wl, 0x0d, 0x013, 32, 0x80);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_locked(wl, 0x0d, 0x014, 32, 0x80);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_locked(wl, 0x0d, 0x015, 32, 0x80);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_locked(wl, 0x0d, 0x016, 32, 0x80);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_locked(wl, 0x0d, 0x017, 32, 0x80);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_locked(wl, 0x0d, 0x018, 32, 0x80);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_locked(wl, 0x0d, 0x019, 32, 0x80);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_locked(wl, 0x0d, 0x01a, 32, 0x80);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_locked(wl, 0x0d, 0x01b, 32, 0x80);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_locked(wl, 0x0d, 0x01c, 32, 0x80);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_locked(wl, 0x0d, 0x01d, 32, 0x80);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_locked(wl, 0x0d, 0x01e, 32, 0x80);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_locked(wl, 0x0d, 0x01f, 32, 0x80);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_locked(wl, 0x0d, 0x020, 32, 0x80);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_locked(wl, 0x0d, 0x021, 32, 0x80);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_locked(wl, 0x0d, 0x044, 32,
-			       t->bw->tab_0d_044);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_locked(wl, 0x0d, 0x045, 32,
-			       t->bw->tab_0d_044);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_locked(wl, 0x0d, 0x046, 32,
-			       t->bw->tab_0d_044);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_locked(wl, 0x0d, 0x047, 32,
-			       t->bw->tab_0d_044);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_locked(wl, 0x0d, 0x048, 32, 0x89844c);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_locked(wl, 0x0d, 0x049, 32, 0x89844c);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_locked(wl, 0x0d, 0x04a, 32, 0x89844c);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_locked(wl, 0x0d, 0x04b, 32, 0x89844c);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_locked(wl, 0x0d, 0x04c, 32,
-			       t->bw->tab_0d_044);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_locked(wl, 0x0d, 0x04d, 32,
-			       t->bw->tab_0d_044);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_locked(wl, 0x0d, 0x04e, 32,
-			       t->bw->tab_0d_044);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_locked(wl, 0x0d, 0x04f, 32, 0x89844c);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_locked(wl, 0x0d, 0x050, 32, 0x89844c);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_locked(wl, 0x0d, 0x051, 32, 0x89844c);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_locked(wl, 0x0d, 0x052, 32, 0x89844c);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_locked(wl, 0x0d, 0x053, 32, 0x89844c);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_locked(wl, 0x0d, 0x054, 32,
-			       t->bw->tab_0d_044);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_locked(wl, 0x0d, 0x055, 32,
-			       t->bw->tab_0d_044);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_locked(wl, 0x0d, 0x056, 32,
-			       t->bw->tab_0d_044);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_locked(wl, 0x0d, 0x057, 32, 0x89844c);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_locked(wl, 0x0d, 0x058, 32, 0x89844c);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_locked(wl, 0x0d, 0x059, 32, 0x89844c);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_locked(wl, 0x0d, 0x05a, 32, 0x89844c);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_locked(wl, 0x0d, 0x05b, 32, 0x89844c);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_locked(wl, 0x0d, 0x05c, 32, 0x9604b0);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_locked(wl, 0x0d, 0x05d, 32, 0x9604b0);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_locked(wl, 0x0d, 0x05e, 32, 0x9604b0);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_locked(wl, 0x0d, 0x05f, 32, 0x9604b0);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_locked(wl, 0x0d, 0x060, 32, 0x0);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_locked(wl, 0x0d, 0x020, 32, 0x80);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_locked(wl, 0x0d, 0x061, 32, 0xc8064);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_locked(wl, 0x0d, 0x021, 32, 0x80);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_locked(wl, 0x0d, 0x040, 32, 0x12c096);
-	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_ac_tbl_lock(wl);
-	b67_actab_write_locked(wl, 0x0d, 0x000, 32, 0x80);
-	b67_phy_ac_tbl_unlock(wl);
+	for (off = 0x001; off <= 0x003; off++) {
+		b67_phy_ac_tab0d_write(wl, off, 0);
+		b67_phy_ac_tab0d_write(wl, off + 0x040, 0);
+	}
+	for (off = 0x004; off <= 0x021; off++)
+		b67_phy_ac_tab0d_write(wl, off, 0x80);
+	for (i = 0; i < ARRAY_SIZE(cells_044); i++)
+		b67_phy_ac_tab0d_write(wl, 0x044 + i,
+				       cells_044[i] ?: t->bw->tab_0d_044);
+	b67_phy_ac_tab0d_write(wl, 0x060, 0);
+	b67_phy_ac_tab0d_write(wl, 0x020, 0x80);
+	b67_phy_ac_tab0d_write(wl, 0x061, 0xc8064);
+	b67_phy_ac_tab0d_write(wl, 0x021, 0x80);
+	b67_phy_ac_tab0d_write(wl, 0x040, 0x12c096);
+	b67_phy_ac_tab0d_write(wl, 0x000, 0x80);
 }
 
 /* A pulse of bit 5 of each core's 0x06ba */
@@ -2584,6 +2092,59 @@ static void b67_phy_ac_chanspec_restore(struct b67_wl *wl,
 	b67_phy_ac_07d0_setup(wl, false);
 }
 
+/* The entry of a legacy rate in the microcode's direct map of its kind */
+#define B67_PHY_AC_OFDM(code)	(B67_SHM_SH_OFDMDIRECT + 2 * (code))
+#define B67_PHY_AC_CCK(code)	(B67_SHM_SH_CCKDIRECT + 2 * (code))
+
+/*
+ * A word of a legacy rate's block in the microcode's shared memory: the
+ * firmware reads the rate's entry of the direct map (main.c's
+ * b67_update_basic_rates()) and the word before it writes the word
+ */
+static void b67_phy_ac_rate_word(struct b67_wl *wl, u16 direct, u16 word,
+				 u16 val)
+{
+	b67_shm_read16(wl, B67_SHM_SHARED, direct);
+	b67_shm_read16(wl, B67_SHM_SHARED, word);
+	b67_shm_write16(wl, B67_SHM_SHARED, word, val);
+}
+
+/*
+ * Inference: the microcode's power words of each rate, as the TX power
+ * control reads them
+ */
+static void b67_phy_ac_shm_rates(struct b67_wl *wl)
+{
+	/* 6 to 54 Mbit/s: the entry of each in the direct map, its word */
+	static const u16 words[][3] = {
+		{ B67_PHY_AC_OFDM(0x0b), 0x0572, 0x0044 },
+		{ B67_PHY_AC_OFDM(0x0f), 0x0588, 0x003c },
+		{ B67_PHY_AC_OFDM(0x0a), 0x059e, 0x0034 },
+		{ B67_PHY_AC_OFDM(0x0e), 0x05b4, 0x0030 },
+		{ B67_PHY_AC_OFDM(0x09), 0x05ca, 0x002c },
+		{ B67_PHY_AC_OFDM(0x0d), 0x05e0, 0x002c },
+		{ B67_PHY_AC_OFDM(0x08), 0x05f6, 0x0028 },
+		{ B67_PHY_AC_OFDM(0x0c), 0x060c, 0x0028 },
+	};
+	unsigned int i;
+
+	for (i = 0; i < ARRAY_SIZE(words); i++)
+		b67_phy_ac_rate_word(wl, words[i][0], words[i][1], words[i][2]);
+}
+
+/*
+ * Inference: each of @n 32-bit counters of the microcode from @off, read as
+ * its high half, its low half and its high half again
+ */
+static void b67_phy_ac_shm_counters(struct b67_wl *wl, u16 off, unsigned int n)
+{
+	for (; n; n--, off += 4) {
+		b67_shm_read16(wl, B67_SHM_SHARED, off + 2);
+		b67_shm_read16(wl, B67_SHM_SHARED, off);
+		b67_shm_read16(wl, B67_SHM_SHARED, off + 2);
+	}
+}
+
 /*
  * What an up sets once at its end: 0x1030, 0x05a0 to 0x05cb, the MAC's
  * interframe slot and words of the microcode, and table 0x29 (the AX-PHY's
@@ -2595,6 +2156,7 @@ static void b67_phy_ac_up_regs(struct b67_wl *wl)
 		{ 0x5740, 0x0100 }, { 0x5741, 0x8000 }, { 0x5742, 0x0300 },
 		{ 0x5743, 0x0100 }, { 0x5744, 0x8000 }, { 0x5745, 0x0300 },
 	};
+	u16 off;
 
 	b67_phy_rmw(wl, 0x1030, 0x0100, 0x0100);
 	b67_phy_rewrite(wl, 0x05ab);
@@ -2627,30 +2189,7 @@ static void b67_phy_ac_up_regs(struct b67_wl *wl)
 	b67_shm_write16(wl, B67_SHM_SHARED, 0x0010, 0x0009);
 	b67_shm_write16(wl, B67_SHM_SHARED, 0x0052, 0x000b);
 	b67_shm_write16(wl, B67_SHM_SHARED, 0x0050, 0x0021);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x01d6);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x0572);
-	b67_shm_write16(wl, B67_SHM_SHARED, 0x0572, 0x0044);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x01de);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x0588);
-	b67_shm_write16(wl, B67_SHM_SHARED, 0x0588, 0x003c);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x01d4);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x059e);
-	b67_shm_write16(wl, B67_SHM_SHARED, 0x059e, 0x0034);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x01dc);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x05b4);
-	b67_shm_write16(wl, B67_SHM_SHARED, 0x05b4, 0x0030);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x01d2);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x05ca);
-	b67_shm_write16(wl, B67_SHM_SHARED, 0x05ca, 0x002c);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x01da);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x05e0);
-	b67_shm_write16(wl, B67_SHM_SHARED, 0x05e0, 0x002c);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x01d0);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x05f6);
-	b67_shm_write16(wl, B67_SHM_SHARED, 0x05f6, 0x0028);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x01d8);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x060c);
-	b67_shm_write16(wl, B67_SHM_SHARED, 0x060c, 0x0028);
+	b67_phy_ac_shm_rates(wl);
 	b67_shm_write16(wl, B67_SHM_SHARED, 0x0094, 0x0400);
 	b67_shm_write16(wl, B67_SHM_SHARED, 0x0064, 0x0480);
 	b67_phy_rewrite(wl, B67_PHY_AC_UNK_173);
@@ -2662,38 +2201,10 @@ static void b67_phy_ac_up_regs(struct b67_wl *wl)
 	b67_phy_ac_tbl_unlock(wl);
 	b67_write32(wl, 0x12c, 0x00000000);
 	b67_shm_read16(wl, B67_SHM_SHARED, 0x002e);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x01c0);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x01c2);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x01c4);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x01c6);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x01c8);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x01ca);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x01cc);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x01ce);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x01d0);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x01d2);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x01d4);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x01d6);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x01d8);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x01da);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x01dc);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x01de);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x0200);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x0202);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x0204);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x0206);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x0208);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x020a);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x020c);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x020e);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x0210);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x0212);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x0214);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x0216);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x0218);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x021a);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x021c);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x021e);
+	for (off = 0x01c0; off < 0x01e0; off += 2)
+		b67_shm_read16(wl, B67_SHM_SHARED, off);
+	for (off = 0x0200; off < 0x0220; off += 2)
+		b67_shm_read16(wl, B67_SHM_SHARED, off);
 	b67_shm_write16(wl, B67_SHM_SHARED, 0x00b6, 0x0000);
 	b67_shm_write16(wl, B67_SHM_SHARED, 0x0020, 0x0750);
 	b67_write16(wl, 0x8d0, 0x0750);
@@ -2709,37 +2220,10 @@ static void b67_phy_ac_up_regs(struct b67_wl *wl)
 	b67_phy_rewrite(wl, 0x10f7);
 	b67_shm_read16(wl, B67_SHM_SHARED, 0x0030);
 	b67_shm_read16(wl, B67_SHM_SHARED, 0x0034);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x106a);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x1068);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x106a);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x106e);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x106c);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x106e);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x1072);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x1070);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x1072);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x1076);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x1074);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x1076);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x107a);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x1078);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x107a);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x107e);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x107c);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x107e);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x1082);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x1080);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x1082);
+	b67_phy_ac_shm_counters(wl, 0x1068, 7);
 	b67_read16(wl, 0x684);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x10c2);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x10c0);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x10c2);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x10c6);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x10c4);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x10c6);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x10be);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x10bc);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x10be);
+	b67_phy_ac_shm_counters(wl, 0x10c0, 2);
+	b67_phy_ac_shm_counters(wl, 0x10bc, 1);
 	b67_shm_read16(wl, B67_SHM_SHARED, 0x10b6);
 	b67_shm_read16(wl, B67_SHM_SHARED, 0x10b8);
 	b67_shm_read16(wl, B67_SHM_SHARED, 0x10ba);
@@ -2768,33 +2252,7 @@ static void b67_phy_ac_up_regs(struct b67_wl *wl)
 	b67_shm_read16(wl, B67_SHM_SHARED, 0x0158);
 	b67_shm_read16(wl, B67_SHM_SHARED, 0x010c);
 	b67_shm_read16(wl, B67_SHM_SHARED, 0x015e);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x106a);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x1068);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x106a);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x106e);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x106c);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x106e);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x1072);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x1070);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x1072);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x1076);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x1074);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x1076);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x107a);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x1078);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x107a);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x107e);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x107c);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x107e);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x1082);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x1080);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x1082);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x1086);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x1084);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x1086);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x108a);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x1088);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x108a);
+	b67_phy_ac_shm_counters(wl, 0x1068, 9);
 }
 
 /*
@@ -2812,48 +2270,31 @@ static void b67_phy_ac_txpwrctrl_setup(struct b67_wl *wl,
 		0x4d4, 0x46a, 0x468, 0x46a, 0x468, 0x68c, 0x68c, 0x68c, 0x6d8,
 		0x6d4, 0x66a,
 	};
+	const struct b67_phy_ac_chan *c = t->c;
+	/* 1, 2, 5.5, 6, 9, 11, 12 to 54 Mbit/s, as b67_phy_ac_shm_rates() */
+	const u16 words[][3] = {
+		{ B67_PHY_AC_CCK(0x0a), 0x061e, c->shm_061e },
+		{ B67_PHY_AC_CCK(0x04), 0x063a, c->shm_061e },
+		{ B67_PHY_AC_CCK(0x07), 0x0656, c->shm_061e },
+		{ B67_PHY_AC_OFDM(0x0b), 0x056e, c->shm_056e },
+		{ B67_PHY_AC_OFDM(0x0f), 0x0584, c->shm_056e },
+		{ B67_PHY_AC_CCK(0x0e), 0x0672, c->shm_061e },
+		{ B67_PHY_AC_OFDM(0x0a), 0x059a, c->shm_056e },
+		{ B67_PHY_AC_OFDM(0x0e), 0x05b0, c->shm_056e },
+		{ B67_PHY_AC_OFDM(0x09), 0x05c6, c->shm_05c6 },
+		{ B67_PHY_AC_OFDM(0x0d), 0x05dc, c->shm_05dc },
+		{ B67_PHY_AC_OFDM(0x08), 0x05f2, c->shm_05f2 },
+		{ B67_PHY_AC_OFDM(0x0c), 0x0608, c->shm_0608 },
+	};
+	unsigned int i;
 	u16 co;
 
 	b67_phy_ac_mac_check(wl);
 	b67_shm_write16(wl, B67_SHM_SHARED, 0x0394, 0x000f);
 	b67_shm_write16(wl, B67_SHM_SHARED, 0x0396, 0x000f);
 	b67_shm_write16(wl, B67_SHM_SHARED, 0x0098, 0x03c5);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x0214);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x061e);
-	b67_shm_write16(wl, B67_SHM_SHARED, 0x061e, t->c->shm_061e);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x0208);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x063a);
-	b67_shm_write16(wl, B67_SHM_SHARED, 0x063a, t->c->shm_061e);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x020e);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x0656);
-	b67_shm_write16(wl, B67_SHM_SHARED, 0x0656, t->c->shm_061e);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x01d6);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x056e);
-	b67_shm_write16(wl, B67_SHM_SHARED, 0x056e, t->c->shm_056e);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x01de);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x0584);
-	b67_shm_write16(wl, B67_SHM_SHARED, 0x0584, t->c->shm_056e);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x021c);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x0672);
-	b67_shm_write16(wl, B67_SHM_SHARED, 0x0672, t->c->shm_061e);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x01d4);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x059a);
-	b67_shm_write16(wl, B67_SHM_SHARED, 0x059a, t->c->shm_056e);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x01dc);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x05b0);
-	b67_shm_write16(wl, B67_SHM_SHARED, 0x05b0, t->c->shm_056e);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x01d2);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x05c6);
-	b67_shm_write16(wl, B67_SHM_SHARED, 0x05c6, t->c->shm_05c6);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x01da);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x05dc);
-	b67_shm_write16(wl, B67_SHM_SHARED, 0x05dc, t->c->shm_05dc);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x01d0);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x05f2);
-	b67_shm_write16(wl, B67_SHM_SHARED, 0x05f2, t->c->shm_05f2);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x01d8);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x0608);
-	b67_shm_write16(wl, B67_SHM_SHARED, 0x0608, t->c->shm_0608);
+	for (i = 0; i < ARRAY_SIZE(words); i++)
+		b67_phy_ac_rate_word(wl, words[i][0], words[i][1], words[i][2]);
 	b67_phy_ac_tbl_lock(wl);
 	b67_phy_rmw(wl, 0x0072, 0x0001, 0x0001);
 	b67_phy_rmw(wl, B67_PHY_AC_TPC, 0x8000, 0x0000);
@@ -2889,30 +2330,8 @@ static void b67_phy_ac_txpwrctrl_setup(struct b67_wl *wl,
 	b67_actab_write_bulk(wl, 0xa0, 0x000, 32, 128, t->c->tab_a0_000);
 	b67_actab_write_bulk(wl, 0x71, 0x000, 32, 40, b67_actab_71_000);
 	b67_phy_ac_tbl_unlock(wl);
-	b67_phy_rewrite(wl, 0x0072);
-	b67_phy_rmw(wl, 0x01a5, 0x0004, 0x0004);
-	b67_phy_rewrite(wl, 0x0168);
-	b67_phy_rmw(wl, 0x01a5, 0x0004, 0x0000);
-	b67_phy_rewrite(wl, 0x0727);
-	b67_phy_rewrite(wl, 0x073c);
-	b67_phy_rewrite(wl, 0x0072);
-	b67_phy_rmw(wl, 0x01a5, 0x0004, 0x0004);
-	b67_phy_rewrite(wl, 0x0168);
-	b67_phy_rmw(wl, 0x01a5, 0x0004, 0x0000);
-	b67_phy_rewrite(wl, 0x0927);
-	b67_phy_rewrite(wl, 0x093c);
-	b67_phy_rewrite(wl, 0x0072);
-	b67_phy_rmw(wl, 0x01a5, 0x0004, 0x0004);
-	b67_phy_rewrite(wl, 0x0168);
-	b67_phy_rmw(wl, 0x01a5, 0x0004, 0x0000);
-	b67_phy_rewrite(wl, 0x0b27);
-	b67_phy_rewrite(wl, 0x0b3c);
-	b67_phy_rewrite(wl, 0x0072);
-	b67_phy_rmw(wl, 0x01a5, 0x0004, 0x0004);
-	b67_phy_rewrite(wl, 0x0168);
-	b67_phy_rmw(wl, 0x01a5, 0x0004, 0x0000);
-	b67_phy_rewrite(wl, 0x0d27);
-	b67_phy_rewrite(wl, 0x0d3c);
+	for_each_core(co)
+		b67_phy_ac_tssi_pulse(wl, co, false);
 	b67_radio_rewrite_list(wl, 0, list1, ARRAY_SIZE(list1));
 }
 
@@ -2975,37 +2394,6 @@ static void b67_phy_ac_switch_shm_words(struct b67_wl *wl)
 	b67_shm_write16(wl, B67_SHM_SHARED, 0x00d6, 0x0000);
 }
 
-/*
- * Inference: the microcode's power words of each rate, as the TX power
- * control reads them
- */
-static void b67_phy_ac_shm_rates(struct b67_wl *wl)
-{
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x01d6);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x0572);
-	b67_shm_write16(wl, B67_SHM_SHARED, 0x0572, 0x0044);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x01de);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x0588);
-	b67_shm_write16(wl, B67_SHM_SHARED, 0x0588, 0x003c);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x01d4);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x059e);
-	b67_shm_write16(wl, B67_SHM_SHARED, 0x059e, 0x0034);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x01dc);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x05b4);
-	b67_shm_write16(wl, B67_SHM_SHARED, 0x05b4, 0x0030);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x01d2);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x05ca);
-	b67_shm_write16(wl, B67_SHM_SHARED, 0x05ca, 0x002c);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x01da);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x05e0);
-	b67_shm_write16(wl, B67_SHM_SHARED, 0x05e0, 0x002c);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x01d0);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x05f6);
-	b67_shm_write16(wl, B67_SHM_SHARED, 0x05f6, 0x0028);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x01d8);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x060c);
-	b67_shm_write16(wl, B67_SHM_SHARED, 0x060c, 0x0028);
-}
 
 static void b67_phy_ac_up_shm(struct b67_wl *wl)
 {
