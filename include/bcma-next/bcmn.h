@@ -203,6 +203,7 @@ struct bcmn_host_ops {
 #define BCMN_CHIP_ID_BCM6362	0x6362
 #define BCMN_CHIP_ID_BCM4360	0x4360
 #define BCMN_CHIP_ID_BCM4352	0x4352
+#define BCMN_CHIP_ID_BCM43664	43664	/* 0xaa90, the 4366 rev 4 (c0) */
 
 /* Chip IDs of SoCs */
 #define BCMN_CHIP_ID_BCM4706	0x5300
