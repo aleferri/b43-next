@@ -5378,6 +5378,23 @@ static void b43_set_beacon_listen_interval(struct b43_wldev *dev, u16 interval)
 	b43_shm_write16(dev, B43_SHM_SHARED, B43_SHM_SH_BCN_LI, interval);
 }
 
+/*
+ * Whether the PHY's last init set it up for the width of phy->chandef: the
+ * width clock it reset the PHY with (b43_phy_bw_reset()), and on the
+ * HT-PHY the AFE, LNA and table words that only the init writes.
+ */
+static bool b43_phy_width_set(struct b43_wldev *dev)
+{
+#ifdef CONFIG_B43_NEXT_BCMA
+	u32 bits = b43_is_40mhz(dev) ? B43_BCMA_IOCTL_PHY_BW_40MHZ :
+				       B43_BCMA_IOCTL_PHY_BW_20MHZ;
+
+	return (dev->phy.bw_clkbits ?: B43_BCMA_IOCTL_PHY_BW_20MHZ) == bits;
+#else
+	return true;
+#endif
+}
+
 /* Expects wl->mutex locked. Change the N-PHY or LCN40-PHY bandwidth with a
  * PHY reset and initialise the PHY again.
  */
@@ -5766,7 +5783,10 @@ static int b43_op_config(struct ieee80211_hw *hw, int radio_idx, u32 changed)
 		 * the end of the scan (b43_scan_retune()). A scan while
 		 * associated returns to the tuned channel between the others,
 		 * and those returns are tunes as well: the tune leaves the
-		 * I/Q compensation of the tuned channel in place.
+		 * I/Q compensation of the tuned channel in place. A channel
+		 * of another width than the PHY was set up for takes the
+		 * recycle, without the calibrations: only the init sets the
+		 * width up.
 		 */
 		if (phy->type == B43_PHYTYPE_HT && wl->cck_scanning &&
 		    dev->tuned_chandef.chan &&
@@ -5775,7 +5795,10 @@ static int b43_op_config(struct ieee80211_hw *hw, int radio_idx, u32 changed)
 						 &conf->chandef))) {
 			dev->scan_detuned = true;
 			retune = false;
-			err = b43_switch_channel(dev, phy->channel);
+			if (b43_phy_width_set(dev))
+				err = b43_switch_channel(dev, phy->channel);
+			else
+				err = b43_phy_recycle(dev);
 			if (err)
 				goto out_mac_enable;
 		} else if (dev->scan_detuned) {
