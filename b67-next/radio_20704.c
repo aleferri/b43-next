@@ -13,24 +13,32 @@
 #include "radio_20704.h"
 #include "tables_phy_ax.h"
 
-/* Per RF core */
-static const u16 b67_radio_20704_inittab_core[][2] = {
-	{ 0x02e, 0x1cc3 }, { 0x053, 0x0800 }, { 0x054, 0x1000 },
-	{ 0x06a, 0x0080 }, { 0x06f, 0xe0f0 }, { 0x071, 0x038e },
-	{ 0x072, 0x0ef0 }, { 0x073, 0x0c06 }, { 0x075, 0x0380 },
-	{ 0x09f, 0x1800 }, { 0x0a0, 0x8450 }, { 0x0a3, 0x7cbf },
-	{ 0x0a4, 0x007f }, { 0x0a5, 0x0e00 }, { 0x1c4, 0xb7d4 },
-	{ 0x1c7, 0x2000 }, { 0x1f2, 0x009e }, { 0x1f3, 0xecdb },
-	{ 0x1f4, 0xf1ff },
-};
-
-static const u16 b67_radio_20704_inittab[][2] = {
-	{ 0x82a, 0x0000 }, { 0x832, 0x1498 }, { 0x833, 0x038c },
-	{ 0x839, 0x0207 }, { 0x841, 0x5f41 }, { 0x845, 0x098a },
-	{ 0x847, 0x3048 }, { 0x849, 0x098a }, { 0x84a, 0x03d9 },
-	{ 0x84b, 0x0027 }, { 0x84c, 0x0600 }, { 0x84d, 0x0700 },
-	{ 0x854, 0x0003 }, { 0x858, 0x01b3 }, { 0x85a, 0x0646 },
-	{ 0x9f5, 0xa678 },
+/*
+ * The radio's preferred values, which the init writes first: the RF cores',
+ * then the shared ones. The 54 pairs, in this order, are a table of the
+ * RAX50v2's wl.o (.rodata + 0xa2b00).
+ */
+static const u16 b67_radio_20704_prefregs[][2] = {
+	{ 0x002e, 0x1cc3 }, { 0x0053, 0x0800 }, { 0x0054, 0x1000 },
+	{ 0x006a, 0x0080 }, { 0x006f, 0xe0f0 }, { 0x0071, 0x038e },
+	{ 0x0072, 0x0ef0 }, { 0x0073, 0x0c06 }, { 0x0075, 0x0380 },
+	{ 0x009f, 0x1800 }, { 0x00a0, 0x8450 }, { 0x00a3, 0x7cbf },
+	{ 0x00a4, 0x007f }, { 0x00a5, 0x0e00 }, { 0x01c4, 0xb7d4 },
+	{ 0x01c7, 0x2000 }, { 0x01f2, 0x009e }, { 0x01f3, 0xecdb },
+	{ 0x01f4, 0xf1ff },
+	{ 0x022e, 0x1cc3 }, { 0x0253, 0x0800 }, { 0x0254, 0x1000 },
+	{ 0x026a, 0x0080 }, { 0x026f, 0xe0f0 }, { 0x0271, 0x038e },
+	{ 0x0272, 0x0ef0 }, { 0x0273, 0x0c06 }, { 0x0275, 0x0380 },
+	{ 0x029f, 0x1800 }, { 0x02a0, 0x8450 }, { 0x02a3, 0x7cbf },
+	{ 0x02a4, 0x007f }, { 0x02a5, 0x0e00 }, { 0x03c4, 0xb7d4 },
+	{ 0x03c7, 0x2000 }, { 0x03f2, 0x009e }, { 0x03f3, 0xecdb },
+	{ 0x03f4, 0xf1ff },
+	{ 0x082a, 0x0000 }, { 0x0832, 0x1498 }, { 0x0833, 0x038c },
+	{ 0x0839, 0x0207 }, { 0x0841, 0x5f41 }, { 0x0845, 0x098a },
+	{ 0x0847, 0x3048 }, { 0x0849, 0x098a }, { 0x084a, 0x03d9 },
+	{ 0x084b, 0x0027 }, { 0x084c, 0x0600 }, { 0x084d, 0x0700 },
+	{ 0x0854, 0x0003 }, { 0x0858, 0x01b3 }, { 0x085a, 0x0646 },
+	{ 0x09f5, 0xa678 },
 };
 
 const struct b67_radio_20704_rccal b67_radio_20704_rccal_passes[2] = {
@@ -534,23 +542,17 @@ const struct b67_radio_20704_chan *b67_radio_20704_find(u16 freq)
 	return NULL;
 }
 
-void b67_radio_20704_upload_inittabs(struct b67_wl *wl, bool is_5g)
+void b67_radio_20704_upload_prefregs(struct b67_wl *wl, bool is_5g)
 {
-	unsigned int core, i;
+	unsigned int i;
 
-	for (core = 0; core < B67_PHY_AX_CORES; core++) {
-		for (i = 0; i < ARRAY_SIZE(b67_radio_20704_inittab_core); i++) {
-			/* The captures pause here, before core 0's 0x075 */
-			if (!is_5g && !core && i == 8)
-				fsleep(91);
-			b67_radio_write(wl, b67_radio_20704_inittab_core[i][0] +
-					core * B67_RADIO_AX_CORE_STRIDE,
-					b67_radio_20704_inittab_core[i][1]);
-		}
+	for (i = 0; i < ARRAY_SIZE(b67_radio_20704_prefregs); i++) {
+		/* The 2.4 GHz captures pause here, before core 0's 0x075 */
+		if (!is_5g && i == 8)
+			fsleep(91);
+		b67_radio_write(wl, b67_radio_20704_prefregs[i][0],
+				b67_radio_20704_prefregs[i][1]);
 	}
-	for (i = 0; i < ARRAY_SIZE(b67_radio_20704_inittab); i++)
-		b67_radio_write(wl, b67_radio_20704_inittab[i][0],
-				b67_radio_20704_inittab[i][1]);
 }
 
 static u32 b67_radio_20704_poll_read(struct b67_wl *wl, u16 reg)
@@ -733,7 +735,7 @@ int b67_radio_20704_init(struct b67_wl *wl,
 	u16 co;
 	int err;
 
-	b67_radio_20704_upload_inittabs(wl, t->is_5g);
+	b67_radio_20704_upload_prefregs(wl, t->is_5g);
 
 	b67_radio_set(wl, 0x088b, 0x0001);
 	b67_radio_set(wl, 0x088c, 0x0004);

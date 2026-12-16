@@ -16,7 +16,7 @@
  * - a per-channel value (of the radio's rows, P 0x1278) is written in all
  *   the bits in which the band's channels differ, 5260-5720 MHz among them
  *   (the ups of phy/channels.md "Addendum 2026-12-05"), and an init's also
- *   in those that differ from the radio's init table or its reset.
+ *   in those that differ from the radio's prefregs or its reset.
  *
  * The phases A1 to A14 are the parts of the stock driver's init.
  */

@@ -68,7 +68,7 @@ struct b67_radio_20704_chan {
 
 const struct b67_radio_20704_chan *b67_radio_20704_find(u16 freq);
 
-void b67_radio_20704_upload_inittabs(struct b67_wl *wl, bool is_5g);
+void b67_radio_20704_upload_prefregs(struct b67_wl *wl, bool is_5g);
 
 struct b67_radio_20704_mod {
 	u16 mask;
