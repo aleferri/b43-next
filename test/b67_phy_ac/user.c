@@ -165,6 +165,55 @@ void *h_zalloc(unsigned long size)
 	return calloc(1, size);
 }
 
+/*
+ * The clock of read_poll_timeout() (fw.c): a microsecond each read, so that
+ * a poll the oracle never ends times out
+ */
+long long ktime_get(void)
+{
+	static long long ns;
+
+	return ns += 1000;
+}
+
+int __SCT__might_resched(void)
+{
+	return 0;
+}
+
+/* rev 65's firmware files, from B67_FW_DIR, in enum b67_fw_file's order */
+static int macup(void)
+{
+	static const char *const names[] = {
+		"ucode65.fw", "ucodex65.fw", "ac33initvals65.fw",
+		"ac33initvalsx65.fw", "ac33bsinitvals65.fw",
+	};
+	void *fw[5];
+	unsigned long len[5];
+	const char *dir = getenv("B67_FW_DIR");
+	unsigned int i;
+
+	for (i = 0; i < 5; i++) {
+		char path[512];
+		FILE *f;
+
+		snprintf(path, sizeof(path), "%s/%s", dir ? dir : ".", names[i]);
+		f = fopen(path, "rb");
+		if (!f) {
+			perror(path);
+			exit(2);
+		}
+		fseek(f, 0, SEEK_END);
+		len[i] = ftell(f);
+		rewind(f);
+		fw[i] = malloc(len[i]);
+		if (fread(fw[i], 1, len[i], f) != len[i])
+			exit(2);
+		fclose(f);
+	}
+	return h_macup(fw, len);
+}
+
 int main(int argc, char **argv)
 {
 	unsigned int cs, prev;
@@ -173,7 +222,7 @@ int main(int argc, char **argv)
 	if (argc != 5 || sscanf(argv[3], "%x", &cs) != 1 ||
 	    sscanf(argv[4], "%x", &prev) != 1) {
 		fprintf(stderr,
-			"usage: %s ORACLE init|init-radar|switch|cal|temp CHANSPEC PREV\n",
+			"usage: %s ORACLE init|init-radar|switch|cal|temp|macup CHANSPEC PREV\n",
 			argv[0]);
 		return 2;
 	}
@@ -183,6 +232,8 @@ int main(int argc, char **argv)
 		err = h_init(cs, prev, 0);
 	else if (!strcmp(argv[2], "init-radar"))
 		err = h_init(cs, prev, 1);
+	else if (!strcmp(argv[2], "macup"))
+		err = macup();
 	else if (!strcmp(argv[2], "temp"))
 		err = h_temp(cs);
 	else if (!strcmp(argv[2], "cal"))

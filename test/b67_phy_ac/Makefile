@@ -40,7 +40,8 @@ KFLAGS += $(if $(shell grep -s '^CONFIG_FUNCTION_TRACER=y' $(AUTOCONF)),-DCC_USI
 
 UFLAGS := -O2 -g -Wall -Werror -std=gnu11
 
-DRIVER := phy_common.c phy_ac.c phy_ac_cal.c tables_phy_ac.c qmath.c
+DRIVER := phy_common.c phy_ac.c phy_ac_cal.c tables_phy_ac.c qmath.c fw.c \
+	  mac_ac.c
 OBJS := $(addprefix $(B)/,$(DRIVER:.c=.o)) $(B)/bus.o $(B)/kshim.o \
         $(B)/user.o
 
@@ -88,6 +89,11 @@ CALS := cal-36:cal:d024:d090:$(CAPTURE):de093:e8469 \
 	cal-149:cal:d095:d095:$(SWEEP)/17-ch149-bw20:3883db:3925d1 \
 	cal-56:cal:d038:d038:$(DFS)/01-ch56-bw20:7a48b:873b3
 
+# The MAC's up of efw-full, from the microcode's upload to the PHY's init,
+# with rev 65's firmware files from B67_FW_DIR (b67-fwcutter.py); without
+# them, not run
+MACUPS := $(if $(B67_FW_DIR),macup-36:macup:d024:d024:$(CAPTURE):17497:18425)
+
 # The temperature's: the first after an up, one of the watchdog's
 TEMPS := temp-36:temp:d024:d024:$(CAPTURE):dd7f7:ddfb1 \
 	temp-40:temp:d028:d028:$(SWEEP)/01-ch40-bw20:3f85c:40016 \
@@ -128,7 +134,7 @@ SEGMENTS := up-36:init:d024:d024:$(CAPTURE):18426:258ed \
 	    sw-140:switch:d08c:d088:$(CAPTURE):c8199:ceb86 \
 	    sw-144:switch:d090:d08c:$(CAPTURE):cf6a8:d6095 \
 	    ret-36:switch:d024:d090:$(CAPTURE):d6c38:dd62c \
-	    $(APS) $(CALS) $(TEMPS)
+	    $(APS) $(CALS) $(TEMPS) $(MACUPS)
 
 # Every capture a segment reads, decoded
 OPS := $(sort $(foreach s,$(SEGMENTS),$(B)/$(word 5,$(subst :, ,$(s))).ops))
@@ -140,6 +146,9 @@ MIN_init := 99.9
 MIN_switch := 99.9
 MIN_ap := 99.3
 MIN_cal := 99.9
+# The MAC's up: all but the address and the firmware's own state in shared
+# memory (mac_ac.c), 121 ops
+MIN_macup := 95.0
 
 .PHONY: check gen clean
 check: b67-phy-ac $(OPS)
@@ -158,6 +167,7 @@ check: b67-phy-ac $(OPS)
 	    python3 trace.py score $(B)/$$1.want $(B)/$$1.got \
 		--min $$(case $$2 in init) echo $(MIN_init);; \
 			ap|apr) echo $(MIN_ap);; cal|temp) echo $(MIN_cal);; \
+			macup) echo $(MIN_macup);; \
 			*) echo $(MIN_switch);; esac) \
 		|| fail=1; \
 	done; exit $$fail
