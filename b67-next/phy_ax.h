@@ -98,6 +98,30 @@
 #define B67_PHY_AX_SRG_COLORS			0x1336
 #define B67_PHY_AX_SRG_REGS			4
 
+/*
+ * Two Farrow resamplers, A and B, each RF core's: the ratio of the
+ * frequency to DIV, 26 bits, 15:0 in LO, 23:16 in HI and 25:24 in CTL (the
+ * captures write DIV of core 0 alone). Which is RX and which TX is not
+ * known.
+ */
+#define B67_PHY_AX_FARROW_A_CTL			0x199
+#define  B67_PHY_AX_FARROW_CTL_RATIO		0x0180
+#define  B67_PHY_AX_FARROW_CTL_BASE		0x0033	/* in every capture */
+#define B67_PHY_AX_FARROW_A_LO			0x19a
+#define B67_PHY_AX_FARROW_A_HI			0x19b
+#define B67_PHY_AX_FARROW_A_DIV			0x19c
+#define B67_PHY_AX_FARROW_B_CTL			0x1a0
+#define B67_PHY_AX_FARROW_B_LO			0x1a1
+#define B67_PHY_AX_FARROW_B_HI			0x1a2
+#define B67_PHY_AX_FARROW_B_DIV			0x1a3
+/* Two deltaphases, of 27 bits: 18:3 in LO, 2:0 and 26:19 in HI */
+#define B67_PHY_AX_DPHASE_A_HI			0x602
+#define  B67_PHY_AX_DPHASE_HI_LOW		0x0700
+#define  B67_PHY_AX_DPHASE_HI_HIGH		0x00ff
+#define B67_PHY_AX_DPHASE_A_LO			0x603
+#define B67_PHY_AX_DPHASE_B_HI			0x606
+#define B67_PHY_AX_DPHASE_B_LO			0x607
+
 /* In a register write: write the register of both RF cores. */
 #define B67_PHY_AX_BOTH_CORES			0x4000
 /* Per RF core register and radio register blocks */

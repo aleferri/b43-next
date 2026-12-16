@@ -1623,54 +1623,67 @@ static void b67_phy_ax_tab_e4_init(struct b67_wl *wl,
 	b67_phy_ax_d11_0680(wl, t);
 }
 
-/* 256 times the frequency that the resampler's ratio is of */
-static u16 b67_phy_ax_farrow_div(const struct b67_phy_ax_tune *t)
-{
-	if (!t->is_5g)
-		return 0x0780;
+/*
+ * The resampler's divisor and the deltaphase's numerator, of the band and
+ * the bandwidth; 2.4 GHz has no 80 MHz
+ */
+struct b67_phy_ax_farrow_mode {
+	u16 div;
+	u16 dphase_num;		/* MHz */
+};
 
-	return t->bw == 2 ? 0x1400 : 0x0f00;
+static const struct b67_phy_ax_farrow_mode b67_phy_ax_farrow_modes[2][3] = {
+	{ { 0x0780, 25 }, { 0x0780, 30 }, { 0x0780,  0 } },	/* 2.4 GHz */
+	{ { 0x0f00, 60 }, { 0x0f00, 60 }, { 0x1400, 80 } },	/* 5 GHz */
+};
+
+static const struct b67_phy_ax_farrow_mode *
+b67_phy_ax_farrow_mode(const struct b67_phy_ax_tune *t)
+{
+	return &b67_phy_ax_farrow_modes[t->is_5g][t->bw == 2 ? 2 : !!t->bw];
 }
 
-/* 26 bits, the lower 16 of them fractional */
+/* round(f_MHz * 2^24 / div): 26 bits, the lower 16 of them fractional */
 static u32 b67_phy_ax_farrow_ratio(const struct b67_phy_ax_tune *t)
 {
 	return DIV_ROUND_CLOSEST_ULL((u64)t->freq << 24,
-				     b67_phy_ax_farrow_div(t));
+				     b67_phy_ax_farrow_mode(t)->div);
 }
 
 static void b67_phy_ax_farrow_setup(struct b67_wl *wl,
 				    const struct b67_phy_ax_tune *t)
 {
-	u16 div = b67_phy_ax_farrow_div(t);
+	u16 div = b67_phy_ax_farrow_mode(t)->div;
 	u32 ratio = b67_phy_ax_farrow_ratio(t);
-	u16 top = (ratio >> 24) << 7 | 0x0033;
+	u16 lo = ratio & 0xffff;
+	u16 hi = (ratio >> 16) & 0xff;
+	u16 ctl = FIELD_PREP(B67_PHY_AX_FARROW_CTL_RATIO, ratio >> 24) |
+		  B67_PHY_AX_FARROW_CTL_BASE;
 
-	b67_phy_write(wl, B67_PHY_AX_BOTH_CORES | 0x019a, ratio & 0xffff);
-	b67_phy_write(wl, B67_PHY_AX_BOTH_CORES | 0x019b,
-		      (ratio >> 16) & 0xff);
-	b67_phy_write(wl, 0x019c, div);
-	b67_phy_write(wl, B67_PHY_AX_BOTH_CORES | 0x0199, top);
-	b67_phy_write(wl, B67_PHY_AX_BOTH_CORES | 0x01a1, ratio & 0xffff);
-	b67_phy_write(wl, B67_PHY_AX_BOTH_CORES | 0x01a2,
-		      (ratio >> 16) & 0xff);
-	b67_phy_write(wl, 0x01a3, div);
-	b67_phy_write(wl, B67_PHY_AX_BOTH_CORES | 0x01a0, top);
+	b67_phy_write(wl, B67_PHY_AX_BOTH_CORES | B67_PHY_AX_FARROW_A_LO, lo);
+	b67_phy_write(wl, B67_PHY_AX_BOTH_CORES | B67_PHY_AX_FARROW_A_HI, hi);
+	b67_phy_write(wl, B67_PHY_AX_FARROW_A_DIV, div);
+	b67_phy_write(wl, B67_PHY_AX_BOTH_CORES | B67_PHY_AX_FARROW_A_CTL, ctl);
+	b67_phy_write(wl, B67_PHY_AX_BOTH_CORES | B67_PHY_AX_FARROW_B_LO, lo);
+	b67_phy_write(wl, B67_PHY_AX_BOTH_CORES | B67_PHY_AX_FARROW_B_HI, hi);
+	b67_phy_write(wl, B67_PHY_AX_FARROW_B_DIV, div);
+	b67_phy_write(wl, B67_PHY_AX_BOTH_CORES | B67_PHY_AX_FARROW_B_CTL, ctl);
 }
 
+/* round(num * 2^32 / f_MHz) */
 static void b67_phy_ax_deltaphase_setup(struct b67_wl *wl,
 					const struct b67_phy_ax_tune *t)
 {
-	u16 num = t->is_5g ? b67_phy_ax_bw(t, 60, 60, 80) :
-			     b67_phy_ax_bw(t, 25, 30, 0);
+	u16 num = b67_phy_ax_farrow_mode(t)->dphase_num;
 	u32 delta = DIV_ROUND_CLOSEST_ULL((u64)num << 32, t->freq);
 	u16 lo = (delta >> 3) & 0xffff;
-	u16 hi = (delta & 7) << 8 | ((delta >> 19) & 0xff);
+	u16 hi = FIELD_PREP(B67_PHY_AX_DPHASE_HI_LOW, delta & 7) |
+		 FIELD_PREP(B67_PHY_AX_DPHASE_HI_HIGH, (delta >> 19) & 0xff);
 
-	b67_phy_write(wl, B67_PHY_AX_BOTH_CORES | 0x0603, lo);
-	b67_phy_write(wl, B67_PHY_AX_BOTH_CORES | 0x0602, hi);
-	b67_phy_write(wl, B67_PHY_AX_BOTH_CORES | 0x0607, lo);
-	b67_phy_write(wl, B67_PHY_AX_BOTH_CORES | 0x0606, hi);
+	b67_phy_write(wl, B67_PHY_AX_BOTH_CORES | B67_PHY_AX_DPHASE_A_LO, lo);
+	b67_phy_write(wl, B67_PHY_AX_BOTH_CORES | B67_PHY_AX_DPHASE_A_HI, hi);
+	b67_phy_write(wl, B67_PHY_AX_BOTH_CORES | B67_PHY_AX_DPHASE_B_LO, lo);
+	b67_phy_write(wl, B67_PHY_AX_BOTH_CORES | B67_PHY_AX_DPHASE_B_HI, hi);
 }
 
 static void b67_phy_ax_0601_setup(struct b67_wl *wl,
@@ -1750,8 +1763,9 @@ static void b67_phy_ax_00ec_setup(struct b67_wl *wl,
 	b67_phy_ax_mod(wl, 0x1279, t->wide & 0x0001, inv80 >> 15);
 	b67_phy_ax_mod(wl, 0x0370, t->up & 0x0400, 0x0400);
 	b67_phy_ax_rewrite(wl, 0x1279);
-	b67_phy_read(wl, 0x019b);
-	b67_phy_read(wl, 0x019a);
+	b67_phy_read(wl, B67_PHY_AX_FARROW_A_HI);
+	b67_phy_read(wl, B67_PHY_AX_FARROW_A_LO);
+	/* The resampler's ratio's reciprocal */
 	inv = DIV_ROUND_CLOSEST_ULL(1ULL << 38, b67_phy_ax_farrow_ratio(t));
 	b67_phy_ax_mod(wl, 0x1278,
 		       b67_phy_ax_sel(t, 0x07ff, 0x1fff, 0x07ff, 0x03ff) |
