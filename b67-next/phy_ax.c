@@ -51,6 +51,22 @@ struct b67_phy_ax_tune {
 	u16 wide;	/* ~0 with 40 or 80 MHz, or a switch from them */
 };
 
+/* The check of B67_PHY_AX_REQUIRE_RET(): true when @func must return */
+bool b67_phy_ax_require_failed(struct b67_wl *wl, u16 want, u16 forbid,
+			       const char *func)
+{
+	u16 sm = b67_phy_ax_status(wl);
+
+	if (sm & B67_PHY_AX_STATE_FAULTED)
+		return true;
+	if ((sm & want) == want && !(sm & forbid))
+		return false;
+	dev_err(&wl->core->dev, "AX-PHY: %s precondition failed: status 0x%04x, want 0x%04x, forbid 0x%04x\n",
+		func, sm, want, forbid);
+	wl->ax.status |= B67_PHY_AX_STATE_FAULTED;
+	return true;
+}
+
 /* The value of a bandwidth of b67_chanspec_bw() */
 static u16 b67_phy_ax_bw_of(unsigned int bw, u16 v20, u16 v40, u16 v80)
 {
@@ -788,7 +804,19 @@ void b67_phy_ax_carrier_regs(struct b67_wl *wl, bool on, unsigned int us5)
 	for (core = 0; core < B67_PHY_AX_CORES; core++)
 		b67_phy_rmw(wl, 0x06d4 + core * B67_PHY_AX_CORE_STRIDE,
 			    0x4000, on ? 0 : 0x4000);
+	if (on)
+		wl->ax.status &= ~B67_PHY_AX_STATE_CLIP_ALL_DIS;
+	else
+		wl->ax.status |= B67_PHY_AX_STATE_CLIP_ALL_DIS;
 	b67_phy_write(wl, B67_PHY_AX_CCA_OFF, on ? 0xffff : 0);
+}
+
+void b67_phy_ax_classctl_write(struct b67_wl *wl, u16 val)
+{
+	b67_phy_write(wl, B67_PHY_AX_CLASSCTL, val);
+	wl->ax.status &= ~B67_PHY_AX_STATE_RX_ANY;
+	wl->ax.status |= FIELD_PREP(B67_PHY_AX_STATE_RX_ANY,
+				    val & B67_PHY_AX_CLASSCTL_EN);
 }
 
 /* Inference: CLASSCTL has the carrier search of the PHY's classifier off. */
@@ -798,8 +826,7 @@ static void __b67_phy_ax_carrier_search(struct b67_wl *wl,
 					unsigned int us5)
 {
 	b67_phy_read(wl, B67_PHY_AX_CLASSCTL);
-	b67_phy_write(wl, B67_PHY_AX_CLASSCTL,
-		      t->bw ? classctl & ~0x0800 : classctl);
+	b67_phy_ax_classctl_write(wl, t->bw ? classctl & ~0x0800 : classctl);
 	b67_phy_ax_carrier_regs(wl, on, us5);
 }
 
@@ -3343,6 +3370,8 @@ static int b67_phy_ax_radio_cal(struct b67_wl *wl,
 	u16 co;
 	int err;
 
+	B67_PHY_AX_REQUIRE_HELD_RET(wl, B67_PHY_AX_STATE_MAC_EN, -EIO);
+
 	if (t->bw_set) {
 		if (!t->sw)
 			b67_phy_ax_rewrite(wl, 0x0167);
@@ -4538,6 +4567,8 @@ static int b67_phy_ax_tssi(struct b67_wl *wl,
 {
 	unsigned int core;
 	int err;
+
+	B67_PHY_AX_REQUIRE_HELD_RET(wl, B67_PHY_AX_STATE_MAC_EN, -EIO);
 
 	if (!t->sw) {
 		b67_phy_ax_rewrite(wl, 0x073e);
@@ -5961,6 +5992,7 @@ int b67_phy_ax_power_set(struct b67_wl *wl, u16 chanspec, int limit)
 	u8 target;
 	int err;
 
+	B67_PHY_AX_REQUIRE_RET(wl, 0, B67_PHY_AX_STATE_MAC_EN, -EIO);
 	err = b67_phy_ax_power_tune(&t, chanspec);
 	if (err)
 		return err;
@@ -6151,7 +6183,7 @@ static u16 b67_phy_ax_cores_classctl(struct b67_wl *wl)
 {
 	u16 classctl = b67_phy_read(wl, B67_PHY_AX_CLASSCTL);
 
-	b67_phy_write(wl, B67_PHY_AX_CLASSCTL, classctl & ~0x0002);
+	b67_phy_ax_classctl_write(wl, classctl & ~0x0002);
 	return classctl;
 }
 
@@ -6205,6 +6237,7 @@ static int __b67_phy_ax_cores(struct b67_wl *wl, u8 tx, u8 rx, bool rxset)
 	int err;
 	u16 co;
 
+	B67_PHY_AX_REQUIRE_RET(wl, 0, B67_PHY_AX_STATE_MAC_EN, -EIO);
 	b67_phy_ax_block(wl, "cores");
 	/* 3.1 to 3.4: the classifier and the gate, in either order, F1 */
 	if (rxset)
@@ -6275,7 +6308,7 @@ static int __b67_phy_ax_cores(struct b67_wl *wl, u8 tx, u8 rx, bool rxset)
 		b67_phy_clear(wl, B67_PHY_AX_TBL_GATE, 0x0001);
 		b67_phy_ax_tbl_unlock(wl);
 	}
-	b67_phy_write(wl, B67_PHY_AX_CLASSCTL, classctl);
+	b67_phy_ax_classctl_write(wl, classctl);
 	for (core = 0; core < B67_PHY_AX_CORES; core++)
 		b67_phy_write(wl, 0x06d8 + core * B67_PHY_AX_CORE_STRIDE,
 			      rxgain[core]);
@@ -6639,6 +6672,8 @@ int b67_phy_ax_init_chanspec(struct b67_wl *wl, u16 chanspec)
 	bool first;
 	int err;
 
+	wl->ax.status = 0;
+	B67_PHY_AX_REQUIRE_RET(wl, 0, B67_PHY_AX_STATE_MAC_EN, -EIO);
 	/* An up has no BSS and no association yet: the colours of the reset */
 	wl->ax.color = B67_PHY_AX_BSS_COLOR_RESET;
 	wl->ax.sta_color_on = false;
@@ -6730,6 +6765,7 @@ int b67_phy_ax_switch_chanspec(struct b67_wl *wl, u16 chanspec,
 
 	if (!b67_phy_ax_find(chanspec))
 		return -EINVAL;
+	B67_PHY_AX_REQUIRE_RET(wl, 0, B67_PHY_AX_STATE_MAC_EN, -EIO);
 	b67_phy_ax_power_reset(wl, true);
 	err = b67_phy_ax_cores_rx_all(wl);
 	if (err)

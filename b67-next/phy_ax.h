@@ -26,6 +26,7 @@
 #define B67_PHY_AX_UNK_076			0x076
 #define B67_PHY_AX_CLASSCTL			0x140
 #define  B67_PHY_AX_CLASSCTL_OFF		0x0003	/* Clear: no CCK, no OFDM */
+#define  B67_PHY_AX_CLASSCTL_EN			0x0007	/* CCK, OFDM, WAITED */
 /* The RX cores' mask (phy/chains.md 8.3.1) */
 #define B67_PHY_AX_RXCORES			0x160
 #define  B67_PHY_AX_RXCORES_MASK		0x0007
@@ -181,6 +182,51 @@ static inline void b67_radio_ax_rewrite(struct b67_wl *wl, u16 reg)
 	b67_radio_rmw(wl, reg, 0, 0);
 }
 
+/*
+ * Software mirror of the gate bits that the PHY's sequences depend on, with
+ * the bit assignments of the AC-PHY's (b43-next/phy_ac.h). Each write of a
+ * tracked bit updates it in the same path: b67_phy_ax_classctl_write(),
+ * b67_phy_ax_carrier_regs(). B67_PHY_AX_REQUIRE_RET() checks it; a failed
+ * check sets STATE_FAULTED, which every guarded function then fails on until
+ * the next init. MAC_EN is read at check time from struct b67_wl's
+ * mac_enabled.
+ */
+#define B67_PHY_AX_STATE_MAC_EN		0x0001	/* MACCTL's ENABLED */
+#define B67_PHY_AX_STATE_RX_CCK		0x0002	/* CLASSCTL bit 0 */
+#define B67_PHY_AX_STATE_RX_OFDM	0x0004	/* CLASSCTL bit 1 */
+#define B67_PHY_AX_STATE_RX_WAITED	0x0008	/* CLASSCTL bit 2 */
+#define B67_PHY_AX_STATE_RX_ANY		(B67_PHY_AX_STATE_RX_CCK  | \
+					 B67_PHY_AX_STATE_RX_OFDM | \
+					 B67_PHY_AX_STATE_RX_WAITED)
+#define B67_PHY_AX_STATE_CLIP_C0_DIS	0x0010	/* P 0x06d4 bit 14 */
+#define B67_PHY_AX_STATE_CLIP_C1_DIS	0x0020	/* P 0x08d4 bit 14 */
+#define B67_PHY_AX_STATE_CLIP_ALL_DIS	(B67_PHY_AX_STATE_CLIP_C0_DIS | \
+					 B67_PHY_AX_STATE_CLIP_C1_DIS)
+#define B67_PHY_AX_STATE_FAULTED	0x8000
+/* The carrier search off (b67_phy_ax_carrier_regs()), and on */
+#define B67_PHY_AX_STATE_HELD		(B67_PHY_AX_STATE_RX_WAITED | \
+					 B67_PHY_AX_STATE_CLIP_ALL_DIS)
+#define B67_PHY_AX_STATE_HELD_FORBID	(B67_PHY_AX_STATE_RX_CCK | \
+					 B67_PHY_AX_STATE_RX_OFDM)
+#define B67_PHY_AX_STATE_RUN		(B67_PHY_AX_STATE_RX_WAITED | \
+					 B67_PHY_AX_STATE_RX_OFDM)
+
+#define b67_phy_ax_status(wl)						\
+	((wl)->ax.status | ((wl)->mac_enabled ? B67_PHY_AX_STATE_MAC_EN : 0))
+
+bool b67_phy_ax_require_failed(struct b67_wl *wl, u16 want, u16 forbid,
+			       const char *func);
+
+#define B67_PHY_AX_REQUIRE_RET(wl, want, forbid, ret) do {		\
+	if (b67_phy_ax_require_failed((wl), (want), (forbid), __func__)) \
+		return (ret);						\
+} while (0)
+
+/* Held, and none of the @forbid bits set either */
+#define B67_PHY_AX_REQUIRE_HELD_RET(wl, forbid, ret)			\
+	B67_PHY_AX_REQUIRE_RET(wl, B67_PHY_AX_STATE_HELD,		\
+			       B67_PHY_AX_STATE_HELD_FORBID | (forbid), ret)
+
 struct b67_phy_ax_cal;
 struct b67_phy_ax_chanspec;
 struct seq_file;
@@ -190,6 +236,8 @@ struct b67_phy_ax {
 	u8 phy_rev;
 	u16 radio_id;
 	u8 radio_rev;
+	/* B67_PHY_AX_STATE_*, but MAC_EN */
+	u16 status;
 	/* Nesting depth of the table gate */
 	unsigned int tbl_gate_depth;
 	/* Of an init or a switch, for the log */
@@ -295,6 +343,7 @@ void b67_shm_txcores(struct b67_wl *wl);
 void b67_beacon_phyctl(struct b67_wl *wl, u16 phyctl, u16 subband);
 u32 b67_phy_ax_ioctl_bw(u16 chanspec);
 u16 b67_phy_ax_primary(u16 chanspec);
+void b67_phy_ax_classctl_write(struct b67_wl *wl, u16 val);
 void b67_phy_ax_carrier_regs(struct b67_wl *wl, bool on, unsigned int us5);
 int b67_phy_ax_init_chanspec(struct b67_wl *wl, u16 chanspec);
 int b67_phy_ax_umsched(struct b67_wl *wl, u16 chanspec, const u16 *list);

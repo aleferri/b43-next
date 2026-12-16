@@ -546,7 +546,7 @@ static void b67_phy_ax_cal_carrier(struct b67_phy_ax_cal_run *r, bool on)
 		r->classctl = val;
 		val &= ~B67_PHY_AX_CLASSCTL_OFF;
 	}
-	b67_phy_write(wl, B67_PHY_AX_CLASSCTL, val);
+	b67_phy_ax_classctl_write(wl, val);
 	b67_phy_ax_carrier_regs(wl, on, 0);
 }
 
@@ -594,7 +594,7 @@ static void b67_phy_ax_cal_rxtx(struct b67_phy_ax_cal_run *r)
 	b67_phy_read(wl, 0x160);
 	b67_phy_read(wl, B67_PHY_AX_CLASSCTL);
 	classctl = b67_phy_read(wl, B67_PHY_AX_CLASSCTL);
-	b67_phy_write(wl, B67_PHY_AX_CLASSCTL, classctl);
+	b67_phy_ax_classctl_write(wl, classctl);
 	b67_phy_ax_tbl_lock(wl);
 	b67_phy_set(wl, B67_PHY_AX_TBL_GATE, B67_PHY_AX_TBL_GATE_BIT0);
 	b67_phy_read(wl, B67_PHY_AX_RFSEQ_CORES);
@@ -628,7 +628,7 @@ static void b67_phy_ax_cal_rxtx(struct b67_phy_ax_cal_run *r)
 	b67_phy_ax_cal_reset_cca(wl);
 	b67_phy_ax_tbl_unlock(wl);
 	b67_phy_clear(wl, B67_PHY_AX_TBL_GATE, B67_PHY_AX_TBL_GATE_BIT0);
-	b67_phy_write(wl, B67_PHY_AX_CLASSCTL, classctl);
+	b67_phy_ax_classctl_write(wl, classctl);
 	for (c = 0; c < B67_PHY_AX_CORES; c++)
 		b67_phy_write(wl, 0x6d8 + c * B67_PHY_AX_CORE_STRIDE,
 			      old_6d8[c]);
@@ -1693,6 +1693,9 @@ static bool b67_phy_ax_calibrate(struct b67_wl *wl,
 	bool done;
 	s64 us;
 
+	B67_PHY_AX_REQUIRE_RET(wl, B67_PHY_AX_STATE_RUN,
+			       B67_PHY_AX_STATE_MAC_EN |
+			       B67_PHY_AX_STATE_CLIP_ALL_DIS, false);
 	r = kzalloc(sizeof(*r), GFP_KERNEL);
 	if (!r)
 		return false;

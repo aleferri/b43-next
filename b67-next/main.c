@@ -9122,6 +9122,7 @@ static int b67_core_up(struct b67_wl *wl)
 
 	b67_write32(wl, B67_MMIO_MACCTL,
 		    B67_MACCTL_AWAKE | B67_MACCTL_IHR_ENABLED);
+	wl->mac_enabled = false;
 	b67_write32(wl, B67_MMIO_PSMX_MACCTL, B67_MACCTL_IHR_ENABLED);
 
 	bcmn_core_set_clockmode(core, BCMN_CLKMODE_FAST);
@@ -9512,6 +9513,7 @@ static int b67_psm_start(struct b67_wl *wl)
 	b67_write32(wl, B67_MMIO_GEN_IRQ_REASON, ~0);
 	b67_write32(wl, B67_MMIO_MACCTL, macctl | B67_MACCTL_PSM_JMP0);
 	b67_write32(wl, B67_MMIO_MACCTL, macctl);
+	wl->mac_enabled = false;
 	err = b67_wait_suspended(wl, B67_MMIO_GEN_IRQ_REASON, "PSM");
 	if (err)
 		return err;
@@ -9957,6 +9959,7 @@ static int b67_mac_enable(struct b67_wl *wl)
 		b67_maskset32(wl, B67_MMIO_MACCTL, ~0, wl->filter);
 	macctl = b67_read32(wl, B67_MMIO_MACCTL) | B67_MACCTL_ENABLED;
 	b67_write32(wl, B67_MMIO_MACCTL, macctl);
+	wl->mac_enabled = true;
 	b67_write32(wl, B67_MMIO_GEN_IRQ_REASON, B67_IRQ_MAC_SUSPENDED);
 	timeout = ktime_add_us(ktime_get(), B67_UCODE_ACTIVE_US);
 	for (;;) {
@@ -10491,6 +10494,7 @@ static int b67_core_down(struct b67_wl *wl)
 		if (!fast)
 			err = b67_wait_awake(wl);
 		b67_write32(wl, B67_MMIO_MACCTL, tmp & ~B67_MACCTL_ENABLED);
+		wl->mac_enabled = false;
 	}
 	if (tmp & B67_MACCTL_PSM_RUN && !fast)
 		susp = b67_wait_suspended(wl, B67_MMIO_GEN_IRQ_REASON,
@@ -10877,12 +10881,14 @@ int b67_mac_suspend(struct b67_wl *wl)
 	if (err)
 		return err;
 	b67_maskset32(wl, B67_MMIO_MACCTL, ~B67_MACCTL_ENABLED, 0);
+	wl->mac_enabled = false;
 	return b67_wait_suspended(wl, B67_MMIO_GEN_IRQ_REASON, "PSM");
 }
 
 void b67_mac_resume(struct b67_wl *wl)
 {
 	b67_maskset32(wl, B67_MMIO_MACCTL, ~0, B67_MACCTL_ENABLED);
+	wl->mac_enabled = true;
 	b67_write32(wl, B67_MMIO_GEN_IRQ_REASON, B67_IRQ_MAC_SUSPENDED);
 	if (!b67_tx_enabled() || b67_mgd_ps_doze(wl))
 		b67_maskset32(wl, B67_MMIO_MACCTL, ~B67_MACCTL_AWAKE, 0);

@@ -1493,6 +1493,7 @@ struct b67_wl {
 	struct b67_mgd mgd;
 	struct b67_sr sr;
 	bool up;
+	bool mac_enabled;		/* MACCTL's ENABLED as last written */
 	bool tuned;			/* While up: to the chanspec */
 	u16 visit;			/* While up: of a scan, the chanspec, or 0 */
 	bool scan;			/* mac80211's, between its start and end */
