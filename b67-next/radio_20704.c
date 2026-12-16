@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 /*
  * Broadcom 802.11ax wireless driver
- * 20704 radio: the init tables and the per-channel tuning table
+ * 20704 radio: its init, its tuning to a channel and its own steps of the
+ * AX-PHY's sequences, with their tables
  */
 
 #include <linux/delay.h>
 
 #include "b67.h"
 #include "phy_ax.h"
+#include "phy_ax_tune.h"
 #include "radio_20704.h"
+#include "tables_phy_ax.h"
 
 /* Per RF core */
 static const u16 b67_radio_20704_inittab_core[][2] = {
@@ -548,4 +551,667 @@ void b67_radio_20704_upload_inittabs(struct b67_wl *wl, bool is_5g)
 	for (i = 0; i < ARRAY_SIZE(b67_radio_20704_inittab); i++)
 		b67_radio_write(wl, b67_radio_20704_inittab[i][0],
 				b67_radio_20704_inittab[i][1]);
+}
+
+static u32 b67_radio_20704_poll_read(struct b67_wl *wl, u16 reg)
+{
+	return b67_radio_read(wl, reg);
+}
+
+/* Inference: radio 0x087a takes a measured value */
+static void b67_radio_20704_pll_087a(struct b67_wl *wl)
+{
+	u16 v;
+
+	v = b67_radio_read(wl, B67_RADIO_AX_PLL_0882);
+	v &= B67_RADIO_AX_PLL_0882_MASK;
+	b67_radio_rmw(wl, B67_RADIO_AX_PLL_087A,
+		      B67_RADIO_AX_PLL_087A_MASK, v);
+}
+
+/* Inference: the bring-up and calibration of the PLL */
+static void b67_radio_20704_pll_init(struct b67_wl *wl,
+				     const struct b67_phy_ax_tune *t)
+{
+	static const u16 radio_080d[] = {
+		0x080d, 0x080d, 0x080d, 0x080d, 0x080d, 0x080d, 0x080f,
+	};
+	unsigned int core;
+	u16 co;
+
+	b67_radio_set(wl, 0x0884, 0x0008);
+	b67_radio_set(wl, 0x09fa, 0x0100);
+	b67_radio_set(wl, 0x09fa, 0x1000);
+	b67_radio_ax_rewrite(wl, 0x080e);
+	b67_radio_set(wl, 0x080e, 0x0001);
+	b67_radio_ax_rewrite_list(wl, 0, radio_080d, ARRAY_SIZE(radio_080d));
+	b67_radio_set(wl, 0x080f, 0x0100);
+	b67_radio_set(wl, 0x09f9, 0x2000);
+	b67_radio_set(wl, 0x09f9, 0x4000);
+	b67_radio_set(wl, 0x083c, 0x0032);
+	b67_radio_ax_rewrite(wl, 0x0815);
+	b67_radio_ax_rewrite(wl, 0x083d);
+	b67_radio_set(wl, 0x0815, 0x0010);
+	b67_radio_clear(wl, 0x09f9, 0x4000);
+	b67_radio_clear(wl, 0x09f9, 0x2000);
+	b67_radio_ax_rewrite(wl, 0x088b);
+	b67_radio_set(wl, 0x09f9, 0x2000);
+	b67_radio_ax_rewrite(wl, 0x087b);
+	b67_radio_clear(wl, 0x087b, 0x0008);
+	b67_radio_ax_rewrite(wl, 0x087b);
+	b67_radio_set(wl, 0x087b, 0x0020);
+	b67_radio_set(wl, 0x0815, 0x0040);
+	fsleep(34);
+	b67_radio_ax_rewrite(wl, 0x0812);
+	b67_radio_clear(wl, 0x0812, 0x4000);
+	fsleep(35);
+	b67_radio_set(wl, 0x087b, 0x0001);
+	fsleep(t->is_5g ? 30 : 29);
+	b67_radio_read(wl, B67_RADIO_AX_PLL_0882);
+	for (core = 0; core < B67_PHY_AX_CORES; core++) {
+		co = core * B67_PHY_AX_CORE_STRIDE;
+		b67_radio_set(wl, 0x0056 + co, 0x0001);
+		b67_radio_ax_rewrite(wl, 0x006a + co);
+	}
+	b67_radio_20704_pll_087a(wl);
+	b67_radio_set(wl, 0x087b, 0x0040);
+	b67_radio_set(wl, 0x087b, 0x0008);
+	b67_radio_clear(wl, 0x087b, 0x0002);
+	b67_radio_clear(wl, 0x087b, 0x0001);
+	b67_radio_clear(wl, 0x09f9, 0x2000);
+	b67_radio_set(wl, 0x09f9, 0x2000);
+	b67_radio_set(wl, 0x09f9, 0x4000);
+	b67_radio_set(wl, 0x0231, 0x0100);
+	b67_radio_set(wl, 0x03e9, 0x0001);
+	b67_radio_ax_rewrite(wl, 0x0813);
+	b67_radio_set(wl, B67_RADIO_AX_PLL_087C, 0x0001);
+	fsleep(t->is_5g ? 1013 : 1005);
+	b67_radio_read(wl, B67_RADIO_AX_PLL_087C);
+	b67_radio_read(wl, B67_RADIO_AX_PLL_087C);
+	b67_radio_ax_mod(wl, 0x083d, t->is_5g ? 0x0004 : 0x0007, 0x0005);
+	b67_radio_ax_rewrite(wl, 0x0815);
+	b67_radio_ax_mod(wl, 0x083c, t->is_5g ? 0x0004 : 0x0007, 0x0005);
+	b67_radio_ax_rewrite(wl, 0x0815);
+	b67_radio_clear(wl, 0x0231, 0x0100);
+	b67_radio_clear(wl, 0x03e9, 0x0001);
+	b67_radio_clear(wl, 0x0813, 0x0080);
+	b67_radio_clear(wl, B67_RADIO_AX_PLL_087C, 0x0001);
+	b67_radio_clear(wl, 0x09f9, 0x4000);
+	b67_radio_clear(wl, 0x09f9, 0x2000);
+	b67_radio_set(wl, 0x09f9, 0x2000);
+}
+
+/* The result is the difference of the engine's two. */
+static int b67_radio_20704_rccal_pass(struct b67_wl *wl,
+				      const struct b67_phy_ax_tune *t,
+				      const struct b67_radio_20704_rccal *p,
+				      int *result)
+{
+	unsigned int band = t->is_5g ? 0 : 1;
+	u16 res_2f4;
+	int err;
+
+	b67_radio_ax_rewrite(wl, B67_RADIO_AX_RCCAL_CTL);
+	b67_radio_ax_mod(wl, B67_RADIO_AX_RCCAL_2F0, p->mod_2f0[0].mask,
+			 p->mod_2f0[0].set);
+	b67_radio_ax_mod(wl, B67_RADIO_AX_RCCAL_2F0, p->mod_2f0[1].mask,
+			 p->mod_2f0[1].set);
+	b67_radio_ax_mod(wl, B67_RADIO_AX_RCCAL_CTL, p->mod_2ee.mask,
+			 p->mod_2ee.set);
+	b67_radio_ax_mod(wl, B67_RADIO_AX_RCCAL_2EF, p->mod_2ef.mask,
+			 p->mod_2ef.set);
+	b67_radio_ax_rewrite(wl, B67_RADIO_AX_RCCAL_2F0);
+	b67_radio_set(wl, B67_RADIO_AX_RCCAL_2F0, 0x0001);
+	fsleep(39);
+	b67_radio_ax_rewrite(wl, B67_RADIO_AX_RCCAL_CTL);
+	b67_radio_set(wl, B67_RADIO_AX_RCCAL_CTL, B67_RADIO_AX_RCCAL_CTL_START);
+	fsleep(p->start_us[band]);
+	err = __b67_phy_ax_poll(wl, "radio", b67_radio_20704_poll_read,
+				B67_RADIO_AX_RCCAL_STAT, B67_RADIO_AX_RCCAL_STAT_DONE,
+				B67_RADIO_AX_RCCAL_STAT_DONE, p->poll_us[band]);
+	if (err)
+		return err;
+	fsleep(p->done_us[band]);
+	b67_radio_clear(wl, B67_RADIO_AX_RCCAL_CTL, B67_RADIO_AX_RCCAL_CTL_START);
+	res_2f4 = b67_radio_read(wl, B67_RADIO_AX_RCCAL_RES_2F4);
+	*result = b67_radio_read(wl, B67_RADIO_AX_RCCAL_RES_2F2) - res_2f4;
+	b67_radio_clear(wl, B67_RADIO_AX_RCCAL_2F0, 0x0001);
+
+	return 0;
+}
+
+/*
+ * What the registers do is unknown. The factor is a fit: it gives every
+ * captured value of the stock driver, and these are well within the bounds.
+ */
+static void b67_radio_20704_rccal_apply(struct b67_wl *wl, int result)
+{
+	int val = (result * 3137 + 256) >> 9;
+	unsigned int core;
+	u16 co;
+
+	if (val < 0x1000 || val > 0x1400) {
+		dev_warn(&wl->core->dev, "radio 20704: rccal result %d not used\n",
+			 result);
+		return;
+	}
+	for (core = 0; core < B67_PHY_AX_CORES; core++) {
+		co = core * B67_PHY_AX_CORE_STRIDE;
+		b67_radio_rmw(wl, 0x0085 + co, 0xffff, val);
+		b67_radio_rmw(wl, 0x0049 + co, 0xffff, val);
+		b67_radio_rmw(wl, 0x004a + co, 0xffff, val);
+	}
+}
+
+/*
+ * Inference: an RC calibration. What uses the second pass's result is
+ * unknown.
+ */
+static int b67_radio_20704_rccal(struct b67_wl *wl,
+				 const struct b67_phy_ax_tune *t)
+{
+	int results[ARRAY_SIZE(b67_radio_20704_rccal_passes)];
+	unsigned int i;
+	int err;
+
+	for (i = 0; i < ARRAY_SIZE(b67_radio_20704_rccal_passes); i++) {
+		err = b67_radio_20704_rccal_pass(wl, t,
+						 &b67_radio_20704_rccal_passes[i],
+						 &results[i]);
+		if (err)
+			return err;
+	}
+	b67_radio_20704_rccal_apply(wl, results[0]);
+
+	return 0;
+}
+
+int b67_radio_20704_init(struct b67_wl *wl,
+			 const struct b67_phy_ax_tune *t)
+{
+	unsigned int core;
+	u16 co;
+	int err;
+
+	b67_radio_20704_upload_inittabs(wl, t->is_5g);
+
+	b67_radio_set(wl, 0x088b, 0x0001);
+	b67_radio_set(wl, 0x088c, 0x0004);
+	b67_radio_set(wl, 0x09f6, 0x4000);
+	b67_radio_set(wl, B67_RADIO_AX_PLL_088A, 0x0001);
+	b67_radio_set(wl, B67_RADIO_AX_PLL_088A, 0x0100);
+	b67_radio_set(wl, B67_RADIO_AX_PLL_088A, 0x0002);
+	b67_radio_ax_rewrite(wl, B67_RADIO_AX_PLL_088A);
+	for (core = 0; core < B67_PHY_AX_CORES; core++) {
+		co = core * B67_PHY_AX_CORE_STRIDE;
+		b67_radio_set(wl, 0x01f1 + co, 0x4000);
+		b67_radio_set(wl, 0x01f1 + co, 0x8000);
+		b67_radio_set(wl, 0x01f1 + co, 0x0002);
+		b67_radio_set(wl, 0x01f1 + co, 0x2000);
+		b67_radio_set(wl, 0x01f2 + co, 0x0001);
+		b67_radio_set(wl, 0x01f2 + co, 0x0040);
+		b67_radio_set(wl, 0x01f2 + co, 0x0800);
+		b67_radio_set(wl, 0x01f2 + co, 0x1000);
+	}
+	for (core = 0; core < B67_PHY_AX_CORES; core++) {
+		co = core * B67_PHY_AX_CORE_STRIDE;
+		b67_radio_set(wl, 0x01f2 + co, 0x0020);
+		b67_radio_set(wl, 0x01f2 + co, 0x0200);
+		b67_radio_set(wl, 0x00a3 + co, 0x8000);
+	}
+
+	b67_phy_write(wl, 0x0417, 0x000d);
+	b67_phy_write(wl, 0x0408, 0x0002);
+	b67_phy_write(wl, B67_PHY_AX_BOTH_CORES | 0x0728, 0x0180);
+	fsleep(t->is_5g ? 1033 : 1002);
+	b67_phy_write(wl, 0x0417, 0x0004);
+	b67_phy_write(wl, B67_PHY_AX_BOTH_CORES | 0x0728, 0x0080);
+	b67_phy_write(wl, B67_PHY_AX_BOTH_CORES | 0x0720, 0x0180);
+
+	b67_radio_20704_pll_init(wl, t);
+	err = b67_radio_20704_rccal(wl, t);
+	if (err)
+		return err;
+
+	b67_radio_clear(wl, 0x09f9, 0x2000);
+	b67_radio_set(wl, 0x083e, 0x0020);
+	b67_radio_set(wl, 0x083e, 0x0010);
+	b67_radio_set(wl, 0x0837, 0x0020);
+	b67_radio_set(wl, 0x0837, 0x0010);
+	b67_radio_set(wl, 0x083e, 0x0400);
+	b67_radio_set(wl, 0x083e, 0x0100);
+	b67_radio_set(wl, 0x083e, 0x0200);
+	b67_radio_set(wl, 0x083e, 0x0080);
+	b67_radio_set(wl, 0x0818, 0x2000);
+	b67_radio_set(wl, 0x0829, 0x0008);
+	b67_radio_set(wl, 0x0829, 0x0002);
+	b67_radio_set(wl, 0x0829, 0x0010);
+	b67_radio_ax_rewrite(wl, 0x0827);
+	b67_radio_set(wl, 0x0829, 0x1a00);
+	b67_radio_ax_rewrite(wl, 0x0831);
+	b67_radio_ax_rewrite(wl, 0x0825);
+	b67_radio_ax_rewrite(wl, 0x0833);
+	b67_radio_set(wl, 0x09f6, 0x8000);
+
+	return 0;
+}
+
+static void b67_radio_20704_channel_setup_5g(struct b67_wl *wl,
+					     const struct b67_phy_ax_tune *t)
+{
+	static const u16 radio_01c6[] = {
+		0x01c6, 0x002d, 0x01c6, 0x01c9, 0x01c9, 0x01c9, 0x01f3,
+	};
+	static const u16 radio_09f6[] = {
+		0x09f6, 0x088a, 0x088a, 0x09f6, 0x09f5,
+	};
+	unsigned int core;
+	u16 co;
+
+	b67_radio_ax_mod(wl, 0x09f5, 0x000f, t->e->radio_9f5);
+	b67_radio_ax_mod(wl, 0x01f4, 0x000f, t->e->radio_1f4);
+	b67_radio_ax_mod(wl, 0x03f4, 0x000f, t->e->radio_1f4);
+	b67_radio_ax_mod(wl, 0x006e, 0xf000, t->e->radio_06e);
+	b67_radio_ax_mod(wl, 0x026e, 0xf000, t->e->radio_06e);
+	b67_radio_ax_rewrite(wl, 0x0073);
+	b67_radio_ax_rewrite(wl, 0x0273);
+	b67_radio_ax_mod(wl, 0x002d, t->sw ? 0x0001 : 0x0007, t->e->radio_02d);
+	b67_radio_ax_mod(wl, 0x022d, t->sw ? 0x0001 : 0x0007, t->e->radio_02d);
+	b67_radio_ax_mod(wl, 0x01c6, t->sw ? 0x0008 : 0x0038, t->e->radio_1c6);
+	b67_radio_ax_mod(wl, 0x03c6, t->sw ? 0x0008 : 0x0038, t->e->radio_1c6);
+	for (core = 0; core < B67_PHY_AX_CORES; core++) {
+		co = core * B67_PHY_AX_CORE_STRIDE;
+		b67_radio_ax_rewrite(wl, 0x01f1 + co);
+		b67_radio_ax_rewrite(wl, 0x01f1 + co);
+		b67_radio_ax_mod(wl, 0x01f6 + co, t->up & 0x0400, 0x0400);
+		b67_radio_ax_rewrite(wl, 0x01f1 + co);
+		b67_radio_ax_mod(wl, 0x01f6 + co, t->up & 0x0800, 0x0800);
+		b67_radio_ax_mod(wl, 0x01f2 + co, t->up & 0x0100, 0x0100);
+		b67_radio_ax_mod(wl, 0x01f2 + co, t->up & 0x0400, 0x0400);
+		b67_radio_ax_mod(wl, 0x01f1 + co, t->up & 0x0400, 0x0000);
+		b67_radio_ax_rewrite(wl, 0x0074 + co);
+		b67_radio_ax_mod(wl, 0x0074 + co, t->up & 0x4000, 0x4000);
+		b67_radio_ax_mod(wl, 0x0073 + co, t->up & 0x0001, 0x0001);
+		b67_radio_ax_mod(wl, 0x002e + co, t->up & 0x0003, 0x0000);
+		b67_radio_ax_rewrite(wl, 0x002e + co);
+		if (!t->sw && !core)
+			fsleep(27);
+		b67_radio_ax_mod(wl, 0x0029 + co, t->up & 0x0001, 0x0001);
+		b67_radio_ax_rewrite(wl, 0x01df + co);
+		b67_radio_ax_mod(wl, 0x0018 + co, t->up & 0x0008, 0x0008);
+		b67_radio_ax_mod(wl, 0x01c6 + co, t->up & 0x0004, 0x0004);
+		b67_radio_ax_mod(wl, 0x0029 + co, t->up & 0x0004, 0x0004);
+		b67_radio_ax_rewrite_list(wl, co, radio_01c6,
+					  ARRAY_SIZE(radio_01c6));
+		b67_radio_ax_mod(wl, 0x002d + co, t->up & 0x0010, 0x0010);
+	}
+	b67_radio_ax_mod(wl, B67_RADIO_AX_PLL_088A, t->up & 0x0080, 0x0080);
+	b67_radio_ax_rewrite_list(wl, 0, radio_09f6, ARRAY_SIZE(radio_09f6));
+}
+
+static void b67_radio_20704_channel_setup_2g(struct b67_wl *wl,
+					     const struct b67_phy_ax_tune *t)
+{
+	static const u16 radio_01f2[] = { 0x01f2, 0x01f2, 0x01f1, 0x01c9 };
+	static const struct b67_phy_ax_gap gaps_01f2_i2[] = { { 2, 46 }, { } };
+	static const u16 radio_01c6[] = {
+		0x01c6, 0x002d, 0x002d, 0x01c9, 0x01c9, 0x01c9, 0x01f3,
+	};
+	unsigned int core;
+	u16 co;
+
+	if (!t->sw)
+		fsleep(79);
+	b67_radio_ax_mod(wl, 0x09f5, t->sw ? 0x0001 : 0x0007, t->e->radio_9f5);
+	b67_radio_ax_rewrite(wl, 0x006e);
+	b67_radio_ax_rewrite(wl, 0x026e);
+	b67_radio_ax_mod(wl, 0x01f4, 0x0007, t->e->radio_1f4);
+	b67_radio_ax_mod(wl, 0x03f4, 0x0007, t->e->radio_1f4);
+	b67_radio_ax_mod(wl, 0x002d, t->sw ? 0x0003 : 0x000b, t->e->radio_02d);
+	b67_radio_ax_mod(wl, 0x022d, t->sw ? 0x0003 : 0x000b, t->e->radio_02d);
+	b67_radio_ax_mod(wl, 0x01c6, t->sw ? 0x0078 : 0x0048, t->e->radio_1c6);
+	b67_radio_ax_mod(wl, 0x03c6, t->sw ? 0x0078 : 0x0048, t->e->radio_1c6);
+	b67_radio_ax_mod(wl, 0x0073, t->up & 0x0004, 0x0000);
+	b67_radio_ax_mod(wl, 0x0273, t->up & 0x0004, 0x0000);
+	for (core = 0; core < B67_PHY_AX_CORES; core++) {
+		co = core * B67_PHY_AX_CORE_STRIDE;
+		b67_radio_ax_mod(wl, 0x01f1 + co, t->up & 0x0100, 0x0100);
+		b67_radio_ax_mod(wl, 0x01f6 + co, t->up & 0x0800, 0x0800);
+		b67_radio_ax_rewrite(wl, 0x01f1 + co);
+		b67_radio_ax_mod(wl, 0x01f6 + co, t->up & 0x0400, 0x0400);
+		b67_radio_ax_mod(wl, 0x01f1 + co, t->up & 0x0001, 0x0001);
+		__b67_radio_ax_rewrite_list(wl, co, radio_01f2,
+					    ARRAY_SIZE(radio_01f2),
+					    !t->sw && !core ? gaps_01f2_i2 :
+					    NULL);
+		b67_radio_ax_mod(wl, 0x0074 + co, t->up & 0x0100, 0x0100);
+		b67_radio_ax_rewrite(wl, 0x0074 + co);
+		b67_radio_ax_rewrite(wl, 0x0073 + co);
+		b67_radio_ax_rewrite(wl, 0x002e + co);
+		b67_radio_set(wl, 0x01c6 + co, 0x0001);
+		b67_radio_ax_mod(wl, 0x002d + co, t->up & 0x0010, 0x0010);
+		b67_radio_ax_mod(wl, 0x002d + co, t->up & 0x0020, 0x0020);
+		b67_radio_ax_rewrite(wl, 0x0018 + co);
+		b67_radio_ax_rewrite(wl, 0x0029 + co);
+		b67_radio_ax_mod(wl, 0x01c6 + co, t->up & 0x0004, 0x0000);
+		b67_radio_ax_mod(wl, 0x0029 + co, t->up & 0x0004, 0x0004);
+		b67_radio_ax_mod(wl, 0x01c6 + co, t->up & 0x0002, 0x0002);
+		b67_radio_ax_rewrite_list(wl, co, radio_01c6,
+					  ARRAY_SIZE(radio_01c6));
+		b67_radio_ax_mod(wl, 0x01df + co, t->up & 0x2000, 0x2000);
+		b67_radio_ax_mod(wl, B67_RADIO_AX_PLL_088A,
+				 core ? 0 : t->up & B67_RADIO_AX_PLL_088A_TUNED,
+				 B67_RADIO_AX_PLL_088A_TUNED);
+		b67_radio_ax_rewrite(wl, 0x09f6);
+		b67_radio_ax_rewrite(wl, 0x088a);
+		b67_radio_ax_rewrite(wl, 0x088a);
+		b67_radio_ax_rewrite(wl, 0x09f6);
+		b67_radio_ax_rewrite(wl, 0x09f5);
+	}
+	for (core = 0; core < B67_PHY_AX_CORES; core++) {
+		co = core * B67_PHY_AX_CORE_STRIDE;
+		b67_radio_ax_mod(wl, 0x002f + co, t->up & 0x0300, 0x0200);
+		b67_radio_ax_mod(wl, 0x0030 + co, t->up & 0x0008, 0x0000);
+		b67_radio_ax_rewrite(wl, 0x002e + co);
+		b67_radio_clear(wl, 0x01c6 + co, 0x0001);
+		b67_radio_clear(wl, 0x01c6 + co, 0x0078);
+	}
+}
+
+static void b67_radio_20704_pll_setup(struct b67_wl *wl,
+				      const struct b67_phy_ax_tune *t)
+{
+	u32 scaled = t->e->freq * t->e->pll_mult;
+	static const u16 radio_0841[] = {
+		0x0841, 0x0841, 0x0841, 0x0841, 0x0841, 0x0841, 0x0841, 0x0846,
+	};
+	static const u16 radio_0851[] = {
+		0x0851, 0x084f, 0x0841, 0x0841, 0x0841, 0x082e,
+	};
+	static const struct b67_phy_ax_gap gaps_0851_i2[] = { { 5, 21 }, { } };
+	static const u16 radio_0858[] = {
+		0x0858, 0x0858, 0x0858, 0x0858, 0x0858, 0x085a,
+	};
+	static const u16 radio_0857[] = { 0x0857, 0x0857, 0x09f6, 0x09f6 };
+	static const u16 radio_0841_2[] = {
+		0x0841, 0x084f, 0x085c, 0x0841, 0x0841, 0x0841,
+	};
+	u16 pll_int, pll_frac;
+
+	pll_int = scaled / B67_RADIO_AX_PLL_DIV;
+	pll_frac = DIV_ROUND_CLOSEST((scaled % B67_RADIO_AX_PLL_DIV) << 16,
+				     B67_RADIO_AX_PLL_DIV);
+
+	b67_radio_ax_rewrite(wl, 0x09fa);
+	b67_radio_ax_rewrite(wl, 0x082a);
+	b67_radio_ax_mod(wl, 0x09f6, 0x2000, t->e->radio_9f6);
+	b67_phy_ax_gap(t, 89, 30, 27, 28);
+	b67_radio_set(wl, 0x085c, 0x0001);
+	b67_radio_ax_mod(wl, 0x085c, t->up & 0x0002, 0x0002);
+	b67_radio_ax_mod(wl, 0x085c, t->up & 0x0004, 0x0004);
+	b67_radio_ax_mod(wl, 0x085c, t->up & 0x0008, 0x0008);
+	b67_radio_ax_mod(wl, 0x085c, t->up & 0x0010, 0x0010);
+	b67_radio_ax_mod(wl, 0x085c, t->up & 0x0020, 0x0020);
+	b67_radio_ax_mod(wl, 0x083e, t->up & 0x0800, 0x0800);
+	b67_radio_ax_mod(wl, 0x0879, t->up & 0x0003, 0x0003);
+	b67_radio_ax_mod(wl, 0x0852, t->up & 0x0008, 0x0000);
+	b67_radio_ax_mod(wl, 0x0843, t->up & 0x03e8, 0x01e0);
+	b67_radio_ax_mod(wl, 0x0844, t->up & 0x0002, 0x0000);
+	b67_radio_ax_mod(wl, 0x0847,
+			 b67_phy_ax_sel(t, 0x00de, 0x000b, 0x0010, 0x0008),
+			 t->e->radio_847);
+	b67_phy_ax_gap(t, 0, 31, 0, 0);
+	b67_radio_ax_rewrite(wl, 0x0847);
+	b67_radio_ax_mod(wl, 0x0848, 0x0029, t->e->radio_848);
+	b67_radio_ax_mod(wl, 0x0854,
+			 b67_phy_ax_sel(t, 0x000f, 0x0000, 0x000d, 0x0000),
+			 t->e->radio_854);
+	b67_radio_ax_mod(wl, 0x084c,
+			 b67_phy_ax_sel(t, 0x07fe, 0x0ff4, 0x07fe, 0x0fe4),
+			 t->e->radio_84c);
+	b67_radio_ax_mod(wl, 0x084d,
+			 b67_phy_ax_sel(t, 0x0ffe, 0x0df4, 0x0ffe, 0x0de4),
+			 t->e->radio_84d);
+	b67_radio_ax_mod(wl, 0x084a, t->up & (t->is_5g ? 0x0017 : 0x0000),
+			 0x0006);
+	b67_radio_ax_mod(wl, 0x084b, t->up & (t->is_5g ? 0x0015 : 0x0000),
+			 0x0010);
+	b67_radio_ax_mod(wl, 0x0853, t->up & 0x0004, 0x0000);
+	b67_radio_ax_rewrite_list(wl, 0, radio_0841, ARRAY_SIZE(radio_0841));
+	b67_radio_ax_mod(wl, 0x0849,
+			 b67_phy_ax_sel(t, 0x1fff, 0x001c, 0x07ff, 0x001c),
+			 t->e->radio_849);
+	__b67_radio_ax_rewrite_list(wl, 0, radio_0851, ARRAY_SIZE(radio_0851),
+				    !t->is_5g && !t->sw ? gaps_0851_i2 : NULL);
+	b67_radio_ax_mod(wl, B67_RADIO_AX_FREQ,
+			 b67_phy_ax_sel(t, 0x1fff, 0x00ff, 0x03fd, 0x00ff) |
+			 (t->wide & 0x1fff), t->e->freq);
+	b67_radio_ax_rewrite(wl, 0x0842);
+	b67_radio_ax_rewrite(wl, 0x0842);
+	b67_radio_ax_mod(wl, B67_RADIO_AX_PLL_INT,
+			 b67_phy_ax_sel(t, 0x07ff, 0x06bf, 0x01ff, 0x009f),
+			 pll_int);
+	b67_radio_ax_mod(wl, B67_RADIO_AX_PLL_FRAC, 0xffff, pll_frac);
+	b67_radio_ax_rewrite(wl, 0x082e);
+	b67_radio_ax_mod(wl, 0x0832, t->up & 0x0180, 0x0100);
+	b67_radio_ax_rewrite(wl, 0x0832);
+	b67_radio_ax_rewrite(wl, 0x0831);
+	b67_radio_ax_rewrite(wl, 0x0830);
+	b67_radio_ax_mod(wl, 0x0823,
+			 b67_phy_ax_sel(t, 0x000a, 0x000f, 0x0000, 0x000f),
+			 t->e->radio_823);
+	b67_radio_ax_mod(wl, 0x0824,
+			 b67_phy_ax_sel(t, 0x000a, 0x000f, 0x0000, 0x000f),
+			 t->e->radio_824);
+	b67_radio_ax_mod(wl, 0x0826,
+			 b67_phy_ax_sel(t, 0x00c7, 0x00df, 0x0000, 0x001f),
+			 t->e->radio_826);
+	b67_radio_ax_mod(wl, 0x0826,
+			 b67_phy_ax_sel(t, 0x0700, 0x0700, 0x0000, 0x0100),
+			 t->e->radio_826);
+	b67_radio_ax_mod(wl, 0x0821,
+			 b67_phy_ax_sel(t, 0xe800, 0xff00, 0x0000, 0xff00) |
+			 (t->wide & 0xff00), t->e->radio_821);
+	b67_radio_ax_mod(wl, 0x0821,
+			 b67_phy_ax_sel(t, 0x0019, 0x001f, 0x0000, 0x001f) |
+			 (t->wide & 0x001f), t->e->radio_821);
+	b67_radio_ax_mod(wl, 0x0822,
+			 b67_phy_ax_sel(t, 0x2f00, 0x3f00, 0x0f00, 0x1f00) |
+			 (t->wide & 0x3f00), t->e->radio_822);
+	b67_radio_ax_mod(wl, 0x0822,
+			 b67_phy_ax_sel(t, 0x0019, 0x001f, 0x0001, 0x001f) |
+			 (t->wide & 0x001f), t->e->radio_822);
+	b67_radio_ax_mod(wl, 0x081b, t->up & 0x1700, 0x0000);
+	b67_radio_ax_mod(wl, 0x081b, 0x00fe, t->e->radio_81b);
+	b67_radio_ax_rewrite(wl, 0x0833);
+	b67_radio_ax_rewrite(wl, 0x0833);
+	b67_radio_ax_mod(wl, 0x0833, t->up & 0x0008, 0x0000);
+	b67_radio_ax_mod(wl, 0x0858, t->up & 0x0100, 0x0000);
+	b67_radio_ax_rewrite_list(wl, 0, radio_0858, ARRAY_SIZE(radio_0858));
+	b67_radio_ax_mod(wl, 0x085a,
+			 b67_phy_ax_sel(t, 0x0c40, 0x0c40, 0x0000, 0x0c40),
+			 t->e->radio_85a);
+	b67_radio_ax_rewrite(wl, 0x0859);
+	b67_radio_ax_mod(wl, 0x0855, t->up & 0x1000, 0x1000);
+	b67_radio_ax_mod(wl, 0x0855, t->up & 0x0fff, 0x0fff);
+	b67_radio_ax_mod(wl, 0x0856, t->up & 0x1000, 0x1000);
+	b67_radio_ax_mod(wl, 0x0856, t->up & 0x007f, 0x007f);
+	b67_radio_ax_rewrite_list(wl, 0, radio_0857, ARRAY_SIZE(radio_0857));
+	b67_radio_set(wl, 0x09f9, 0x8000);
+	b67_radio_ax_rewrite_list(wl, 0, radio_0841_2,
+				  ARRAY_SIZE(radio_0841_2));
+	b67_radio_ax_mod(wl, 0x0841, t->sw ? 0x0080 : 0x0000, 0x0000);
+	b67_radio_set(wl, 0x0841, 0x0080);
+	b67_radio_clear(wl, 0x082a, 0x0001);
+	b67_radio_ax_mod(wl, 0x082a, t->sw ? 0x0001 : 0x0000, 0x0001);
+	b67_phy_set(wl, 0x0070, 0x1000);
+	b67_phy_clear(wl, 0x0070, 0x1000);
+}
+
+void b67_radio_20704_channel_setup(struct b67_wl *wl,
+				   const struct b67_phy_ax_tune *t)
+{
+	if (t->is_5g)
+		b67_radio_20704_channel_setup_5g(wl, t);
+	else
+		b67_radio_20704_channel_setup_2g(wl, t);
+	b67_radio_20704_pll_setup(wl, t);
+}
+
+/* Unknown: the radio's per core block from 0x09f to 0x0c2 */
+void b67_radio_20704_00a2_cal(struct b67_wl *wl,
+			      const struct b67_phy_ax_tune *t,
+			      unsigned int core)
+{
+	u16 co = core * B67_PHY_AX_CORE_STRIDE;
+	unsigned int i, n;
+
+	b67_radio_ax_rewrite(wl, 0x009f + co);
+	b67_radio_set(wl, 0x00c2 + co, 0x0080);
+	b67_radio_ax_rewrite(wl, 0x009f + co);
+	b67_radio_set(wl, 0x00c2 + co, 0x0040);
+	b67_radio_ax_rewrite(wl, 0x009f + co);
+	b67_radio_set(wl, 0x00c2 + co, 0x0020);
+	b67_radio_ax_rewrite(wl, 0x009f + co);
+	b67_radio_set(wl, 0x00c2 + co, 0x0010);
+	b67_radio_set(wl, 0x009f + co, 0x0010);
+	b67_radio_set(wl, 0x00c2 + co, 0x0100);
+	b67_radio_ax_rewrite(wl, 0x00a2 + co);
+	b67_radio_set(wl, 0x00c2 + co, 0x0008);
+	b67_radio_ax_rewrite(wl, 0x00a2 + co);
+	b67_radio_set(wl, 0x00c2 + co, 0x0004);
+	b67_radio_ax_rewrite(wl, 0x00a2 + co);
+	b67_radio_set(wl, 0x00a2 + co, 0x0060);
+	b67_radio_set(wl, 0x00c2 + co, 0x0002);
+	b67_radio_set(wl, 0x00a2 + co, 0x0002);
+	b67_radio_set(wl, 0x009f + co, 0x0400);
+	b67_radio_ax_rewrite(wl, 0x0043 + co);
+	b67_radio_set(wl, 0x004c + co, 0x0400);
+	b67_radio_clear(wl, 0x0043 + co, 0x0040);
+	b67_radio_set(wl, 0x004c + co, 0x0800);
+	b67_radio_clear(wl, 0x0043 + co, 0x0020);
+	b67_radio_set(wl, 0x004c + co, 0x1000);
+	b67_radio_ax_rewrite(wl, 0x0043 + co);
+	b67_radio_set(wl, 0x004c + co, 0x2000);
+	b67_radio_ax_rewrite(wl, 0x0043 + co);
+	b67_radio_set(wl, 0x004d + co, 0x0001);
+	b67_radio_ax_rewrite(wl, 0x0043 + co);
+	b67_radio_set(wl, 0x004d + co, 0x0002);
+	b67_radio_clear(wl, 0x0043 + co, 0x0002);
+	b67_radio_set(wl, 0x004d + co, 0x0004);
+	b67_radio_ax_rewrite(wl, 0x00a3 + co);
+	b67_radio_ax_mod(wl, 0x00a3 + co, t->sw ? 0x0100 : 0, 0);
+	b67_radio_ax_rewrite(wl, 0x00a2 + co);
+	b67_radio_ax_rewrite(wl, 0x00a2 + co);
+	b67_radio_ax_mod(wl, 0x00a2 + co, t->sw ? 0x0200 : 0, 0);
+	b67_radio_ax_mod(wl, 0x00a2 + co, t->sw ? 0x0080 : 0, 0);
+	fsleep(t->is_5g || core ? 104 : 111);
+	b67_radio_set(wl, 0x00a2 + co, 0x0200);
+	b67_radio_set(wl, 0x00a2 + co, 0x0080);
+	fsleep(t->is_5g || core ? 104 : 105);
+	b67_radio_set(wl, 0x00a5 + co, 0x0180);
+	b67_radio_set(wl, 0x00a5 + co, 0x0018);
+	b67_radio_set(wl, 0x00a2 + co, 0x0008);
+	b67_radio_set(wl, 0x00a2 + co, 0x0004);
+	n = core && !t->is_5g ? 6 : 4;
+	for (i = 0; i < n; i++)
+		b67_radio_read(wl, 0x00c0 + co);
+	b67_radio_ax_rewrite(wl, 0x00a3 + co);
+	b67_radio_set(wl, 0x00a3 + co, 0x0100);
+	b67_radio_clear(wl, 0x00a2 + co, 0x0002);
+	b67_radio_clear(wl, 0x00a2 + co, 0x0008);
+	b67_radio_clear(wl, 0x00a2 + co, 0x0004);
+}
+
+void b67_radio_20704_0002_setup(struct b67_wl *wl,
+				const struct b67_phy_ax_tune *t,
+				unsigned int core, u16 up)
+{
+	u16 co = core * B67_PHY_AX_CORE_STRIDE;
+
+	b67_radio_read(wl, 0x0088 + co);
+	b67_radio_read(wl, 0x0002 + co);
+	b67_radio_clear(wl, 0x0002 + co, 0x0001);
+	b67_radio_ax_mod(wl, 0x0094 + co, up & 0x0018, 0x0010);
+	b67_radio_ax_mod(wl, 0x0094 + co,
+			 up & ((t->is_5g ? 0x2c00 : 0x3400) |
+			       (t->wide & 0x3c00)),
+			 b67_phy_ax_bw(t, t->is_5g ? 0x3000 : 0x2800, 0x1800,
+				       0x1000));
+	b67_radio_ax_mod(wl, 0x0093 + co, up & 0x0018, 0x0010);
+	b67_radio_ax_mod(wl, 0x0093 + co, up & 0x7c00,
+			 b67_phy_ax_bw(t, 0x6000, 0x3000, 0x2000));
+	b67_radio_write(wl, 0x0088 + co, 0x0078);
+	b67_radio_write(wl, 0x0002 + co, 0x0001);
+}
+
+/*
+ * Unknown: the radio's transmit set-up. But for one step, only the first one
+ * after a reset (up) changes anything.
+ */
+void __b67_radio_20704_txset(struct b67_wl *wl,
+			     const struct b67_phy_ax_tune *t, u16 co,
+			     u16 up, const struct b67_phy_ax_gap *gaps)
+{
+	static const struct {
+		u16 reg;
+		u16 mask;
+		u16 val;
+	} steps[] = {
+		{ 0x0063, 0x0001, 0x0001 }, { 0x005a, 0x0090, 0x0010 },
+		{ 0x005a, 0x0004, 0x0004 }, { 0x005a, 0x0000, 0x0000 },
+		{ 0x0060, 0x0000, 0x0000 }, { 0x005a, 0x0000, 0x0000 },
+		{ 0x0060, 0x0002, 0x0000 }, { 0x0060, 0x0001, 0x0001 },
+		{ 0x0052, 0x0002, 0x0002 }, { 0x0051, 0x0020, 0x0020 },
+		{ 0x0052, 0x0001, 0x0001 }, { 0x0051, 0x0001, 0x0001 },
+		{ 0x0050, 0x0002, 0x0002 }, { 0x004e, 0x0001, 0x0001 },
+		{ 0x0050, 0x0000, 0x0000 }, { 0x004e, 0x0300, 0x0300 },
+		{ 0x0050, 0x0000, 0x0000 }, { 0x004f, 0xffff, 0x0000 },
+		{ 0x0050, 0x0008, 0x0008 }, { 0x004e, 0x0004, 0x0004 },
+		{ 0x005a, 0x0000, 0x0000 }, { 0x005b, 0x0002, 0x0002 },
+		{ 0x005d, 0x0007, 0x0007 }, { 0x0061, 0x0000, 0x0000 },
+		{ 0x0063, 0x0002, 0x0002 }, { 0x0061, 0x0004, 0x0004 },
+		{ 0x0061, 0x0000, 0x0000 }, { 0x0061, 0x0000, 0x0000 },
+		{ 0x0062, 0x0d00, 0x0500 }, { 0x0062, 0x0000, 0x0000 },
+		{ 0x0044, 0x0000, 0x0000 },
+	};
+	unsigned int i;
+	u16 mask;
+
+	for (i = 0; i < ARRAY_SIZE(steps); i++) {
+		gaps = b67_phy_ax_gap_at(gaps, i);
+		mask = steps[i].mask;
+		if (i == 1 && !t->is_5g)
+			mask |= 0x0020;
+		if (mask == 0xffff)
+			b67_radio_write(wl, steps[i].reg + co, steps[i].val);
+		else
+			b67_radio_ax_mod(wl, steps[i].reg + co,
+					 i == 15 ? mask : up & mask,
+					 steps[i].val);
+	}
+}
+
+void b67_radio_20704_txset(struct b67_wl *wl,
+			   const struct b67_phy_ax_tune *t, u16 co)
+{
+	__b67_radio_20704_txset(wl, t, co, 0, NULL);
+}
+
+/* Before the TX RF sequences of the core at @co */
+void b67_radio_20704_txseq_begin(struct b67_wl *wl, u16 co)
+{
+	b67_radio_set(wl, 0x01f5 + co, 0x0800);
+	b67_radio_set(wl, 0x0088 + co, 0x0100);
+}
+
+/* After them, with the pause @us before the last write */
+void b67_radio_20704_txseq_end(struct b67_wl *wl, u16 co,
+			       unsigned int us)
+{
+	b67_radio_ax_rewrite(wl, 0x01f5 + co);
+	b67_radio_set(wl, 0x0088 + co, 0x0400);
+	b67_radio_set(wl, 0x01f5 + co, 0x2000);
+	b67_phy_ax_pause(us);
+	b67_radio_set(wl, 0x0088 + co, 0x0002);
 }

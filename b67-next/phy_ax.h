@@ -107,18 +107,6 @@
 /* Of the RF cores in a mask, bit 0 of core 0: both */
 #define B67_PHY_AX_CORE_MASK			(BIT(B67_PHY_AX_CORES) - 1)
 
-#define B67_RADIO_AX_REV			0x000
-#define B67_RADIO_AX_ID				0x001
-#define B67_RADIO_AX_ID_20704			0x50e0
-/* The PLL, as far as the init shows it */
-#define B67_RADIO_AX_PLL_087A			0x087a
-#define  B67_RADIO_AX_PLL_087A_MASK		0x003f
-#define B67_RADIO_AX_PLL_087C			0x087c
-#define B67_RADIO_AX_PLL_0882			0x0882
-#define  B67_RADIO_AX_PLL_0882_MASK		0x001f
-#define B67_RADIO_AX_PLL_088A			0x088a
-#define  B67_RADIO_AX_PLL_088A_TUNED		0x0080	/* by A6, until power-off */
-
 /* Tables written by the up sequence itself */
 #define B67_PHY_AX_TAB_VASIP_CTL		0x29
 #define  B67_PHY_AX_VASIP_CTL_LOAD_END		0x038

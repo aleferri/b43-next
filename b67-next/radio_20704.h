@@ -4,7 +4,21 @@
 
 #include <linux/types.h>
 
+struct b67_phy_ax_gap;
+struct b67_phy_ax_tune;
 struct b67_wl;
+
+#define B67_RADIO_AX_REV			0x000
+#define B67_RADIO_AX_ID				0x001
+#define B67_RADIO_AX_ID_20704			0x50e0
+/* The PLL, as far as the init shows it */
+#define B67_RADIO_AX_PLL_087A			0x087a
+#define  B67_RADIO_AX_PLL_087A_MASK		0x003f
+#define B67_RADIO_AX_PLL_087C			0x087c
+#define B67_RADIO_AX_PLL_0882			0x0882
+#define  B67_RADIO_AX_PLL_0882_MASK		0x001f
+#define B67_RADIO_AX_PLL_088A			0x088a
+#define  B67_RADIO_AX_PLL_088A_TUNED		0x0080	/* by A6, until power-off */
 
 /* RC calibration engine (inference, from the sequence that uses it) */
 #define B67_RADIO_AX_RCCAL_CTL			0x2ee
@@ -73,5 +87,22 @@ struct b67_radio_20704_rccal {
 };
 
 extern const struct b67_radio_20704_rccal b67_radio_20704_rccal_passes[2];
+
+int b67_radio_20704_init(struct b67_wl *wl, const struct b67_phy_ax_tune *t);
+void b67_radio_20704_channel_setup(struct b67_wl *wl,
+				   const struct b67_phy_ax_tune *t);
+void b67_radio_20704_00a2_cal(struct b67_wl *wl,
+			      const struct b67_phy_ax_tune *t,
+			      unsigned int core);
+void b67_radio_20704_0002_setup(struct b67_wl *wl,
+				const struct b67_phy_ax_tune *t,
+				unsigned int core, u16 up);
+void __b67_radio_20704_txset(struct b67_wl *wl,
+			     const struct b67_phy_ax_tune *t, u16 co,
+			     u16 up, const struct b67_phy_ax_gap *gaps);
+void b67_radio_20704_txset(struct b67_wl *wl,
+			   const struct b67_phy_ax_tune *t, u16 co);
+void b67_radio_20704_txseq_begin(struct b67_wl *wl, u16 co);
+void b67_radio_20704_txseq_end(struct b67_wl *wl, u16 co, unsigned int us);
 
 #endif /* B67_RADIO_20704_H_ */

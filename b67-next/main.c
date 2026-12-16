@@ -59,6 +59,7 @@
 #include "xmit.h"
 #include "beacon.h"
 #include "plcp.h"
+#include "radio_20704.h"
 #include "rx.h"
 #include "tables_phy_ax.h"
 #include "txrec.h"
