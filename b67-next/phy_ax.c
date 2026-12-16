@@ -5783,7 +5783,8 @@ static int b67_phy_ax_tune_init(struct b67_wl *wl,
 	/* The PHY reset before an init loads its bandwidth's values */
 	t->wide = t->bw || (sw && ax->wide) ? 0xffff : 0;
 	t->e = b67_radio_20704_find(t->freq);
-	return t->e ? 0 : -EINVAL;
+	t->cf = b67_radio_20704_chan_fields_find(t->freq);
+	return t->e && t->cf ? 0 : -EINVAL;
 }
 
 /* What only an init has, up to the channel */

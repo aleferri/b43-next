@@ -37,16 +37,12 @@ struct b67_wl;
 #define B67_RADIO_AX_FREQ			0x845	/* channel frequency, MHz */
 
 /*
- * The radio registers that differ between channels, by their addresses:
- * their meaning is unknown.
+ * The radio registers that differ between channels and that the channel's
+ * fields do not give, by their addresses: their meaning is unknown.
  */
 struct b67_radio_20704_chan {
 	u16 freq;		/* MHz */
 	u8 pll_mult;
-	u16 radio_02d;
-	u16 radio_06e;
-	u16 radio_1c6;
-	u16 radio_1f4;
 	u16 radio_81b;
 	u16 radio_821;
 	u16 radio_822;
@@ -62,9 +58,47 @@ struct b67_radio_20704_chan {
 	u16 radio_84d;
 	u16 radio_854;
 	u16 radio_85a;
-	u16 radio_9f5;
 	u16 radio_9f6;
 };
+
+/*
+ * A channel's fields: the channel, its frequency and twelve small values,
+ * as the rows of wl's tables have them. Where the fields go, as the captures
+ * show them (radio register of core 0, bits):
+ *
+ *   field   2.4 GHz         5 GHz
+ *   0       0x9f5 3:0       0x9f5 3:0
+ *   1, 2    -               0x1f4 3:0
+ *   3, 4    0x1f4 3:0       0x06e 15:12
+ *   5, 6    0x02d 3:0       -
+ *   7, 8    0x1c6 6:3       0x02d 2:0
+ *   9, 10   -               0x1c6 5:3
+ *   11      -               -
+ *
+ * The two fields of a pair are equal in every row: b67 writes the first to
+ * core 0 and the second to core 1. At 5 GHz fields 7 to 10 are equal too,
+ * and which pair goes to 0x02d is not known. The fields that reach no
+ * register in the captures are the same in every row of their band: 15 (1,
+ * 2) and 1 (9, 10) at 2.4 GHz, 3 (5, 6) at 5 GHz, 0 (11).
+ */
+#define B67_RADIO_20704_CF_FIELDS		12
+#define B67_RADIO_20704_CF_9F5			0
+#define B67_RADIO_20704_CF_1F4_5G		1
+#define B67_RADIO_20704_CF_06E_5G		3
+#define B67_RADIO_20704_CF_1F4_2G		3
+#define B67_RADIO_20704_CF_02D_2G		5
+#define B67_RADIO_20704_CF_1C6_2G		7
+#define B67_RADIO_20704_CF_02D_5G		7
+#define B67_RADIO_20704_CF_1C6_5G		9
+
+struct b67_radio_20704_chan_fields {
+	u16 chan;
+	u16 freq;		/* MHz */
+	u8 v[B67_RADIO_20704_CF_FIELDS];
+};
+
+const struct b67_radio_20704_chan_fields *
+b67_radio_20704_chan_fields_find(u16 freq);
 
 const struct b67_radio_20704_chan *b67_radio_20704_find(u16 freq);
 

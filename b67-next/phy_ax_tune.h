@@ -15,12 +15,14 @@
 
 struct b67_phy_ax_chanspec;
 struct b67_radio_20704_chan;
+struct b67_radio_20704_chan_fields;
 struct b67_wl;
 
 /* The channel an init or a channel switch is for */
 struct b67_phy_ax_tune {
 	const struct b67_phy_ax_chanspec *cs;
 	const struct b67_radio_20704_chan *e;
+	const struct b67_radio_20704_chan_fields *cf;
 	u16 freq;	/* MHz */
 	bool is_5g;
 	bool hi;	/* b67_phy_ax_5g_hi() */
