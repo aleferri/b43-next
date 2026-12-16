@@ -2097,15 +2097,20 @@ static void b67_phy_ac_chanspec_restore(struct b67_wl *wl,
 #define B67_PHY_AC_OFDM(code)	(B67_SHM_SH_OFDMDIRECT + 2 * (code))
 #define B67_PHY_AC_CCK(code)	(B67_SHM_SH_CCKDIRECT + 2 * (code))
 
+/* Unknown words of a legacy rate's block */
+#define B67_PHY_AC_RATE_UNK_0E	0x0e
+#define B67_PHY_AC_RATE_UNK_12	0x12
+
 /*
- * A word of a legacy rate's block in the microcode's shared memory: the
- * firmware reads the rate's entry of the direct map (main.c's
- * b67_update_basic_rates()) and the word before it writes the word
+ * A word of a legacy rate's block in the microcode's shared memory. The
+ * rate's entry of the direct map points to the block, in halfwords: where it
+ * is depends on the microcode. That of 6 Mbit/s is at 0x0560 in 1128.13905
+ * and at 0x0660 in 1128.17924.
  */
 static void b67_phy_ac_rate_word(struct b67_wl *wl, u16 direct, u16 word,
 				 u16 val)
 {
-	b67_shm_read16(wl, B67_SHM_SHARED, direct);
+	word += b67_shm_read16(wl, B67_SHM_SHARED, direct) * 2;
 	b67_shm_read16(wl, B67_SHM_SHARED, word);
 	b67_shm_write16(wl, B67_SHM_SHARED, word, val);
 }
@@ -2116,21 +2121,22 @@ static void b67_phy_ac_rate_word(struct b67_wl *wl, u16 direct, u16 word,
  */
 static void b67_phy_ac_shm_rates(struct b67_wl *wl)
 {
-	/* 6 to 54 Mbit/s: the entry of each in the direct map, its word */
-	static const u16 words[][3] = {
-		{ B67_PHY_AC_OFDM(0x0b), 0x0572, 0x0044 },
-		{ B67_PHY_AC_OFDM(0x0f), 0x0588, 0x003c },
-		{ B67_PHY_AC_OFDM(0x0a), 0x059e, 0x0034 },
-		{ B67_PHY_AC_OFDM(0x0e), 0x05b4, 0x0030 },
-		{ B67_PHY_AC_OFDM(0x09), 0x05ca, 0x002c },
-		{ B67_PHY_AC_OFDM(0x0d), 0x05e0, 0x002c },
-		{ B67_PHY_AC_OFDM(0x08), 0x05f6, 0x0028 },
-		{ B67_PHY_AC_OFDM(0x0c), 0x060c, 0x0028 },
+	/* 6 to 54 Mbit/s: the entry of each in the direct map, its value */
+	static const u16 words[][2] = {
+		{ B67_PHY_AC_OFDM(0x0b), 0x0044 },
+		{ B67_PHY_AC_OFDM(0x0f), 0x003c },
+		{ B67_PHY_AC_OFDM(0x0a), 0x0034 },
+		{ B67_PHY_AC_OFDM(0x0e), 0x0030 },
+		{ B67_PHY_AC_OFDM(0x09), 0x002c },
+		{ B67_PHY_AC_OFDM(0x0d), 0x002c },
+		{ B67_PHY_AC_OFDM(0x08), 0x0028 },
+		{ B67_PHY_AC_OFDM(0x0c), 0x0028 },
 	};
 	unsigned int i;
 
 	for (i = 0; i < ARRAY_SIZE(words); i++)
-		b67_phy_ac_rate_word(wl, words[i][0], words[i][1], words[i][2]);
+		b67_phy_ac_rate_word(wl, words[i][0],
+				     B67_PHY_AC_RATE_UNK_12, words[i][1]);
 }
 
 /*
@@ -2273,19 +2279,19 @@ static void b67_phy_ac_txpwrctrl_setup(struct b67_wl *wl,
 	};
 	const struct b67_phy_ac_chan *c = t->c;
 	/* 1, 2, 5.5, 6, 9, 11, 12 to 54 Mbit/s, as b67_phy_ac_shm_rates() */
-	const u16 words[][3] = {
-		{ B67_PHY_AC_CCK(0x0a), 0x061e, c->shm_061e },
-		{ B67_PHY_AC_CCK(0x04), 0x063a, c->shm_061e },
-		{ B67_PHY_AC_CCK(0x07), 0x0656, c->shm_061e },
-		{ B67_PHY_AC_OFDM(0x0b), 0x056e, c->shm_056e },
-		{ B67_PHY_AC_OFDM(0x0f), 0x0584, c->shm_056e },
-		{ B67_PHY_AC_CCK(0x0e), 0x0672, c->shm_061e },
-		{ B67_PHY_AC_OFDM(0x0a), 0x059a, c->shm_056e },
-		{ B67_PHY_AC_OFDM(0x0e), 0x05b0, c->shm_056e },
-		{ B67_PHY_AC_OFDM(0x09), 0x05c6, c->shm_05c6 },
-		{ B67_PHY_AC_OFDM(0x0d), 0x05dc, c->shm_05dc },
-		{ B67_PHY_AC_OFDM(0x08), 0x05f2, c->shm_05f2 },
-		{ B67_PHY_AC_OFDM(0x0c), 0x0608, c->shm_0608 },
+	const u16 words[][2] = {
+		{ B67_PHY_AC_CCK(0x0a), c->shm_061e },
+		{ B67_PHY_AC_CCK(0x04), c->shm_061e },
+		{ B67_PHY_AC_CCK(0x07), c->shm_061e },
+		{ B67_PHY_AC_OFDM(0x0b), c->shm_056e },
+		{ B67_PHY_AC_OFDM(0x0f), c->shm_056e },
+		{ B67_PHY_AC_CCK(0x0e), c->shm_061e },
+		{ B67_PHY_AC_OFDM(0x0a), c->shm_056e },
+		{ B67_PHY_AC_OFDM(0x0e), c->shm_056e },
+		{ B67_PHY_AC_OFDM(0x09), c->shm_05c6 },
+		{ B67_PHY_AC_OFDM(0x0d), c->shm_05dc },
+		{ B67_PHY_AC_OFDM(0x08), c->shm_05f2 },
+		{ B67_PHY_AC_OFDM(0x0c), c->shm_0608 },
 	};
 	unsigned int i;
 	u16 co;
@@ -2295,7 +2301,8 @@ static void b67_phy_ac_txpwrctrl_setup(struct b67_wl *wl,
 	b67_shm_write16(wl, B67_SHM_SHARED, 0x0396, 0x000f);
 	b67_shm_write16(wl, B67_SHM_SHARED, 0x0098, 0x03c5);
 	for (i = 0; i < ARRAY_SIZE(words); i++)
-		b67_phy_ac_rate_word(wl, words[i][0], words[i][1], words[i][2]);
+		b67_phy_ac_rate_word(wl, words[i][0],
+				     B67_PHY_AC_RATE_UNK_0E, words[i][1]);
 	b67_phy_ac_tbl_lock(wl);
 	b67_phy_rmw(wl, 0x0072, 0x0001, 0x0001);
 	b67_phy_rmw(wl, B67_PHY_AC_TPC, 0x8000, 0x0000);
@@ -2398,6 +2405,13 @@ static void b67_phy_ac_switch_shm_words(struct b67_wl *wl)
 
 static void b67_phy_ac_up_shm(struct b67_wl *wl)
 {
+	const u16 rate_6 = b67_shm_read16(wl, B67_SHM_SHARED,
+					  B67_PHY_AC_OFDM(0x0b));
+	const u16 rate_12 = b67_shm_read16(wl, B67_SHM_SHARED,
+					   B67_PHY_AC_OFDM(0x0a));
+	const u16 rate_24 = b67_shm_read16(wl, B67_SHM_SHARED,
+					   B67_PHY_AC_OFDM(0x09));
+
 	b67_shm_write16(wl, B67_SHM_SHARED, 0x0074, 0x0000);
 	b67_shm_write16(wl, B67_SHM_SHARED, 0x0082, 0x2710);
 	b67_shm_write16(wl, B67_SHM_SHARED, 0x00ba, 0xffff);
@@ -2405,14 +2419,15 @@ static void b67_phy_ac_up_shm(struct b67_wl *wl)
 	b67_shm_write16(wl, B67_SHM_SHARED, 0x0394, 0x000f);
 	b67_shm_write16(wl, B67_SHM_SHARED, 0x0396, 0x000f);
 	b67_shm_write16(wl, B67_SHM_SHARED, 0x0098, 0x03c5);
-	b67_shm_write16(wl, B67_SHM_SHARED, 0x01f6, 0x02b0);
-	b67_shm_write16(wl, B67_SHM_SHARED, 0x01fe, 0x02b0);
-	b67_shm_write16(wl, B67_SHM_SHARED, 0x01f4, 0x02c6);
-	b67_shm_write16(wl, B67_SHM_SHARED, 0x01fc, 0x02c6);
-	b67_shm_write16(wl, B67_SHM_SHARED, 0x01f2, 0x02dc);
-	b67_shm_write16(wl, B67_SHM_SHARED, 0x01fa, 0x02dc);
-	b67_shm_write16(wl, B67_SHM_SHARED, 0x01f0, 0x02dc);
-	b67_shm_write16(wl, B67_SHM_SHARED, 0x01f8, 0x02dc);
+	/* The basic rate that answers each OFDM rate */
+	b67_shm_write16(wl, B67_SHM_SHARED, 0x01f6, rate_6);
+	b67_shm_write16(wl, B67_SHM_SHARED, 0x01fe, rate_6);
+	b67_shm_write16(wl, B67_SHM_SHARED, 0x01f4, rate_12);
+	b67_shm_write16(wl, B67_SHM_SHARED, 0x01fc, rate_12);
+	b67_shm_write16(wl, B67_SHM_SHARED, 0x01f2, rate_24);
+	b67_shm_write16(wl, B67_SHM_SHARED, 0x01fa, rate_24);
+	b67_shm_write16(wl, B67_SHM_SHARED, 0x01f0, rate_24);
+	b67_shm_write16(wl, B67_SHM_SHARED, 0x01f8, rate_24);
 	b67_read16(wl, 0x688);
 	b67_write16(wl, 0x688, 0x0f07);
 }
