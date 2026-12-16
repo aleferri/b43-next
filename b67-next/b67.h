@@ -179,6 +179,7 @@ enum {
 #define B67_SHM_SC_SRLIMIT		0x0006	/* Short retry count limit */
 #define B67_SHM_SC_LRLIMIT		0x0007	/* Long retry count limit */
 #define B67_SHM_SC_DTIMC		0x0008	/* Current DTIM count */
+#define B67_SHM_SC_KEEP			0x0009	/* Unknown; kept across initvals */
 
 #define B67_AMT_BSSID			0x3e
 #define B67_AMT_SELF			0x3f
