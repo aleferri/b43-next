@@ -5,10 +5,12 @@
  * answers the reads. Compiled with the kernel's flags, as the driver is.
  */
 #include <bcma-next/bcmn.h>
+#include <linux/firmware.h>
 #include <linux/slab.h>
 
 #include "b67.h"
 #include "main.h"
+#include "mac_ac.h"
 #include "harness.h"
 
 static u8 h_read8(struct bcmn_device *core, u16 offset)
@@ -107,6 +109,43 @@ int h_temp(u16 chanspec)
 	h_wl->ac.chanspec = chanspec;
 	b67_phy_ac_tempsense(h_wl, sum);
 	return 0;
+}
+
+/* efw-full's rings, in the firmware's RAM */
+static const struct b67_ac_rings h_rings = {
+	.tx = {
+		0x410a10, 0x409ff0, 0x4077e0, 0x404fd0, 0x4027c0, 0x3fe000,
+		0x3f9ff0, 0x3f7fe0, 0x3f6fd0, 0x3f1fc0, 0x3ee000, 0x3f02b0,
+		0x3e8ff0, 0x3e67e0, 0x3e52d0, 0x3e01c0, 0x3dd8b0, 0x3dc3a0,
+	},
+	.aqm = {
+		0x3db2a0, 0x3da1a0, 0x3d90a0, 0x3d7fa0, 0x3d6ea0, 0x3d5da0,
+		0x3d4ca0, 0x3d43a0, 0x3d3aa0, 0x3d29a0, 0x3d20a0, 0x3d17a0,
+		0x3d06a0, 0x3cf800, 0x3ceff0, 0x3cdfe0, 0x3cd7d0, 0x3ccfc0,
+	},
+	.rx = { 0x40f000, 0x4108f0, 0x410560 },
+	.rx_last = { 0x40f800, 0x4108f0, 0x4105a0 },
+};
+
+/*
+ * The MAC's init with the microcode's files, as user.c read them
+ * (B67_FW_DIR): the capture has not the upload
+ */
+int h_macup(void *const *fw, const unsigned long *len)
+{
+	static struct firmware files[B67_FW_VASIP_PROG];
+	static const struct b67_chip chip = { .core_rev = 65 };
+	static const u8 addr[ETH_ALEN] = { 0xa2, 0x57, 0x8c, 0x41, 0x8c, 0xba };
+	unsigned int i;
+
+	for (i = 0; i < ARRAY_SIZE(files); i++) {
+		files[i].data = fw[i];
+		files[i].size = len[i];
+		h_wl->fw[i] = &files[i];
+	}
+	h_wl->chip = &chip;
+	memcpy(h_wl->addr, addr, ETH_ALEN);
+	return b67_ac_mac_init(h_wl, &h_rings);
 }
 
 /* main.c's, which the harness does not build */

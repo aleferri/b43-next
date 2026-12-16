@@ -16,5 +16,6 @@ int h_switch(unsigned short chanspec, unsigned short prev);
 /* The calibration of the chanspec programmed, with the MAC suspended */
 int h_cal(unsigned short chanspec, unsigned short prev);
 int h_temp(unsigned short chanspec);
+int h_macup(void *const *fw, const unsigned long *len);
 
 #endif
