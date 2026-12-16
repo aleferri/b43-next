@@ -6,10 +6,12 @@ Write b67's firmware files from a dongle firmware image of Broadcom's.
     scripts/b67-fwcutter.py rtecdc.bin OUTDIR
 
 The image is recognised by its MD5; the files go to OUTDIR, to be installed
-in /lib/firmware/b67/. Each image of the table was checked against the
+in /lib/firmware/b67/. The first image of the table was checked against the
 accesses of its own firmware at its boot: the ucodes are what the firmware
 loads through the object window, the initvals the records it writes after
-them, in the order initvals, initvalsx, bsinitvals.
+them, in the order initvals, initvalsx, bsinitvals. The second one has each
+ucode's size in the word after it, and a second pair of ucodes, at 0x97a40
+and 0xa2d68, that the firmware does not load on the Aruba AP-344.
 
 In the image an initvals table is little-endian records of a u16 offset, a
 u16 size and a u32 value, closed by offset 0xffff. A b67 file is the header
@@ -38,6 +40,20 @@ IMAGES = {
             "ac33initvals65": 0x7d244,
             "ac33initvalsx65": 0x7ee1c,
             "ac33bsinitvals65": 0x7cfac,
+        },
+    },
+    # BCM4366c0 10.28.2 (r769115), FWID 01-d2cbb8fd, ucode 1128.17924:
+    # linux-firmware's brcm/brcmfmac4366c-pcie.bin
+    "e3bb4457082aa54769253e9168db2269": {
+        "name": "BCM4366c0 10.28.2",
+        "ucode": {
+            "ucode65": (0x87ff0, 0xae38),
+            "ucodex65": (0x9550c, 0x2530),
+        },
+        "iv": {
+            "ac33initvals65": 0x930bc,
+            "ac33initvalsx65": 0x94f3c,
+            "ac33bsinitvals65": 0x92e2c,
         },
     },
 }
