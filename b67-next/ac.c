@@ -23,6 +23,7 @@
 #include "lmac.h"
 #include "main.h"
 #include "phy_ax.h"
+#include "radio_20693.h"
 #include "tables_phy_ac.h"
 
 #define B67_AC_RING_SIZE	4096	/* 256 DMA64 descriptors */
@@ -108,6 +109,7 @@ static int b67_ac_core_up(struct b67_wl *wl)
 {
 	struct bcmn_device *core = wl->core;
 	const u32 bw = b67_phy_ax_ioctl_bw(wl->chanspec);
+	u16 rev, id;
 	u32 tmp;
 	int err;
 
@@ -134,6 +136,13 @@ static int b67_ac_core_up(struct b67_wl *wl)
 	    (tmp & 0xff) != B67_AC_PHY_REV) {
 		dev_err(&core->dev, "PHY version 0x%04x, not an AC-PHY rev %u\n",
 			tmp, B67_AC_PHY_REV);
+		return -ENODEV;
+	}
+	rev = b67_radio_read(wl, B67_RADIO_20693_REV);
+	id = b67_radio_read(wl, B67_RADIO_20693_ID);
+	if (id != B67_RADIO_20693_ID_20693 || rev != B67_RADIO_20693_REV_21) {
+		dev_err(&core->dev, "radio 0x%04x rev 0x%02x, not 0x03eb rev 0x21\n",
+			id, rev);
 		return -ENODEV;
 	}
 	wl->state = B67_STATE_CLOCKED;
