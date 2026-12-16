@@ -8,7 +8,8 @@
 # log the accesses and answer the reads from the capture.
 #
 #   make check     every segment of SEGMENTS, scored; fails under MIN
-#   make gen       tables_phy_ac.[ch] from the captures
+#   make gen       tables_phy_ac.[ch] and radio_20693.[ch]'s rows from the
+#                  captures, through trace-tools' efw-sites (TRACE_TOOLS)
 #   make b67-phy-ac
 
 include ../paths.mk
@@ -180,10 +181,16 @@ check-guard: b67-phy-ac
 	@out=$$(./b67-phy-ac /dev/null guard 0 0 2>/dev/null) && \
 	    test -z "$$out" && echo "guard      the wrong state touches nothing"
 
-# The aps are gen.py's INITs
-gen: $(OPS)
-	python3 gen.py $(B)/$(CAPTURE).ops $(REPO) \
-	    $(foreach s,$(APS),$(B)/$(word 5,$(subst :, ,$(s))).ops:$(word 3,$(subst :, ,$(s))):$(word 6,$(subst :, ,$(s))):$(word 7,$(subst :, ,$(s))))
+# The aps are efw-sites' INITs
+gen: $(B)/sites.json
+	python3 gen.py $< $(REPO)
+
+# The sites of the captures, from trace-tools' efw-sites
+$(B)/sites.json: $(EFW)/$(CAPTURE).txt.gz \
+		 $(foreach s,$(APS),$(EFW)/$(word 5,$(subst :, ,$(s))).txt.gz) | $(B)
+	PYTHONPATH=$(TRACE_TOOLS)/src python3 -m b43trace.analysis.efw_sites \
+	    $(EFW)/$(CAPTURE).txt.gz $@ \
+	    $(foreach s,$(APS),$(EFW)/$(word 5,$(subst :, ,$(s))).txt.gz:$(word 3,$(subst :, ,$(s))):$(word 6,$(subst :, ,$(s))):$(word 7,$(subst :, ,$(s))))
 
 $(B)/%.ops: $(EFW)/%.txt.gz
 	@mkdir -p $(dir $@)
