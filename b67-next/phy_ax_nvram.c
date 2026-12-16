@@ -282,9 +282,8 @@ static const u8 b67_ofdm_mcs[8] = { 0, 0, 1, 2, 3, 4, 5, 6 };
 /*
  * The offsets of MCS 0 to 11 at a bandwidth: an MCS nibbles' key's nibbles
  * 0, 0, 0, then 1 to 7, then those of a 1024-QAM key's nibbles 2 bw and 2 bw
- * + 1, MCS 1 and 2 with @lr more, MCS 8 to 11 with 16 more by bit @exp of
- * mcsNpoexp. False of a key it lacks, or of @lr of 8 or more, which wl takes
- * as signed, raising the targets: not taken.
+ * + 1, MCS 1 and 2 with @lr more, a signed nibble, MCS 8 to 11 with 16 more
+ * by bit @exp of mcsNpoexp. False of a key it lacks.
  */
 static bool b67_phy_ax_nvram_mcs_po(const struct b67_nvram *nv, int *mcs, u32 v,
 				    u32 qam1024, unsigned int bw, u8 lr,
@@ -293,13 +292,8 @@ static bool b67_phy_ax_nvram_mcs_po(const struct b67_nvram *nv, int *mcs, u32 v,
 	unsigned int i;
 	u32 poexp;
 
-	if (lr >= 8) {
-		dev_warn(nv->dev, "MCS 1 and 2 offset %u: the defaults' TX power\n",
-			 lr);
-		return false;
-	}
 	mcs[0] = b67_nibble(v, 0);
-	mcs[1] = mcs[0] + lr;
+	mcs[1] = mcs[0] + sign_extend32(lr, 3);
 	mcs[2] = mcs[1];
 	for (i = 3; i < 10; i++)
 		mcs[i] = b67_nibble(v, i - 2);
@@ -469,14 +463,18 @@ static void b67_phy_ax_nvram_side(int *v, unsigned int n, unsigned int nlr,
  * hr, never below maxp. The bytes are 2 po in 0.25 dB below the target,
  * less what of maxp is over 120 at both cores; CCK's at 5 GHz 0x7e. The
  * target of a core is its maxp up to 120, and to its greater core's maxp
- * less the least offset if over the other's; P 0x0646 has it less 6. SHM
- * 0x2958's three words of each of MCS 2 to 11 have what core 1's target is
- * over core 0's, less 6, but in byte 3 + bw that more the MCS's byte at the
- * set's bandwidth. The beacon's word has the 20 MHz's lowest rate's byte
+ * less the least offset if over the other's; P 0x0646 has it less 6. A
+ * negative least offset, of a signed lr nibble, raises them: no target is
+ * under the lesser maxp less it, up to 120, and each byte has what that is
+ * over the lesser maxp more. SHM 0x2958's three words of each of MCS 2 to 11
+ * have what core 1's target is over core 0's, with that raise, less 6, but
+ * in byte 3 + bw that more the MCS's byte at the set's bandwidth and, if
+ * negative, its 2 po. The beacon's word has the 20 MHz's lowest rate's byte
  * twice (inferred: the guest writes none; the tables' have it so).
  *
  * Not valid with a maxp of 128 or more, or a rate over 127 before the
- * floor: wl's are 8-bit signed there, and its tables not modelled.
+ * floor or the cap of 120: wl's are 8-bit signed there, and its tables not
+ * modelled.
  */
 static void b67_phy_ax_nvram_power_of(struct b67_phy_ax_nvram_power *p,
 				      const struct b67_phy_ax_nvram_po *po,
@@ -484,7 +482,7 @@ static void b67_phy_ax_nvram_power_of(struct b67_phy_ax_nvram_power *p,
 {
 	unsigned int bw = min(set, B67_BWS - 1), b, i, k;
 	int m[B67_BWS][B67_POWER_MCS], leg[B67_BWS][B67_POWER_LEGACY];
-	int lo, hi, over, top, d, dd, raw = 0, least = INT_MAX;
+	int lo, hi, over, top, raise, d, dd, raw = 0, least = INT_MAX;
 	int t[B67_PHY_AX_CORES];
 	u8 by[2 * B67_POWER_SHM_2958] = { };
 
@@ -524,37 +522,40 @@ static void b67_phy_ax_nvram_power_of(struct b67_phy_ax_nvram_power *p,
 
 	lo = min(po->maxp[0], po->maxp[1]);
 	hi = max(po->maxp[0], po->maxp[1]);
-	if (hi >= 128 || hi - 2 * raw > 127)
-		return;
 	for (b = 0; b <= bw; b++) {
 		for (i = 0; i < B67_POWER_MCS; i++)
 			least = min(least, m[b][i]);
 		for (i = is_5g ? B67_POWER_OFDM_6 : 0; i < B67_POWER_LEGACY; i++)
 			least = min(least, leg[b][i]);
 	}
+	if (hi >= 128 || hi - 2 * min(raw, least) > 127)
+		return;
 	over = max(lo - 120, 0);
 	top = max(lo, hi - 2 * least);
+	raise = max(min(lo - 2 * least, 120) - min(lo, 120), 0);
 	for (i = 0; i < B67_PHY_AX_CORES; i++) {
-		t[i] = min3(po->maxp[i], 120, top);
+		t[i] = max(min3(po->maxp[i], 120, top), min(lo, 120) + raise);
 		p->target[i] = max(t[i] - 6, 0);
 	}
 	memset(p->mcs, 0, sizeof(p->mcs));
 	memset(p->legacy, 0, sizeof(p->legacy));
 	for (b = 0; b <= bw; b++) {
 		for (i = 0; i < B67_POWER_MCS; i++)
-			p->mcs[b][i] = max(2 * m[b][i] - over, 0);
+			p->mcs[b][i] = max(2 * m[b][i] - over, 0) + raise;
 		for (i = 0; i < B67_POWER_LEGACY; i++)
 			p->legacy[b][i] = is_5g && i < B67_POWER_OFDM_6 ? 0x7e :
-				max(2 * leg[b][i] - 2 * (over / 2), 0);
+				max(2 * leg[b][i] - 2 * (over / 2), 0) + raise;
 	}
 	p->shm_0190 = p->legacy[0][is_5g ? B67_POWER_OFDM_6 : B67_POWER_CCK_1] *
 		      0x0101;
 	d = max(t[1] - t[0], 0);
-	dd = max(d - 6, 0);
+	dd = max(d + raise - 6, 0);
 	for (k = 0; k < 10; k++) {
 		for (i = 0; i < 3 + bw; i++)
 			by[6 * k + i] = dd;
-		by[6 * k + 3 + bw] = min(max(p->mcs[bw][k + 2] + d - 6, 0), 0xff);
+		by[6 * k + 3 + bw] = clamp(p->mcs[bw][k + 2] +
+					   min(2 * m[bw][k + 2], 0) + d - 6,
+					   0, 0xff);
 	}
 	for (i = 0; i < B67_POWER_SHM_2958; i++)
 		p->shm_2958[i] = by[2 * i] | by[2 * i + 1] << 8;
