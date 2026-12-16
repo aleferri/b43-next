@@ -1895,3 +1895,158 @@ int b67_phy_ac_calibrate(struct b67_wl *wl)
 	b67_phy_ac_cal_end(wl);
 	return err;
 }
+
+/*
+ * The temperature sensor, which the firmware reads after an up, before the
+ * calibration, and every tenth watchdog: radio 0x066 to 0x06c of RF core 0
+ * into the auxiliary ADC, B67_PHY_AC_TEMP_SAMPS reads of it in each of four
+ * steps of radio 0x066 bits 2 and 1 (1, 0; 1, 1; 0, 1; 0, 0 to the steps'
+ * order), as the AC-PHY rev 1's radio 0x00e. Each core's DC loop is off
+ * meanwhile. How the firmware makes a temperature of the sums the captures
+ * do not show.
+ */
+#define B67_PHY_AC_AUX_392		0x392
+#define B67_PHY_AC_TEMP_STEPS		4
+#define B67_PHY_AC_TEMP_SAMPS		200
+
+static const u16 b67_phy_ac_temp_regs[] = {
+	0x0727, 0x073c, 0x0721, 0x0729, B67_PHY_AC_TBL_GATE, 0x0720, 0x0728,
+	0x0722, 0x0734, 0x01a5, B67_PHY_AC_RX_TSSI, 0x0724, 0x0736, 0x0725,
+	0x0739, 0x073a,
+};
+
+/*
+ * b67_phy_ac_temp_regs[]'s, in the order they go back: 0x073e, which is not
+ * read, is written 0 after the first ones
+ */
+static const u8 b67_phy_ac_temp_back_first[] = { 4, 10, 9 };
+static const u8 b67_phy_ac_temp_back[] = {
+	0, 1, 2, 3, 5, 6, 11, 12, 13, 14, 15, 7, 8,
+};
+
+static const u16 b67_phy_ac_temp_radio[] = {
+	0x066, 0x067, 0x06b, 0x06c, 0x068, 0x069, 0x06a, 0x0d4, 0x0d6, 0x0d8,
+	0x0f2, 0x0e9, 0x0df,
+};
+
+static const u8 b67_phy_ac_temp_radio_back[] = {
+	1, 0, 3, 2, 6, 4, 5, 9, 10, 11, 7, 12, 8,
+};
+
+static void b67_phy_ac_temp_setup(struct b67_wl *wl)
+{
+	unsigned int core;
+
+	b67_phy_set(wl, 0x0727, 0x0002);
+	b67_phy_set(wl, 0x073c, 0x0002);
+	b67_phy_set(wl, 0x0727, 0x0001);
+	b67_phy_set(wl, 0x073c, 0x0001);
+	b67_phy_set(wl, 0x0721, 0x0100);
+	b67_phy_ac_rewrite(wl, 0x0729);
+	b67_phy_write(wl, 0x0736, 0x0154);
+	b67_phy_write(wl, 0x0724, 0x03ff);
+	b67_phy_set(wl, 0x0721, 0x0040);
+	b67_phy_set(wl, 0x0721, 0x0080);
+	b67_phy_ac_rewrite(wl, 0x0729);
+	b67_phy_ac_rewrite(wl, 0x0729);
+	b67_phy_set(wl, 0x0720, 0x0020);
+	b67_phy_set(wl, 0x0728, 0x0020);
+	b67_phy_set(wl, 0x0720, 0x0040);
+	b67_phy_ac_rewrite(wl, 0x0728);
+	b67_phy_set(wl, 0x0720, 0x0010);
+	b67_phy_set(wl, 0x0728, 0x0010);
+	b67_phy_set(wl, 0x0722, 0x0004);
+	b67_phy_ac_rewrite(wl, 0x0734);
+	for (core = 0; core < B67_PHY_AC_CORES; core++)
+		b67_phy_clear(wl, B67_PHY_AC_TBL_GATE,
+			      b67_phy_ac_rxdc_gate[core]);
+	b67_phy_ac_rewrite(wl, 0x01a5);
+	b67_phy_set(wl, 0x01a5, 0x0001);
+	b67_phy_read(wl, 0x01a5);
+	b67_phy_ac_rewrite(wl, B67_PHY_AC_RX_TSSI);
+}
+
+static void b67_phy_ac_temp_radio_setup(struct b67_wl *wl)
+{
+	b67_radio_set(wl, 0x067, 0x0001);
+	b67_radio_set(wl, 0x066, 0x0001);
+	b67_radio_set(wl, 0x06c, 0x0001);
+	b67_radio_set(wl, 0x06b, 0x0001);
+	b67_radio_ac_rewrite(wl, 0x06b);
+	b67_radio_set(wl, 0x06c, 0x0002);
+	b67_radio_ac_rewrite(wl, 0x06b);
+	b67_radio_ac_rewrite(wl, 0x06a);
+	b67_radio_ac_rewrite(wl, 0x068);
+	b67_radio_set(wl, 0x06a, 0x0001);
+	b67_radio_rmw(wl, 0x069, 0x00fd, 0x007d);
+	b67_radio_set(wl, 0x06a, 0x0004);
+	b67_radio_rmw(wl, 0x068, 0x0700, 0x0500);
+	b67_radio_ac_rewrite(wl, 0x068);
+	b67_radio_ac_rewrite(wl, 0x06a);
+	b67_radio_rmw(wl, 0x068, 0x0006, 0x0002);
+	b67_radio_ac_rewrite(wl, 0x0d8);
+	b67_radio_set(wl, 0x0f2, 0x0800);
+	b67_radio_rmw(wl, 0x0e9, 0x03c0, 0x03c0);
+	b67_radio_set(wl, 0x0d4, 0x0400);
+	b67_radio_set(wl, 0x0df, 0x0100);
+	b67_radio_clear(wl, 0x0d4, 0x0200);
+	b67_radio_set(wl, 0x0df, 0x0080);
+	b67_radio_clear(wl, 0x0d6, 0x0001);
+}
+
+/* The sums of the samples of each step into @sum */
+void b67_phy_ac_tempsense(struct b67_wl *wl, u32 *sum)
+{
+	u16 regs[ARRAY_SIZE(b67_phy_ac_temp_regs)];
+	u16 radio[ARRAY_SIZE(b67_phy_ac_temp_radio)];
+	u16 sel, start;
+	unsigned int i, step;
+
+	for (i = 0; i < ARRAY_SIZE(regs); i++)
+		regs[i] = b67_phy_read(wl, b67_phy_ac_temp_regs[i]);
+	b67_phy_ac_temp_setup(wl);
+	for (i = 0; i < ARRAY_SIZE(radio); i++)
+		radio[i] = b67_radio_read(wl, b67_phy_ac_temp_radio[i]);
+	b67_phy_ac_temp_radio_setup(wl);
+	b67_phy_read(wl, B67_PHY_AC_TBL_GATE);
+	b67_phy_read(wl, 0x040f);
+	b67_phy_ac_rewrite(wl, 0x040f);
+	sel = b67_phy_read(wl, B67_PHY_AC_AUX_SEL);
+	start = b67_phy_read(wl, B67_PHY_AC_AUX_START);
+
+	for (step = 0; step < B67_PHY_AC_TEMP_STEPS; step++) {
+		b67_radio_set(wl, 0x067, 0x0002);
+		b67_radio_set(wl, 0x067, 0x0004);
+		b67_radio_rmw(wl, 0x066, 0x0004, step & 2 ? 0x0004 : 0);
+		b67_radio_rmw(wl, 0x066, 0x0002, step & 1 ? 0 : 0x0002);
+		b67_phy_write(wl, B67_PHY_AC_AUX_392, 0xffff);
+		b67_phy_write(wl, B67_PHY_AC_AUX_START, 0xffff);
+		b67_phy_write(wl, B67_PHY_AC_AUX_SEL, B67_PHY_AC_AUX_SEL_TSSI);
+		sum[step] = 0;
+		for (i = 0; i < B67_PHY_AC_TEMP_SAMPS; i++)
+			sum[step] += b67_phy_read(wl, B67_PHY_AC_AUX_0013);
+	}
+
+	for (i = 0; i < ARRAY_SIZE(b67_phy_ac_temp_back_first); i++) {
+		unsigned int j = b67_phy_ac_temp_back_first[i];
+
+		b67_phy_write(wl, b67_phy_ac_temp_regs[j], regs[j]);
+	}
+	b67_phy_write(wl, 0x073e, 0);
+	for (i = 0; i < ARRAY_SIZE(b67_phy_ac_temp_back); i++) {
+		unsigned int j = b67_phy_ac_temp_back[i];
+
+		b67_phy_write(wl, b67_phy_ac_temp_regs[j], regs[j]);
+	}
+	for (i = 0; i < ARRAY_SIZE(b67_phy_ac_temp_radio_back); i++) {
+		unsigned int j = b67_phy_ac_temp_radio_back[i];
+
+		b67_radio_write(wl, b67_phy_ac_temp_radio[j], radio[j]);
+	}
+	b67_radio_set(wl, 0x067, 0x0001);
+	b67_radio_clear(wl, 0x066, 0x0001);
+	b67_phy_set(wl, B67_PHY_AC_TBL_GATE, B67_PHY_AC_TBL_GATE_LOCK);
+	b67_phy_write(wl, B67_PHY_AC_AUX_SEL, sel);
+	b67_phy_write(wl, B67_PHY_AC_AUX_START, start);
+	b67_phy_ac_rewrite(wl, 0x040f);
+}

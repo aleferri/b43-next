@@ -19,7 +19,8 @@ make -C test/b67_phy_ac check   # each segment scored
 make -C test/b67_phy_ac gen     # the generated tables, again
 ```
 
-A segment is an up's PHY init, a switch of the scan or a calibration. An
+A segment is an up's PHY init, a switch of the scan, a calibration or a
+reading of the temperature (`b67_phy_ac_tempsense()`). An
 init or a switch runs from its chanspec's shared memory write to the MAC's
 enable after it, with the chanspec programmed before it; a calibration
 (`b67_phy_ac_calibrate()`) from the TX power control's reads to the MAC's
@@ -35,6 +36,7 @@ and under 99.3% for an up as an AP.
 | way back to 36 | 21329 | 99.96% |
 | ups as an AP, 10 at 20 MHz, 4 at 40, 5 at 80 | 42884-42930 | 99.40% to 99.57% |
 | calibrations, 9 at 20 MHz, 4 at 40, 5 at 80 | 24750-54513 | 14 at 100%, the others at 99.99% or more |
+| temperature readings, before a calibration and the watchdog's | 1020 | 100% |
 
 Four ops of five switches are the second start index of the TX power loops
 (`phy_ac.c`, "Not here"); the way back reads the TSF twice elsewhere, in
