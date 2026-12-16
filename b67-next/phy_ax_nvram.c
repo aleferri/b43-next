@@ -25,7 +25,7 @@
 #include <bca_nvram.h>
 
 #include "b67.h"
-#include "board.h"
+#include "phy_ax_nvram.h"
 #include "phy_ax.h"
 #include "tables_phy_ax.h"
 
@@ -87,7 +87,7 @@ static u8 b67_nibble(u32 v, unsigned int i)
 }
 
 /* The TX power's and the PAs' subband of a channel at 20 MHz */
-unsigned int b67_board_subband(u16 chanspec)
+unsigned int b67_phy_ax_nvram_subband(u16 chanspec)
 {
 	unsigned int ch = FIELD_GET(B67_CHANSPEC_CHAN, chanspec);
 
@@ -97,7 +97,7 @@ unsigned int b67_board_subband(u16 chanspec)
 }
 
 /* The RX gains' subband of a channel at 20 MHz */
-unsigned int b67_board_rx_subband(u16 chanspec)
+unsigned int b67_phy_ax_nvram_rx_subband(u16 chanspec)
 {
 	unsigned int ch = FIELD_GET(B67_CHANSPEC_CHAN, chanspec);
 
@@ -107,7 +107,7 @@ unsigned int b67_board_rx_subband(u16 chanspec)
 }
 
 /* AvVmid_cN's pair of a channel at 20 MHz */
-unsigned int b67_board_avvmid_pair(u16 chanspec)
+unsigned int b67_phy_ax_nvram_avvmid_pair(u16 chanspec)
 {
 	unsigned int ch = FIELD_GET(B67_CHANSPEC_CHAN, chanspec);
 
@@ -136,7 +136,8 @@ static const struct {
 	{ "TX5g", { 25, 27, 29, 31 }, 4 },
 };
 
-static void b67_board_fem(struct b67_board *b, const struct b67_nvram *nv)
+static void b67_phy_ax_nvram_fem(struct b67_phy_ax_nvram *b,
+				 const struct b67_nvram *nv)
 {
 	u32 lo, hi;
 	unsigned int i, j, c;
@@ -164,12 +165,13 @@ static void b67_board_fem(struct b67_board *b, const struct b67_nvram *nv)
 
 /*
  * PHY table 0x07's cell of each core's TSSI detector: an AvVmid_cN pair,
- * the 2.4 GHz one or that of the 5 GHz channel (b67_board_avvmid_pair()),
- * as (Vmid << 3) | Av. Only with boardflags3 bit 30, as wl; without it
- * wl's own, Av 4 Vmid 85 at 2.4 GHz, Av 2 Vmid 140 at 5 GHz, of every
- * channel and bandwidth.
+ * the 2.4 GHz one or that of the 5 GHz channel
+ * (b67_phy_ax_nvram_avvmid_pair()), as (Vmid << 3) | Av. Only with
+ * boardflags3 bit 30, as wl; without it wl's own, Av 4 Vmid 85 at 2.4 GHz,
+ * Av 2 Vmid 140 at 5 GHz, of every channel and bandwidth.
  */
-static void b67_board_avvmid(struct b67_board *b, const struct b67_nvram *nv)
+static void b67_phy_ax_nvram_avvmid(struct b67_phy_ax_nvram *b,
+				    const struct b67_nvram *nv)
 {
 	u32 v[2 * B67_AVVMID_PAIRS], flags;
 	unsigned int c, i, first = nv->is_5g ? 1 : 0;
@@ -217,7 +219,8 @@ static u8 b67_est_power(const s16 *b, int i)
  * RAX50v2's wl, whose ucode b67 runs; the RT-AX56U's has 0 there. All or
  * none.
  */
-static void b67_board_est(struct b67_board *b, const struct b67_nvram *nv)
+static void b67_phy_ax_nvram_est(struct b67_phy_ax_nvram *b,
+				 const struct b67_nvram *nv)
 {
 	static const char *const keys[2][3] = {
 		{ "pa2ga", "pa2g40a", "pa2g20ccka" },
@@ -260,7 +263,7 @@ static void b67_board_est(struct b67_board *b, const struct b67_nvram *nv)
  * in each set, of 40 MHz in 80, of the duplicate OFDM. A bandwidth or set
  * whose keys are missing, or with a signed lr nibble, is not valid.
  */
-struct b67_board_po {
+struct b67_phy_ax_nvram_po {
 	int maxp[B67_PHY_AX_CORES];
 	unsigned int bws;
 	bool mcs_valid[B67_BWS];
@@ -283,9 +286,9 @@ static const u8 b67_ofdm_mcs[8] = { 0, 0, 1, 2, 3, 4, 5, 6 };
  * mcsNpoexp. False of a key it lacks, or of @lr of 8 or more, which wl takes
  * as signed, raising the targets: not taken.
  */
-static bool b67_board_mcs_po(const struct b67_nvram *nv, int *mcs, u32 v,
-			     u32 qam1024, unsigned int bw, u8 lr,
-			     unsigned int exp)
+static bool b67_phy_ax_nvram_mcs_po(const struct b67_nvram *nv, int *mcs, u32 v,
+				    u32 qam1024, unsigned int bw, u8 lr,
+				    unsigned int exp)
 {
 	unsigned int i;
 	u32 poexp;
@@ -311,9 +314,9 @@ static bool b67_board_mcs_po(const struct b67_nvram *nv, int *mcs, u32 v,
 }
 
 /* A pair of lr and hr keys' signed nibbles at @nibble */
-static bool b67_board_po_pair(const struct b67_nvram *nv, int *d,
-			      const char *lr, const char *hr,
-			      unsigned int nibble)
+static bool b67_phy_ax_nvram_po_pair(const struct b67_nvram *nv, int *d,
+				     const char *lr, const char *hr,
+				     unsigned int nibble)
 {
 	u32 v[2];
 
@@ -333,7 +336,8 @@ static bool b67_board_po_pair(const struct b67_nvram *nv, int *d,
  * ofdmlrbw202gpo's 0, 0, 1, 1, 24 to 54 of dot11agofdmhrbw202gpo's; nibble
  * 0 of sb20in40lrpo, hrpo and of dot11agduplrpo, hrpo.
  */
-static bool b67_board_po_2g(struct b67_board_po *po, const struct b67_nvram *nv)
+static bool b67_phy_ax_nvram_po_2g(struct b67_phy_ax_nvram_po *po,
+				   const struct b67_nvram *nv)
 {
 	u32 v, q, lr, hr, cck;
 	unsigned int c, i;
@@ -348,7 +352,8 @@ static bool b67_board_po_2g(struct b67_board_po *po, const struct b67_nvram *nv)
 	    !b67_nvram_u32(nv, &lr, "ofdmlrbw202gpo") ||
 	    !b67_nvram_u32(nv, &hr, "dot11agofdmhrbw202gpo") ||
 	    !b67_nvram_u32(nv, &cck, "cckbw202gpo") ||
-	    !b67_board_mcs_po(nv, po->mcs[0], v, q, 0, b67_nibble(lr, 2), 0))
+	    !b67_phy_ax_nvram_mcs_po(nv, po->mcs[0], v, q, 0, b67_nibble(lr, 2),
+				     0))
 		return false;
 	po->mcs_valid[0] = true;
 	for (i = 0; i < 4; i++) {
@@ -359,15 +364,17 @@ static bool b67_board_po_2g(struct b67_board_po *po, const struct b67_nvram *nv)
 	po->bws = 2;
 	if (b67_nvram_u32(nv, &v, "mcsbw402gpo") &&
 	    b67_nvram_u32(nv, &cck, "cckbw20ul2gpo") &&
-	    b67_board_mcs_po(nv, po->mcs[1], v, q, 1, 0, 8)) {
+	    b67_phy_ax_nvram_mcs_po(nv, po->mcs[1], v, q, 1, 0, 8)) {
 		po->mcs_valid[1] = true;
 		for (i = 0; i < 4; i++)
 			po->cck40[i] = b67_nibble(cck, i);
 	}
-	po->sb_valid[1] = b67_board_po_pair(nv, po->sb[1], "sb20in40lrpo",
-					    "sb20in40hrpo", 0) &&
-			  b67_board_po_pair(nv, po->dup, "dot11agduplrpo",
-					    "dot11agduphrpo", 0);
+	po->sb_valid[1] = b67_phy_ax_nvram_po_pair(nv, po->sb[1],
+						   "sb20in40lrpo",
+						   "sb20in40hrpo", 0) &&
+			  b67_phy_ax_nvram_po_pair(nv, po->dup,
+						   "dot11agduplrpo",
+						   "dot11agduphrpo", 0);
 	return true;
 }
 
@@ -375,7 +382,7 @@ static bool b67_board_po_2g(struct b67_board_po *po, const struct b67_nvram *nv)
  * The offset of 20 MHz in 80 of sb20in80and160{lr,hr}5gXpo: nibble 0, with
  * the control channel at an edge bits 5:2 more, signed each
  */
-static int b67_board_sb20in80(u32 v, bool edge)
+static int b67_phy_ax_nvram_sb20in80(u32 v, bool edge)
 {
 	return sign_extend32(v & 0xf, 3) +
 	       (edge ? sign_extend32(v >> 2 & 0xf, 3) : 0);
@@ -389,8 +396,9 @@ static int b67_board_sb20in80(u32 v, bool edge)
  * hrpo, as of dot11agduplrpo, hrpo; of 20 MHz in 80 sb20in80and160*5gXpo,
  * of 40 MHz in 80 sb40and80*5gXpo.
  */
-static bool b67_board_po_5g(struct b67_board_po *po, const struct b67_nvram *nv,
-			    unsigned int s)
+static bool b67_phy_ax_nvram_po_5g(struct b67_phy_ax_nvram_po *po,
+				   const struct b67_nvram *nv,
+				   unsigned int s)
 {
 	static const unsigned int bws[B67_BWS] = { 20, 40, 80 };
 	const char *x = b67_subband_names[s];
@@ -409,22 +417,25 @@ static bool b67_board_po_5g(struct b67_board_po *po, const struct b67_nvram *nv,
 	for (bw = 0; bw < B67_BWS; bw++)
 		po->mcs_valid[bw] =
 			b67_nvram_u32(nv, &v, "mcsbw%u5g%spo", bws[bw], x) &&
-			b67_board_mcs_po(nv, po->mcs[bw], v, q, bw,
-					 b67_nibble(lr, bw), 8 * bw + 1 + s);
+			b67_phy_ax_nvram_mcs_po(nv, po->mcs[bw], v, q, bw,
+						b67_nibble(lr,
+							   bw), 8 * bw + 1 + s);
 	if (!po->mcs_valid[0])
 		return false;
-	po->sb_valid[1] = b67_board_po_pair(nv, po->sb[1], "sb20in40lrpo",
-					    "sb20in40hrpo", nib) &&
-			  b67_board_po_pair(nv, po->dup, "dot11agduplrpo",
-					    "dot11agduphrpo", nib);
+	po->sb_valid[1] = b67_phy_ax_nvram_po_pair(nv, po->sb[1],
+						   "sb20in40lrpo",
+						   "sb20in40hrpo", nib) &&
+			  b67_phy_ax_nvram_po_pair(nv, po->dup,
+						   "dot11agduplrpo",
+						   "dot11agduphrpo", nib);
 	if (po->sb_valid[1] &&
 	    b67_nvram_u32(nv, &sb[0], "sb20in80and160lr5g%spo", x) &&
 	    b67_nvram_u32(nv, &sb[1], "sb20in80and160hr5g%spo", x) &&
 	    b67_nvram_u32(nv, &v, "sb40and80lr5g%spo", x) &&
 	    b67_nvram_u32(nv, &q, "sb40and80hr5g%spo", x)) {
 		for (c = 0; c < 2; c++) {
-			po->sb[2][c] = b67_board_sb20in80(sb[c], true);
-			po->sb[3][c] = b67_board_sb20in80(sb[c], false);
+			po->sb[2][c] = b67_phy_ax_nvram_sb20in80(sb[c], true);
+			po->sb[3][c] = b67_phy_ax_nvram_sb20in80(sb[c], false);
 		}
 		po->sb40[0] = sign_extend32(v & 0xf, 3);
 		po->sb40[1] = sign_extend32(q & 0xf, 3);
@@ -438,8 +449,8 @@ static bool b67_board_po_5g(struct b67_board_po *po, const struct b67_nvram *nv,
  * Less @d, lr of the first @nlr of @n, hr of the rest, at least 0: @least
  * has the least before that floor
  */
-static void b67_board_side(int *v, unsigned int n, unsigned int nlr,
-			   const int *d, int *least)
+static void b67_phy_ax_nvram_side(int *v, unsigned int n, unsigned int nlr,
+				  const int *d, int *least)
 {
 	unsigned int i;
 
@@ -467,9 +478,9 @@ static void b67_board_side(int *v, unsigned int n, unsigned int nlr,
  * Not valid with a maxp of 128 or more, or a rate over 127 before the
  * floor: wl's are 8-bit signed there, and its tables not modelled.
  */
-static void b67_board_power_of(struct b67_board_power *p,
-			       const struct b67_board_po *po, unsigned int set,
-			       bool is_5g)
+static void b67_phy_ax_nvram_power_of(struct b67_phy_ax_nvram_power *p,
+				      const struct b67_phy_ax_nvram_po *po,
+				      unsigned int set, bool is_5g)
 {
 	unsigned int bw = min(set, B67_BWS - 1), b, i, k;
 	int m[B67_BWS][B67_POWER_MCS], leg[B67_BWS][B67_POWER_LEGACY];
@@ -493,19 +504,22 @@ static void b67_board_power_of(struct b67_board_power *p,
 				po->legacy[B67_POWER_OFDM_6 + i];
 	}
 	if (bw) {
-		b67_board_side(m[0], B67_POWER_MCS, 5, po->sb[set], &raw);
+		b67_phy_ax_nvram_side(m[0], B67_POWER_MCS, 5, po->sb[set],
+				      &raw);
 		if (is_5g)
 			for (i = 0; i < ARRAY_SIZE(b67_ofdm_mcs); i++)
 				leg[0][B67_POWER_OFDM_6 + i] =
 					m[0][b67_ofdm_mcs[i]];
 		else
-			b67_board_side(&leg[0][B67_POWER_OFDM_6], 8, 6,
-				       po->sb[set], &raw);
+			b67_phy_ax_nvram_side(&leg[0][B67_POWER_OFDM_6], 8, 6,
+					      po->sb[set], &raw);
 		if (bw == 2)
-			b67_board_side(m[1], B67_POWER_MCS, 5, po->sb40, &raw);
+			b67_phy_ax_nvram_side(m[1], B67_POWER_MCS, 5, po->sb40,
+					      &raw);
 		for (b = 1; b <= bw; b++)
-			b67_board_side(&leg[b][B67_POWER_OFDM_6], 8, 6, po->dup,
-				       &raw);
+			b67_phy_ax_nvram_side(&leg[b][B67_POWER_OFDM_6], 8, 6,
+					      po->dup,
+					      &raw);
 	}
 
 	lo = min(po->maxp[0], po->maxp[1]);
@@ -548,19 +562,20 @@ static void b67_board_power_of(struct b67_board_power *p,
 }
 
 /* The channel sets of each subband, of those of its keys it has */
-static void b67_board_power(struct b67_board *b, const struct b67_nvram *nv)
+static void b67_phy_ax_nvram_power(struct b67_phy_ax_nvram *b,
+				   const struct b67_nvram *nv)
 {
 	unsigned int s, set, n = nv->is_5g ? B67_SUBBANDS : 1;
-	struct b67_board_po po;
+	struct b67_phy_ax_nvram_po po;
 
 	for (s = 0; s < n; s++) {
 		memset(&po, 0, sizeof(po));
-		if (nv->is_5g ? !b67_board_po_5g(&po, nv, s) :
-				!b67_board_po_2g(&po, nv))
+		if (nv->is_5g ? !b67_phy_ax_nvram_po_5g(&po, nv, s) :
+		    !b67_phy_ax_nvram_po_2g(&po, nv))
 			continue;
 		for (set = 0; set < B67_POWER_SETS; set++)
-			b67_board_power_of(&b->power[s][set], &po, set,
-					   nv->is_5g);
+			b67_phy_ax_nvram_power_of(&b->power[s][set], &po, set,
+						  nv->is_5g);
 	}
 }
 
@@ -568,16 +583,16 @@ static void b67_board_power(struct b67_board *b, const struct b67_nvram *nv)
  * The channel set of @chanspec, or NULL if the board has none: at 80 MHz
  * that of its control channel's place, an edge or inside
  */
-const struct b67_board_power *b67_board_power_set(const struct b67_board *b,
-						  u16 chanspec)
+const struct b67_phy_ax_nvram_power *
+b67_phy_ax_nvram_power_set(const struct b67_phy_ax_nvram *b, u16 chanspec)
 {
 	unsigned int bw = b67_chanspec_bw(chanspec);
 	unsigned int sb = FIELD_GET(B67_CHANSPEC_SB, chanspec);
-	const struct b67_board_power *p;
+	const struct b67_phy_ax_nvram_power *p;
 
 	if (bw >= B67_BWS)
 		return NULL;
-	p = &b->power[b67_board_subband(chanspec)]
+	p = &b->power[b67_phy_ax_nvram_subband(chanspec)]
 		     [bw < 2 ? bw : sb == 0 || sb == 3 ? 2 : 3];
 	return p->valid ? p : NULL;
 }
@@ -686,7 +701,8 @@ static const struct {
  * less G. P 0x06f9's TR loss is trisoa + 4. At 2.4 GHz 40 MHz the ladder
  * is the tables'.
  */
-static void b67_board_rxgain(struct b67_board *b, const struct b67_nvram *nv)
+static void b67_phy_ax_nvram_rxgain(struct b67_phy_ax_nvram *b,
+				    const struct b67_nvram *nv)
 {
 	static const u16 clip_b[B67_RXGAIN_CLIPS] = { 0x4, 0x4, 0x8, 0x4 };
 	static const char *const keys[] = { "elnagaina", "trisoa", "trelnabypa" };
@@ -696,7 +712,7 @@ static void b67_board_rxgain(struct b67_board *b, const struct b67_nvram *nv)
 	unsigned int bws = nv->is_5g ? B67_BWS : 2;
 	u32 v[B67_RX_SUBBANDS][B67_PHY_AX_CORES][ARRAY_SIZE(keys)];
 	int g, tr, init, z, l, x, path, k;
-	struct b67_board_rxgain *rg;
+	struct b67_phy_ax_nvram_rxgain *rg;
 	unsigned int s, c, i, bw;
 	bool ok;
 
@@ -779,15 +795,15 @@ static void b67_board_rxgain(struct b67_board *b, const struct b67_nvram *nv)
 }
 
 /* A PD offset key's cells in PHY table 0x71 */
-struct b67_board_pd {
+struct b67_phy_ax_nvram_pd {
 	const char *key;
 	u8 cells[4];
 	u8 n;
 };
 
-static void b67_board_pd(u32 *cells, const struct b67_nvram *nv,
-			 const struct b67_board_pd *pd, unsigned int n,
-			 unsigned int s)
+static void b67_phy_ax_nvram_pd(u32 *cells, const struct b67_nvram *nv,
+				const struct b67_phy_ax_nvram_pd *pd,
+				unsigned int n, unsigned int s)
 {
 	unsigned int i, j;
 	u32 v, cell;
@@ -810,9 +826,10 @@ static void b67_board_pd(u32 *cells, const struct b67_nvram *nv,
  * 0x12, of pdoffsetcck 0x11. Bits 4:0 of a value, signed, are core 0's
  * byte, bits 9:5 core 1's. A missing key is 0, as to wl.
  */
-static void b67_board_pdoffset(struct b67_board *b, const struct b67_nvram *nv)
+static void b67_phy_ax_nvram_pdoffset(struct b67_phy_ax_nvram *b,
+				      const struct b67_nvram *nv)
 {
-	static const struct b67_board_pd pd_2g[] = {
+	static const struct b67_phy_ax_nvram_pd pd_2g[] = {
 		{ "pdoffset20in40m2g", { 2, 4 }, 2 },
 	}, pd_5g[] = {
 		{ "pdoffset20in80m5gb%u", { 0, 7, 8, 9 }, 4 },
@@ -827,20 +844,21 @@ static void b67_board_pdoffset(struct b67_board *b, const struct b67_nvram *nv)
 	memset(b->pdoffset, 0, sizeof(b->pdoffset));
 	for (s = 0; s < n; s++) {
 		if (nv->is_5g)
-			b67_board_pd(b->pdoffset[s], nv, pd_5g,
-				     ARRAY_SIZE(pd_5g), s);
+			b67_phy_ax_nvram_pd(b->pdoffset[s], nv, pd_5g,
+					    ARRAY_SIZE(pd_5g), s);
 		else
-			b67_board_pd(b->pdoffset[s], nv, pd_2g,
-				     ARRAY_SIZE(pd_2g), s);
-		b67_board_pd(b->pdoffset[s], nv, pd_cck, ARRAY_SIZE(pd_cck), s);
+			b67_phy_ax_nvram_pd(b->pdoffset[s], nv, pd_2g,
+					    ARRAY_SIZE(pd_2g), s);
+		b67_phy_ax_nvram_pd(b->pdoffset[s], nv, pd_cck,
+				    ARRAY_SIZE(pd_cck), s);
 	}
 	b->pdoffset_valid = true;
 }
 
-int b67_board_load(struct b67_wl *wl)
+int b67_phy_ax_nvram_load(struct b67_wl *wl)
 {
 	struct device_node *np = wl->core->bus->dev->of_node;
-	struct b67_board *b = &wl->board;
+	struct b67_phy_ax_nvram *b = &wl->nvram;
 	struct b67_nvram nv = {
 		.dev = &wl->core->dev,
 		.is_5g = !b67_band_2g(wl),
@@ -871,11 +889,11 @@ int b67_board_load(struct b67_wl *wl)
 			      prefix);
 		return 0;
 	}
-	b67_board_fem(b, &nv);
-	b67_board_avvmid(b, &nv);
-	b67_board_est(b, &nv);
-	b67_board_power(b, &nv);
-	b67_board_rxgain(b, &nv);
-	b67_board_pdoffset(b, &nv);
+	b67_phy_ax_nvram_fem(b, &nv);
+	b67_phy_ax_nvram_avvmid(b, &nv);
+	b67_phy_ax_nvram_est(b, &nv);
+	b67_phy_ax_nvram_power(b, &nv);
+	b67_phy_ax_nvram_rxgain(b, &nv);
+	b67_phy_ax_nvram_pdoffset(b, &nv);
 	return 0;
 }

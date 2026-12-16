@@ -1805,7 +1805,7 @@ static const u32 b67_phy_ax_t148[] = {
 static void b67_phy_ax_band_tables(struct b67_wl *wl,
 				   const struct b67_phy_ax_tune *t)
 {
-	const u16 *t0a[] = { wl->board.fem[0], wl->board.fem[1] };
+	const u16 *t0a[] = { wl->nvram.fem[0], wl->nvram.fem[1] };
 
 	if (t->is_5g)
 		fsleep(45);
@@ -2243,7 +2243,7 @@ static void b67_phy_ax_0601_setup(struct b67_wl *wl,
 				  const struct b67_phy_ax_tune *t)
 {
 	const u16 *avvmid =
-		wl->board.avvmid[b67_board_avvmid_pair(t->cs->chanspec)];
+		wl->nvram.avvmid[b67_phy_ax_nvram_avvmid_pair(t->cs->chanspec)];
 	unsigned int core;
 	u16 co;
 
@@ -2473,13 +2473,13 @@ static void b67_phy_ax_gainlimits(struct b67_wl *wl,
 }
 
 /* The board's RX gain of a core of the chanspec's subband, or NULL */
-static const struct b67_board_rxgain *
+static const struct b67_phy_ax_nvram_rxgain *
 b67_phy_ax_rxgain(const struct b67_wl *wl, const struct b67_phy_ax_tune *t,
 		  unsigned int core)
 {
-	return wl->board.rxgain_valid ?
-	       &wl->board.rxgain[b67_board_rx_subband(t->cs->chanspec)][core] :
-	       NULL;
+	unsigned int s = b67_phy_ax_nvram_rx_subband(t->cs->chanspec);
+
+	return wl->nvram.rxgain_valid ? &wl->nvram.rxgain[s][core] : NULL;
 }
 
 static void b67_phy_ax_gaintbl_core_init(struct b67_wl *wl,
@@ -2549,7 +2549,7 @@ static void b67_phy_ax_gaintbl_setup(struct b67_wl *wl,
 {
 	static const u16 t44_5g[] = { 0x000c, 0x000c };
 	static const u16 t44_2g[] = { 0x000a, 0x000a };
-	const struct b67_board_rxgain *rg;
+	const struct b67_phy_ax_nvram_rxgain *rg;
 	unsigned int core;
 	u16 saved, co, elna[2];
 
@@ -2638,7 +2638,8 @@ static void b67_phy_ax_init_gain(struct b67_wl *wl,
 				 const struct b67_phy_ax_tune *t,
 				 unsigned int core, bool first, bool locked)
 {
-	const struct b67_board_rxgain *rg = b67_phy_ax_rxgain(wl, t, core);
+	const struct b67_phy_ax_nvram_rxgain *rg = b67_phy_ax_rxgain(wl, t,
+								     core);
 	u16 co = core * B67_PHY_AX_CORE_STRIDE;
 	u16 code = t->is_5g ? (first ? 0x1014 : 0x0024) :
 			      (first ? 0x1024 : 0x0034);
@@ -2679,7 +2680,8 @@ static int b67_phy_ax_06dc_core(struct b67_wl *wl,
 	};
 	/* As written: P 0x06de, 0x06e0, 0x06e4, 0x06e2 */
 	static const u8 order[B67_RXGAIN_CLIPS] = { 0, 1, 3, 2 };
-	const struct b67_board_rxgain *rg = b67_phy_ax_rxgain(wl, t, core);
+	const struct b67_phy_ax_nvram_rxgain *rg = b67_phy_ax_rxgain(wl, t,
+								     core);
 	const u16 (*codes)[2] = rg ? rg->clip : clip[t->is_5g];
 	u16 co = core * B67_PHY_AX_CORE_STRIDE;
 	unsigned int i, k;
@@ -2781,7 +2783,8 @@ static const u32 *b67_phy_ax_tab46(const struct b67_wl *wl,
 				   const struct b67_phy_ax_tune *t,
 				   unsigned int core)
 {
-	const struct b67_board_rxgain *rg = b67_phy_ax_rxgain(wl, t, core);
+	const struct b67_phy_ax_nvram_rxgain *rg = b67_phy_ax_rxgain(wl, t,
+								     core);
 
 	/* At 2.4 GHz 40 MHz wl's is the tables' on every board */
 	if (rg && (t->is_5g || !t->bw))
@@ -2831,7 +2834,7 @@ static int b67_phy_ax_tab46_upload(struct b67_wl *wl,
 static int b67_phy_ax_06dc_setup(struct b67_wl *wl,
 				 const struct b67_phy_ax_tune *t, bool again)
 {
-	const struct b67_board_rxgain *rg;
+	const struct b67_phy_ax_nvram_rxgain *rg;
 	u16 up = again ? 0 : 0xffff;
 	unsigned int core;
 	u16 co;
@@ -2886,12 +2889,12 @@ static int b67_phy_ax_06dc_setup(struct b67_wl *wl,
 static void b67_phy_ax_0324_setup(struct b67_wl *wl,
 				  const struct b67_phy_ax_tune *t, bool again)
 {
+	unsigned int s = b67_phy_ax_nvram_rx_subband(t->cs->chanspec);
 	u16 up = again ? 0 : t->up;
 	u16 m, i;
 
 	const u16 *shm = b67_phy_ax_rxgain(wl, t, 0) ?
-		wl->board.rxgain_shm[b67_board_rx_subband(t->cs->chanspec)] :
-		NULL;
+		wl->nvram.rxgain_shm[s] : NULL;
 
 	b67_phy_ax_tab15_peek(wl, t);
 	b67_shm_write16(wl, B67_SHM_SHARED, 0x02f2, shm ? shm[0] :
@@ -4566,7 +4569,7 @@ static int b67_phy_ax_tssi(struct b67_wl *wl,
 /*
  * The rates, 1 Mbps first: where their entry is in the direct map of the
  * CCK or of the OFDM rates, the entry, and the rate's byte of
- * b67_board_power.legacy
+ * b67_phy_ax_nvram_power.legacy
  */
 static const struct {
 	u16 map;
@@ -4610,13 +4613,13 @@ static void b67_phy_ax_shm_rates_clear(struct b67_wl *wl,
 }
 
 /*
- * The board's channel set of a chanspec, from its NVRAM (b67_board_load()),
- * or NULL: that of the chanspec's tables then
+ * The board's channel set of a chanspec, from its NVRAM
+ * (b67_phy_ax_nvram_load()), or NULL: that of the chanspec's tables then
  */
-static const struct b67_board_power *
+static const struct b67_phy_ax_nvram_power *
 b67_phy_ax_board(const struct b67_wl *wl, const struct b67_phy_ax_chanspec *cs)
 {
-	return b67_board_power_set(&wl->board, cs->chanspec);
+	return b67_phy_ax_nvram_power_set(&wl->nvram, cs->chanspec);
 }
 
 /* The target of a core of the channel set, P 0x0646's */
@@ -4624,7 +4627,7 @@ static u16 b67_phy_ax_set_target(const struct b67_wl *wl,
 				 const struct b67_phy_ax_chanspec *cs,
 				 unsigned int core)
 {
-	const struct b67_board_power *bp = b67_phy_ax_board(wl, cs);
+	const struct b67_phy_ax_nvram_power *bp = b67_phy_ax_board(wl, cs);
 
 	return bp ? bp->target[core] : cs->data->phy_0646;
 }
@@ -4637,7 +4640,7 @@ static u8 b67_phy_ax_set_mcs(const struct b67_wl *wl,
 			     const struct b67_phy_ax_chanspec *cs,
 			     unsigned int bw, unsigned int mcs)
 {
-	const struct b67_board_power *bp = b67_phy_ax_board(wl, cs);
+	const struct b67_phy_ax_nvram_power *bp = b67_phy_ax_board(wl, cs);
 
 	if (bp)
 		return bp->mcs[bw][mcs];
@@ -4650,7 +4653,7 @@ static u8 b67_phy_ax_set_mcs(const struct b67_wl *wl,
 static u16 b67_phy_ax_set_0190(const struct b67_wl *wl,
 			       const struct b67_phy_ax_chanspec *cs)
 {
-	const struct b67_board_power *bp = b67_phy_ax_board(wl, cs);
+	const struct b67_phy_ax_nvram_power *bp = b67_phy_ax_board(wl, cs);
 
 	return bp ? bp->shm_0190 : cs->data->shm_0190;
 }
@@ -4678,7 +4681,7 @@ static u16 b67_phy_ax_rate_power(const struct b67_wl *wl,
 				 const struct b67_phy_ax_onedata *one,
 				 bool is_5g, unsigned int bw, unsigned int rate)
 {
-	const struct b67_board_power *bp = b67_phy_ax_board(wl, cs);
+	const struct b67_phy_ax_nvram_power *bp = b67_phy_ax_board(wl, cs);
 
 	if (bp)
 		return bp->legacy[bw][b67_phy_ax_rates[rate].legacy];
@@ -4852,7 +4855,7 @@ static void __b67_phy_ax_shm_2958(struct b67_wl *wl,
 				  unsigned int us,
 				  const struct b67_phy_ax_gap *gaps)
 {
-	const struct b67_board_power *bp = b67_phy_ax_board(wl, t->cs);
+	const struct b67_phy_ax_nvram_power *bp = b67_phy_ax_board(wl, t->cs);
 	const struct b67_phy_ax_widedata *w = t->cs->wide;
 	const u16 *data = bp ? bp->shm_2958 :
 			  w ? w->shm_2958 : t->cs->data->shm_2958;
@@ -5302,7 +5305,7 @@ static void b67_phy_ax_tab_30(const struct b67_wl *wl,
 			      const struct b67_phy_ax_chanspec *cs,
 			      unsigned int i, u32 *cells)
 {
-	const struct b67_board_power *bp = b67_phy_ax_board(wl, cs);
+	const struct b67_phy_ax_nvram_power *bp = b67_phy_ax_board(wl, cs);
 	const u32 *data;
 	unsigned int k;
 	u8 lo, hi;
@@ -5335,7 +5338,7 @@ static void b67_phy_ax_shmx_1878(struct b67_wl *wl,
 				 const struct b67_phy_ax_tune *t,
 				 const struct b67_phy_ax_power *p)
 {
-	const struct b67_board_power *bp = b67_phy_ax_board(wl, t->cs);
+	const struct b67_phy_ax_nvram_power *bp = b67_phy_ax_board(wl, t->cs);
 	const struct b67_phy_ax_widedata *w = t->cs->wide;
 	const unsigned int n = ARRAY_SIZE(t->cs->data->shmx_1878);
 	unsigned int i, k;
@@ -5462,25 +5465,26 @@ static void b67_phy_ax_est_power(struct b67_wl *wl,
 				 const struct b67_phy_ax_tune *t)
 {
 	const struct b67_phy_ax_chandata *d = t->cs->data;
-	unsigned int s = b67_board_subband(t->cs->chanspec);
-	bool board = wl->board.est_valid;
+	unsigned int s = b67_phy_ax_nvram_subband(t->cs->chanspec);
+	bool board = wl->nvram.est_valid;
 	const u32 *t71 = d->tab_71;
 	u32 pd[64] = { };
 
-	if (wl->board.pdoffset_valid) {
-		memcpy(pd, wl->board.pdoffset[s], sizeof(wl->board.pdoffset[s]));
+	if (wl->nvram.pdoffset_valid) {
+		memcpy(pd, wl->nvram.pdoffset[s],
+		       sizeof(wl->nvram.pdoffset[s]));
 		t71 = pd;
 	}
 	b67_phy_ax_gap(t, 34, 36, 30, 34);
 	b67_phy_ax_tbl_lock(wl);
 	b67_axtab_write_bulk_locked(wl, 0x40, 0x000, 32, 128,
-				    board ? wl->board.est[s][0] : d->tab_40);
+				    board ? wl->nvram.est[s][0] : d->tab_40);
 	b67_phy_ax_gap(t, 278, 295, 259, 261);
 	b67_phy_ax_tbl_unlock(wl);
 	b67_phy_ax_gap(t, 26, 31, 25, 28);
 	b67_phy_ax_tbl_lock(wl);
 	b67_axtab_write_bulk_locked(wl, 0x60, 0x000, 32, 128,
-				    board ? wl->board.est[s][1] : d->tab_60);
+				    board ? wl->nvram.est[s][1] : d->tab_60);
 	b67_phy_ax_gap(t, 290, 286, 259, 259);
 	b67_phy_ax_tbl_unlock(wl);
 	b67_phy_ax_tbl_lock(wl);

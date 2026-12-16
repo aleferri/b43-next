@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0 */
-#ifndef B67_BOARD_H_
-#define B67_BOARD_H_
+#ifndef B67_PHY_AX_NVRAM_H_
+#define B67_PHY_AX_NVRAM_H_
 
 #include <linux/types.h>
 
@@ -25,7 +25,7 @@ struct b67_wl;
 /* 20, 40 and 80 MHz */
 #define B67_BWS				3
 
-/* The rates of b67_board_power: MCS 0 to 11; CCK 1 to 11, OFDM 6 to 54 */
+/* The rates of b67_phy_ax_nvram_power: MCS 0..11; CCK 1..11, OFDM 6..54 */
 #define B67_POWER_MCS			12
 #define B67_POWER_LEGACY		12
 #define B67_POWER_CCK_1			0
@@ -48,7 +48,7 @@ struct b67_wl;
  * then of the second and of a switch; of the ladder and P 0x06ee, those of
  * each bandwidth.
  */
-struct b67_board_rxgain {
+struct b67_phy_ax_nvram_rxgain {
 	u16 elna;			/* T 0x44 cells 0 and 1, in dB */
 	u16 init[2];			/* P 0x06dd */
 	u16 t07_f6[2];			/* T 0x07 cell 0xf6 + core */
@@ -63,7 +63,7 @@ struct b67_board_rxgain {
  * The TX power of a channel set: the targets in 0.25 dBm, the rates' bytes
  * in 0.25 dB below them, of each bandwidth up to the set's
  */
-struct b67_board_power {
+struct b67_phy_ax_nvram_power {
 	bool valid;
 	u16 target[B67_PHY_AX_CORES];	/* P 0x0646, 0x0846 */
 	u8 mcs[B67_BWS][B67_POWER_MCS];	/* T 0x30's groups, the PSM-X words */
@@ -73,27 +73,28 @@ struct b67_board_power {
 };
 
 /*
- * The board's data of the core's band, from its NVRAM (b67_board_load()),
- * else the defaults. At 2.4 GHz each subband array has its first alone.
+ * The board's data of the core's band, from its NVRAM
+ * (b67_phy_ax_nvram_load()), else the defaults. At 2.4 GHz each subband
+ * array has its first alone.
  */
-struct b67_board {
+struct b67_phy_ax_nvram {
 	u16 fem[B67_PHY_AX_CORES][B67_FEM_CELLS];
 	u16 avvmid[B67_AVVMID_PAIRS][B67_PHY_AX_CORES];
 	bool est_valid;
 	u32 est[B67_SUBBANDS][B67_PHY_AX_CORES][B67_EST_CELLS];
-	struct b67_board_power power[B67_SUBBANDS][B67_POWER_SETS];
+	struct b67_phy_ax_nvram_power power[B67_SUBBANDS][B67_POWER_SETS];
 	bool rxgain_valid;
-	struct b67_board_rxgain rxgain[B67_RX_SUBBANDS][B67_PHY_AX_CORES];
+	struct b67_phy_ax_nvram_rxgain rxgain[B67_RX_SUBBANDS][B67_PHY_AX_CORES];
 	u16 rxgain_shm[B67_RX_SUBBANDS][3];	/* SHM 0x02f2, 0x02f4, 0x02f6 */
 	bool pdoffset_valid;
 	u32 pdoffset[B67_SUBBANDS][B67_PDOFFSET_CELLS];
 };
 
-unsigned int b67_board_subband(u16 chanspec);
-unsigned int b67_board_rx_subband(u16 chanspec);
-unsigned int b67_board_avvmid_pair(u16 chanspec);
-const struct b67_board_power *b67_board_power_set(const struct b67_board *b,
-						  u16 chanspec);
-int b67_board_load(struct b67_wl *wl);
+unsigned int b67_phy_ax_nvram_subband(u16 chanspec);
+unsigned int b67_phy_ax_nvram_rx_subband(u16 chanspec);
+unsigned int b67_phy_ax_nvram_avvmid_pair(u16 chanspec);
+const struct b67_phy_ax_nvram_power *
+b67_phy_ax_nvram_power_set(const struct b67_phy_ax_nvram *b, u16 chanspec);
+int b67_phy_ax_nvram_load(struct b67_wl *wl);
 
-#endif /* B67_BOARD_H_ */
+#endif /* B67_PHY_AX_NVRAM_H_ */
