@@ -2,7 +2,7 @@
 /*
  * The BCM4366c0 (802.11 core rev 65, AC-PHY rev 33) on b67: its probe, up
  * and down, in the firmware's order: the core's reset, the microcode and
- * the MAC's init (mac_ac.c), the PHY's init on the chanspec, the MAC's
+ * the MAC's init (lmac.c), the PHY's init on the chanspec, the MAC's
  * enable, the temperature, the calibration with the MAC suspended; then a
  * watchdog that reads the temperature every tenth second, as the firmware.
  *
@@ -18,23 +18,26 @@
 #include <linux/slab.h>
 #include <net/mac80211.h>
 
+#include "ac.h"
 #include "b67.h"
+#include "lmac.h"
 #include "main.h"
-#include "mac_ac.h"
 #include "phy_ax.h"
 #include "tables_phy_ac.h"
 
 #define B67_AC_RING_SIZE	4096	/* 256 DMA64 descriptors */
-#define B67_AC_RINGS		(2 * B67_AC_TX_FIFOS + B67_AC_RX_FIFOS)
+#define B67_AC_RINGS		(2 * B67_LMAC_TX_FIFOS_MAX + \
+				 B67_LMAC_RX_FIFOS_MAX)
 #define B67_AC_WATCHDOG_MS	1000
 #define B67_AC_TEMP_TICKS	10
 #define B67_AC_PHY_TYPE		0x0b
 #define B67_AC_PHY_REV		33
 
-struct b67_ac_mac {
+/* The device's state of ac.c: the rings, the watchdog, the band */
+struct b67_ac_dev {
 	void *ring[B67_AC_RINGS];
 	dma_addr_t ring_dma[B67_AC_RINGS];
-	struct b67_ac_rings rings;
+	struct b67_lmac_rings rings;
 	struct wiphy_delayed_work watchdog;
 	unsigned int ticks;
 	u32 temp[4];		/* b67_phy_ac_tempsense()'s, the last */
@@ -61,7 +64,7 @@ static u64 b67_ac_bus_addr(struct b67_wl *wl, dma_addr_t dma)
 
 static void b67_ac_rings_free(struct b67_wl *wl)
 {
-	struct b67_ac_mac *m = wl->ac_mac;
+	struct b67_ac_dev *m = wl->ac_dev;
 	unsigned int i;
 
 	for (i = 0; i < B67_AC_RINGS; i++) {
@@ -75,7 +78,7 @@ static void b67_ac_rings_free(struct b67_wl *wl)
 /* Empty rings: no descriptor posted, each receive ring's last at its base */
 static int b67_ac_rings_alloc(struct b67_wl *wl)
 {
-	struct b67_ac_mac *m = wl->ac_mac;
+	struct b67_ac_dev *m = wl->ac_dev;
 	unsigned int i;
 
 	for (i = 0; i < B67_AC_RINGS; i++) {
@@ -87,14 +90,14 @@ static int b67_ac_rings_alloc(struct b67_wl *wl)
 			return -ENOMEM;
 		}
 	}
-	for (i = 0; i < B67_AC_TX_FIFOS; i++) {
+	for (i = 0; i < B67_LMAC_TX_FIFOS_MAX; i++) {
 		m->rings.tx[i] = b67_ac_bus_addr(wl, m->ring_dma[i]);
 		m->rings.aqm[i] = b67_ac_bus_addr(wl,
-				m->ring_dma[B67_AC_TX_FIFOS + i]);
+				m->ring_dma[B67_LMAC_TX_FIFOS_MAX + i]);
 	}
-	for (i = 0; i < B67_AC_RX_FIFOS; i++) {
+	for (i = 0; i < B67_LMAC_RX_FIFOS_MAX; i++) {
 		m->rings.rx[i] = b67_ac_bus_addr(wl,
-				m->ring_dma[2 * B67_AC_TX_FIFOS + i]);
+				m->ring_dma[2 * B67_LMAC_TX_FIFOS_MAX + i]);
 		m->rings.rx_last[i] = m->rings.rx[i];
 	}
 	return 0;
@@ -133,7 +136,7 @@ static int b67_ac_core_up(struct b67_wl *wl)
 			tmp, B67_AC_PHY_REV);
 		return -ENODEV;
 	}
-	wl->ac.status = B67_PHY_AC_STATE_CLOCKED;
+	wl->state = B67_STATE_CLOCKED;
 	return 0;
 }
 
@@ -142,12 +145,12 @@ static int b67_ac_calibrate(struct b67_wl *wl)
 {
 	int err;
 
-	b67_phy_ac_tempsense(wl, wl->ac_mac->temp);
-	err = b67_ac_mac_suspend(wl);
+	b67_phy_ac_tempsense(wl, wl->ac_dev->temp);
+	err = b67_lmac_suspend(wl);
 	if (err)
 		return err;
 	err = b67_phy_ac_calibrate(wl);
-	b67_ac_mac_resume(wl);
+	b67_lmac_resume(wl);
 	return err;
 }
 
@@ -160,48 +163,48 @@ static int b67_ac_up(struct b67_wl *wl)
 		err = b67_ac_rings_alloc(wl);
 	if (err)
 		return err;
-	err = b67_ac_firmware(wl, &wl->ac_mac->rings);
+	err = b67_lmac_up(wl, &wl->ac_dev->rings);
 	if (!err)
 		err = b67_phy_ac_init_chanspec(wl, wl->chanspec);
 	if (err)
 		goto fail;
 	wl->ac.chanspec = wl->chanspec;
-	b67_ac_mac_enable(wl);
+	b67_lmac_enable(wl);
 	err = b67_ac_calibrate(wl);
 	if (err)
 		goto fail;
-	wl->ac_mac->up = true;
-	wl->ac_mac->ticks = 0;
-	wiphy_delayed_work_queue(wl->hw->wiphy, &wl->ac_mac->watchdog,
+	wl->ac_dev->up = true;
+	wl->ac_dev->ticks = 0;
+	wiphy_delayed_work_queue(wl->hw->wiphy, &wl->ac_dev->watchdog,
 				 msecs_to_jiffies(B67_AC_WATCHDOG_MS));
 	dev_info(&wl->core->dev, "up on chanspec 0x%04x, temperature sums %u %u %u %u\n",
-		 wl->chanspec, wl->ac_mac->temp[0], wl->ac_mac->temp[1],
-		 wl->ac_mac->temp[2], wl->ac_mac->temp[3]);
+		 wl->chanspec, wl->ac_dev->temp[0], wl->ac_dev->temp[1],
+		 wl->ac_dev->temp[2], wl->ac_dev->temp[3]);
 	return 0;
 
 fail:
-	b67_ac_mac_stop(wl);
+	b67_lmac_stop(wl);
 	b67_ac_rings_free(wl);
 	bcmn_core_disable(wl->core, 0);
-	wl->ac.status = 0;
+	wl->state = 0;
 	return err;
 }
 
 static void b67_ac_down(struct b67_wl *wl)
 {
-	if (!wl->ac_mac->up)
+	if (!wl->ac_dev->up)
 		return;
-	wl->ac_mac->up = false;
-	wiphy_delayed_work_cancel(wl->hw->wiphy, &wl->ac_mac->watchdog);
-	b67_ac_mac_stop(wl);
+	wl->ac_dev->up = false;
+	wiphy_delayed_work_cancel(wl->hw->wiphy, &wl->ac_dev->watchdog);
+	b67_lmac_stop(wl);
 	bcmn_core_disable(wl->core, 0);
-	wl->ac.status = 0;
+	wl->state = 0;
 	b67_ac_rings_free(wl);
 }
 
 static void b67_ac_watchdog(struct wiphy *wiphy, struct wiphy_work *work)
 {
-	struct b67_ac_mac *m = container_of(work, struct b67_ac_mac,
+	struct b67_ac_dev *m = container_of(work, struct b67_ac_dev,
 					    watchdog.work);
 	struct ieee80211_hw *hw = wiphy_to_ieee80211_hw(wiphy);
 	struct b67_wl *wl = hw->priv;
@@ -221,7 +224,7 @@ static int b67_ac_set_chanspec(struct b67_wl *wl, u16 chanspec)
 
 	if (chanspec == wl->chanspec)
 		return 0;
-	err = b67_ac_mac_suspend(wl);
+	err = b67_lmac_suspend(wl);
 	if (err)
 		return err;
 	wl->chanspec = chanspec;
@@ -230,7 +233,7 @@ static int b67_ac_set_chanspec(struct b67_wl *wl, u16 chanspec)
 		err = b67_phy_ac_init_chanspec(wl, chanspec);
 	if (!err)
 		wl->ac.chanspec = chanspec;
-	b67_ac_mac_resume(wl);
+	b67_lmac_resume(wl);
 	return err;
 }
 
@@ -272,7 +275,7 @@ static int b67_ac_op_config(struct ieee80211_hw *hw, int radio_idx,
 
 	if (!(changed & IEEE80211_CONF_CHANGE_CHANNEL) || !chan)
 		return 0;
-	if (!wl->ac_mac->up) {
+	if (!wl->ac_dev->up) {
 		wl->chanspec = chan->hw_value;
 		return 0;
 	}
@@ -304,7 +307,7 @@ static const struct ieee80211_ops b67_ac_ops = {
 /* The 20 MHz channels of b67_phy_ac_chans[] */
 static int b67_ac_band(struct b67_wl *wl)
 {
-	struct ieee80211_supported_band *band = &wl->ac_mac->band;
+	struct ieee80211_supported_band *band = &wl->ac_dev->band;
 	struct ieee80211_channel *ch;
 	unsigned int i, n = 0;
 
@@ -347,12 +350,12 @@ int b67_ac_probe(struct bcmn_device *core, const struct b67_chip *chip)
 	wl->core = core;
 	wl->chip = chip;
 	wl->chanspec = chip->chanspec[0];
-	wl->ac_mac = devm_kzalloc(&core->dev, sizeof(*wl->ac_mac), GFP_KERNEL);
-	if (!wl->ac_mac) {
+	wl->ac_dev = devm_kzalloc(&core->dev, sizeof(*wl->ac_dev), GFP_KERNEL);
+	if (!wl->ac_dev) {
 		err = -ENOMEM;
 		goto err_free;
 	}
-	wiphy_delayed_work_init(&wl->ac_mac->watchdog, b67_ac_watchdog);
+	wiphy_delayed_work_init(&wl->ac_dev->watchdog, b67_ac_watchdog);
 	err = b67_ac_band(wl);
 	if (!err)
 		err = b67_request_all_fw(wl);

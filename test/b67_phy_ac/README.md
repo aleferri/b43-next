@@ -21,7 +21,7 @@ make -C test/b67_phy_ac gen     # the generated tables, again
 
 A segment is an up's PHY init, a switch of the scan, a calibration, a
 reading of the temperature (`b67_phy_ac_tempsense()`) or the MAC's up from
-the core's reset (`mac_ac.c`). The MAC's needs
+the core's reset (`lmac.c`). The MAC's needs
 rev 65's firmware files, which `scripts/b67-fwcutter.py` extracts and the
 tree does not hold: `B67_FW_DIR` names their directory. Its misses are the
 interface's address and the firmware's own state in shared memory, which
@@ -42,8 +42,8 @@ and under 99.3% for an up as an AP.
 | ups as an AP, 10 at 20 MHz, 4 at 40, 5 at 80 | 42884-42930 | 99.40% to 99.57% |
 | calibrations, 9 at 20 MHz, 4 at 40, 5 at 80 | 24750-54513 | 14 at 100%, the others at 99.99% or more |
 | temperature readings, before a calibration and the watchdog's | 1020 | 100% |
-| the MAC's up (`b67_ac_mac_reset()`, `_init()`), with `B67_FW_DIR` | 2690 | 95.50% |
-| the MAC's enable after the PHY's init (`b67_ac_mac_enable()`) | 14 | 100% |
+| the MAC's up (`b67_lmac_reset()`, `_coreinit()`), with `B67_FW_DIR` | 2690 | 95.50% |
+| the MAC's enable after the PHY's init (`b67_lmac_enable()`) | 14 | 100% |
 
 Four ops of five switches are the second start index of the TX power loops
 (`phy_ac.c`, "Not here"); the way back reads the TSF twice elsewhere, in
@@ -57,7 +57,7 @@ at 80 MHz are the means of the TX FIR's inferred rule (`phy_ac_cal.c`).
 
 `check` also runs `check-guard`: a calibration called with the MAC enabled
 must fail before any access, and the init after it too (the state guards of
-`phy_ac.h`, as b43's AC-PHY has them).
+`lmac.h`, as b43's AC-PHY has them).
 
 `gen.py` derives `tables_phy_ac.[ch]` and the rows of `radio_20693.[ch]`
 from the captures, the tables, each chanspec's row and each bandwidth's

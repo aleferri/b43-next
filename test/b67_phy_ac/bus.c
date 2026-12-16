@@ -10,7 +10,7 @@
 
 #include "b67.h"
 #include "main.h"
-#include "mac_ac.h"
+#include "lmac.h"
 #include "harness.h"
 
 static u8 h_read8(struct bcmn_device *core, u16 offset)
@@ -63,9 +63,9 @@ static const struct bcmn_host_ops h_ops = {
 	.awrite32 = h_awrite32,
 };
 
-/* The state each segment's function runs in, in the captures (phy_ac.h) */
-#define H_UCODE		(B67_PHY_AC_STATE_CLOCKED | B67_PHY_AC_STATE_UCODE)
-#define H_RUNNING	(H_UCODE | B67_PHY_AC_STATE_TUNED)
+/* The state each segment's function runs in, in the captures (lmac.h) */
+#define H_UCODE		(B67_STATE_CLOCKED | B67_STATE_UCODE)
+#define H_RUNNING	(H_UCODE | B67_STATE_TUNED)
 
 static struct bcmn_bus h_bus;
 static struct bcmn_device h_core;
@@ -87,13 +87,13 @@ int h_init(u16 chanspec, u16 prev, int radar)
 	h_wl->chanspec = chanspec;
 	h_wl->ac.chanspec = prev;
 	h_wl->ac.radar = radar;
-	h_wl->ac.status = H_UCODE;
+	h_wl->state = H_UCODE;
 	return b67_phy_ac_init_chanspec(h_wl, chanspec);
 }
 
 int h_switch(u16 chanspec, u16 prev)
 {
-	h_wl->ac.status = H_RUNNING;
+	h_wl->state = H_RUNNING;
 	h_wl->chanspec = chanspec;
 	h_wl->ac.chanspec = prev;
 	return b67_phy_ac_switch_chanspec(h_wl, chanspec);
@@ -101,7 +101,7 @@ int h_switch(u16 chanspec, u16 prev)
 
 int h_cal(u16 chanspec, u16 prev)
 {
-	h_wl->ac.status = H_RUNNING;
+	h_wl->state = H_RUNNING;
 	h_wl->chanspec = chanspec;
 	h_wl->ac.chanspec = chanspec;
 	h_wl->ac.txgain_index = b67_phy_ac_txgain_nominal(prev);
@@ -112,7 +112,7 @@ int h_temp(u16 chanspec)
 {
 	u32 sum[4];
 
-	h_wl->ac.status = H_RUNNING | B67_PHY_AC_STATE_MAC_EN;
+	h_wl->state = H_RUNNING | B67_STATE_MAC_EN;
 	h_wl->chanspec = chanspec;
 	h_wl->ac.chanspec = chanspec;
 	b67_phy_ac_tempsense(h_wl, sum);
@@ -120,7 +120,7 @@ int h_temp(u16 chanspec)
 }
 
 /* efw-full's rings, in the firmware's RAM */
-static const struct b67_ac_rings h_rings = {
+static const struct b67_lmac_rings h_rings = {
 	.tx = {
 		0x410a10, 0x409ff0, 0x4077e0, 0x404fd0, 0x4027c0, 0x3fe000,
 		0x3f9ff0, 0x3f7fe0, 0x3f6fd0, 0x3f1fc0, 0x3ee000, 0x3f02b0,
@@ -142,7 +142,10 @@ static const struct b67_ac_rings h_rings = {
 int h_macup(void *const *fw, const unsigned long *len)
 {
 	static struct firmware files[B67_FW_VASIP_PROG];
-	static const struct b67_chip chip = { .core_rev = 65 };
+	static const struct b67_chip chip = {
+		.core_rev = 65,
+		.lmac = &b67_lmac_rev65,
+	};
 	static const u8 addr[ETH_ALEN] = { 0xa2, 0x57, 0x8c, 0x41, 0x8c, 0xba };
 	unsigned int i;
 
@@ -152,15 +155,15 @@ int h_macup(void *const *fw, const unsigned long *len)
 		h_wl->fw[i] = &files[i];
 	}
 	h_wl->chip = &chip;
-	h_wl->ac.status = B67_PHY_AC_STATE_CLOCKED;
+	h_wl->state = B67_STATE_CLOCKED;
 	memcpy(h_wl->addr, addr, ETH_ALEN);
-	return b67_ac_mac_reset(h_wl) ?: b67_ac_mac_coreinit(h_wl, &h_rings);
+	return b67_lmac_reset(h_wl) ?: b67_lmac_coreinit(h_wl, &h_rings);
 }
 
 int h_macen(void)
 {
-	h_wl->ac.status = H_RUNNING;
-	b67_ac_mac_enable(h_wl);
+	h_wl->state = H_RUNNING;
+	b67_lmac_enable(h_wl);
 	return 0;
 }
 
@@ -172,11 +175,11 @@ int h_guard(void)
 {
 	h_wl->chanspec = 0xd024;
 	h_wl->ac.chanspec = 0xd024;
-	h_wl->ac.status = H_RUNNING | B67_PHY_AC_STATE_MAC_EN;
+	h_wl->state = H_RUNNING | B67_STATE_MAC_EN;
 	if (b67_phy_ac_calibrate(h_wl) != -EIO ||
-	    !(h_wl->ac.status & B67_PHY_AC_STATE_FAULTED))
+	    !(h_wl->state & B67_STATE_FAULTED))
 		return 1;
-	h_wl->ac.status &= ~B67_PHY_AC_STATE_MAC_EN;
+	h_wl->state &= ~B67_STATE_MAC_EN;
 	return b67_phy_ac_init_chanspec(h_wl, 0xd024) == -EIO ? 0 : 1;
 }
 
