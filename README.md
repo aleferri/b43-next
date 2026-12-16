@@ -45,6 +45,8 @@ spaces: `g`, `lp`, `n`, `ht`, `lcn`, `lcn40`, `ac`, `ax`. By default all of them
 follow: `g` and `lp` are on SSB, `ht`, `lcn`, `lcn40`, `ac` and `ax` (b67) on BCMA, `n`
 on both, and ssb-next or bcma-next is left out when no family built is on
 it. So `B43_NEXT_PHYS=ac` or `lp` builds one bus, `lcn40,n` or `ht,n` both.
+`ax` with `ac` also builds b67's AC-PHY, the BCM4366c0's
+([`docs/b67-4366c0.md`](docs/b67-4366c0.md)).
 
 The kernel must be 6.18 or later and have PCI, mac80211 and the CORDIC
 library; MMC adds the SDIO host, MAC80211_LEDS with LEDS_CLASS the LEDs,

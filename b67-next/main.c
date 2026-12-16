@@ -74,7 +74,9 @@ MODULE_FIRMWARE("b67/smc1.fw");
 
 static const struct bcmn_device_id b67_bcma_tbl[] = {
 	BCMN_CORE(BCMN_MANUF_BCM, BCMN_CORE_80211, 0x82, BCMN_ANY_CLASS),
+#ifdef CONFIG_B43_NEXT_PHY_AC
 	BCMN_CORE(BCMN_MANUF_BCM, BCMN_CORE_80211, 0x41, BCMN_ANY_CLASS),
+#endif
 	{},
 };
 
@@ -8286,8 +8288,10 @@ static int b67_probe(struct bcmn_device *core)
 		dev_err(&core->dev, "second master wrapper not found\n");
 		return -ENODEV;
 	}
+#ifdef CONFIG_B43_NEXT_PHY_AC
 	if (chip->ac)
 		return b67_ac_probe(core, chip);
+#endif
 
 	hw = ieee80211_alloc_hw(sizeof(*wl), &b67_hw_ops);
 	if (!hw)
@@ -8544,10 +8548,12 @@ static void b67_remove(struct bcmn_device *core)
 	struct ieee80211_hw *hw = bcmn_get_drvdata(core);
 	struct b67_wl *wl = hw->priv;
 
+#ifdef CONFIG_B43_NEXT_PHY_AC
 	if (wl->chip->ac) {
 		b67_ac_remove(core);
 		return;
 	}
+#endif
 	b67_debugfs_remove(wl);
 	/*
 	 * The alarm of a restart whose start failed: mac80211 does not stop
@@ -8734,6 +8740,7 @@ static const struct b67_chip b67_chips[] = {
 		 */
 		.max_dl_users	= 2,
 	},
+#ifdef CONFIG_B43_NEXT_PHY_AC
 	{
 		/* scripts/b67-fwcutter.py's files of the RTV1907's firmware */
 		.chip_id	= BCMN_CHIP_ID_BCM43664,
@@ -8746,6 +8753,7 @@ static const struct b67_chip b67_chips[] = {
 		.chanspec	= { 0xd024, 0xd024 },	/* 36/20 */
 		.ac		= true,
 	},
+#endif
 };
 
 const struct b67_chip *b67_chip_find(struct bcmn_device *core)
