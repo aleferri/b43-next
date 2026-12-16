@@ -5625,18 +5625,18 @@ static int b43_phy_recycle(struct b43_wldev *dev)
 }
 
 /*
- * The recycle and calibrations a scan put off (b43_op_config()), once
- * mac80211 has set the tuned channel again.
+ * The recycle and calibrations a scan put off (b43_op_config()), on the
+ * channel mac80211 set when the scan ended: the tuned one, or another if
+ * the scan's interface left it meanwhile.
  */
 static void b43_scan_retune(struct b43_wldev *dev)
 {
 	struct b43_phy *phy = &dev->phy;
 
-	if (!dev->scan_detuned ||
-	    !cfg80211_chandef_identical(&dev->tuned_chandef,
-					&dev->wl->hw->conf.chandef))
+	if (!dev->scan_detuned)
 		return;
 	dev->scan_detuned = false;
+	dev->tuned_chandef = dev->wl->hw->conf.chandef;
 	b43_mac_suspend(dev);
 	if (!b43_phy_recycle(dev) && phy->ops->channel_calibrate)
 		phy->ops->channel_calibrate(dev, false);
