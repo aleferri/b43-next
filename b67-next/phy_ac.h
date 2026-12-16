@@ -63,28 +63,26 @@
 #define B67_PHY_AC_CLIP				0x6d4	/* Of core 0, as b43's */
 #define  B67_PHY_AC_CLIP_OFF			0x4000
 
+/*
+ * The resamplers of the channel (phy_ac.c, b67_phy_ac_sfo_setup() and
+ * _farrow_setup()): the SFO's, as b43's B43_PHY_AC_BW1A to BW6, and the
+ * Farrow resampler's deltaphase of core 0, twice, as b43's on the AC-PHY
+ * rev 1 and the AX-PHY's
+ */
+#define B67_PHY_AC_BW1A				0x371
+#define B67_PHY_AC_BW2				0x372
+#define B67_PHY_AC_BW3				0x373
+#define B67_PHY_AC_BW4				0x374
+#define B67_PHY_AC_BW5				0x375
+#define B67_PHY_AC_BW6				0x376
+#define B67_PHY_AC_FARROW_DPHASE_HI		0x602
+#define B67_PHY_AC_FARROW_DPHASE_LO		0x603
+#define B67_PHY_AC_FARROW_DPHASE2_HI		0x606
+#define B67_PHY_AC_FARROW_DPHASE2_LO		0x607
+
 #define B67_PHY_AC_CORE_STRIDE			0x200
 #define B67_PHY_AC_ALL_CORES			0x4000	/* Of a write, for every core */
 #define B67_PHY_AC_CORES			4
-
-/*
- * The radio: a block of registers per RF core from 0x000, at the PHY's
- * stride, and one per pair of cores from 0x800, of their PLL
- */
-#define B67_RADIO_AC_CORE_STRIDE		0x200
-#define B67_RADIO_AC_PLLS			2
-
-/* Inference: the RC calibration's engine, as b43's of the radio 2069 */
-#define B67_RADIO_AC_RCCAL_CFG0			0x87a
-#define  B67_RADIO_AC_RCCAL_CFG0_EN		0x0001
-#define B67_RADIO_AC_RCCAL_CFG1			0x87b
-#define  B67_RADIO_AC_RCCAL_CFG1_START		0x0001
-#define B67_RADIO_AC_RCCAL_CFG2			0x87c
-#define B67_RADIO_AC_RCCAL_STAT			0x87d
-#define  B67_RADIO_AC_RCCAL_STAT_DONE		0x0001
-#define B67_RADIO_AC_RCCAL_RES			0x87e	/* And on, one a register */
-#define B67_RADIO_AC_VCOCAL_STAT		0x94e
-#define  B67_RADIO_AC_VCOCAL_DONE		0x0001
 
 /*
  * The 802.11 core rev 65's register of the PHY's clock on the MAC's side,
@@ -95,7 +93,10 @@
 #define  B67_PSM_PHY_HDR_FORCE_CLK		0x0004
 #define  B67_PSM_PHY_HDR_UNK_8000		0x8000
 
-/* The offset of each RF core in turn, of the PHY's registers and the radio's */
+/*
+ * The offset of each RF core in turn, of the PHY's registers and of the
+ * radio's (radio_20693.h), at the same stride
+ */
 #define for_each_core(co) \
 	for ((co) = 0; (co) < B67_PHY_AC_CORES * B67_PHY_AC_CORE_STRIDE; \
 	     (co) += B67_PHY_AC_CORE_STRIDE)
@@ -154,18 +155,14 @@ bool b67_phy_ac_require_failed(struct b67_wl *wl, u16 want, u16 forbid,
 int b67_phy_ac_init_chanspec(struct b67_wl *wl, u16 chanspec);
 int b67_phy_ac_switch_chanspec(struct b67_wl *wl, u16 chanspec);
 
-/* phy_ac.c's, for phy_ac_cal.c */
+/*
+ * phy_ac.c's, for phy_ac_cal.c and radio_20693.c: a poll of a PHY or radio
+ * register counts in timeouts when it fails
+ */
 int b67_phy_ac_poll(struct b67_wl *wl, u16 reg, u16 mask, u16 val);
+int b67_phy_ac_radio_poll(struct b67_wl *wl, u16 reg, u16 mask, u16 val);
 void b67_phy_ac_mac_check(struct b67_wl *wl);
 void b67_phy_ac_reset_cca(struct b67_wl *wl);
-void b67_phy_ac_rewrite(struct b67_wl *wl, u16 reg);
-void b67_radio_ac_rewrite(struct b67_wl *wl, u16 reg);
-void b67_phy_ac_write_list(struct b67_wl *wl, u16 co, const u16 (*list)[2],
-			   unsigned int n);
-void b67_phy_ac_rewrite_list(struct b67_wl *wl, u16 co, const u16 *regs,
-			     unsigned int n);
-void b67_radio_ac_rewrite_list(struct b67_wl *wl, u16 co, const u16 *regs,
-			       unsigned int n);
 void b67_phy_ac_carrier_search(struct b67_wl *wl, bool on);
 int b67_phy_ac_rfseq(struct b67_wl *wl, u16 trigger);
 void b67_phy_ac_override_clear(struct b67_wl *wl);
