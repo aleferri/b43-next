@@ -148,6 +148,12 @@ int h_macup(void *const *fw, const unsigned long *len)
 	return b67_ac_mac_reset(h_wl) ?: b67_ac_mac_init(h_wl, &h_rings);
 }
 
+int h_macen(void)
+{
+	b67_ac_mac_enable(h_wl);
+	return 0;
+}
+
 /* main.c's, which the harness does not build */
 u32 b67_shm_read32(struct b67_wl *wl, u16 routing, u16 offset)
 {

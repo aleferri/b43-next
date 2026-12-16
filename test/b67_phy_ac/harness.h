@@ -17,5 +17,6 @@ int h_switch(unsigned short chanspec, unsigned short prev);
 int h_cal(unsigned short chanspec, unsigned short prev);
 int h_temp(unsigned short chanspec);
 int h_macup(void *const *fw, const unsigned long *len);
+int h_macen(void);
 
 #endif
