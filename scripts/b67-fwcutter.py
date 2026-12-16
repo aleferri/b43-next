@@ -13,8 +13,8 @@ them, in the order initvals, initvalsx, bsinitvals.
 
 In the image an initvals table is little-endian records of a u16 offset, a
 u16 size and a u32 value, closed by offset 0xffff. A b67 file is the header
-of b67_fw_header, then the ucode's 32-bit words as the image has them, or the
-initvals records as b67_write_initvals() reads them.
+of b67_fw_header, then the ucode's 32-bit words, big-endian (the image has them
+little-endian), or the initvals records as b67_write_initvals() reads them.
 """
 
 import hashlib
@@ -50,7 +50,8 @@ def header(kind, size):
 def ucode(image, off, size):
     if size % 4 or off + size > len(image):
         raise ValueError(f"ucode at {off:#x}: {size} bytes out of the image")
-    return header("u", size) + image[off:off + size]
+    words = struct.unpack_from(f"<{size // 4}I", image, off)
+    return header("u", size) + struct.pack(f">{size // 4}I", *words)
 
 
 def initvals(image, off):
