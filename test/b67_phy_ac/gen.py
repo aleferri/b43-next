@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0
 """
-The tables of b67-next/tables_phy_ac.[ch], the rows of their chanspecs and
-the values of each bandwidth, from the BCM4366c0's own firmware
+The tables of b67-next/tables_phy_ac.[ch] and radio_20693.[ch], the rows of
+their chanspecs and the values of each bandwidth, from the BCM4366c0's own
+firmware
 (b43-next-traces bcm43664-rev4/askey-rtv1907, traces/efw-full and the ups
 of traces/efw-sweep*).
 
@@ -26,7 +27,10 @@ The INITs are aligned to the reference and to the up. A chanspec that only
 they have (40 and 80 MHz) gets a row of their values. A value that is the
 same for every chanspec of a bandwidth, and another for another bandwidth,
 is the bandwidth's: a field of struct b67_phy_ac_bw. Where the INITs of one
-chanspec disagree, the value is measured, and stays the up's.
+chanspec disagree, the value is measured, and stays the up's. The radio's
+fields are in rows of their own, struct b67_radio_20693_chan and _bw. A field
+that DERIVED computes from the chanspec, as the driver does, is in no row:
+its formula has to give every row's value, or the generation fails.
 
 The capture names the accessor of each access by its PC, in this firmware
 build (10.10.122.309): the PHY's read-modify-write, OR and AND. A run of
@@ -55,6 +59,60 @@ HOME = 0xd024
 CALIBRATION = '00023639'
 
 REPO = None
+
+
+# ---------------------------------------------------------------- derived
+
+def centre(cs):
+    """The centre frequency of a 5 GHz chanspec, MHz"""
+    return 5000 + 5 * (cs & 0xff)
+
+
+def rdiv(a, b):
+    return (a + b // 2) // b
+
+
+def farrow_dphase(cs):
+    """phy_ac.c's b67_phy_ac_farrow_dphase()"""
+    f, bw = centre(cs), bw_of(cs)
+    n = 90 if bw == 2 else 45 if bw == 0 and f < 5500 else 60
+    return rdiv(n << 29, f)
+
+
+def phy_1636(cs):
+    return (centre(cs) * 4 << 16) // 45
+
+
+def radio_pll(cs):
+    """radio_20693.c's b67_radio_20693_pll_ratio()"""
+    return (centre(cs) * 2 << 16) // 15
+
+
+# By the register, of every core: (what the driver calls it, its value)
+DERIVED = {
+    ('P', 0x0371): ('BW1A', lambda cs: rdiv(4 * (centre(cs) + 10), 10)),
+    ('P', 0x0372): ('BW2', lambda cs: rdiv(4 * centre(cs), 10)),
+    ('P', 0x0373): ('BW3', lambda cs: rdiv(4 * (centre(cs) - 10), 10)),
+    ('P', 0x0374): ('BW4', lambda cs: rdiv(10 << 18, centre(cs) + 10)),
+    ('P', 0x0375): ('BW5', lambda cs: rdiv(10 << 18, centre(cs))),
+    ('P', 0x0376): ('BW6', lambda cs: rdiv(10 << 18, centre(cs) - 10)),
+    ('P', 0x0602): ('DPHASE_HI', lambda cs: farrow_dphase(cs) >> 16),
+    ('P', 0x0603): ('DPHASE_LO', lambda cs: farrow_dphase(cs) & 0xffff),
+    ('P', 0x0606): ('DPHASE2_HI', lambda cs: farrow_dphase(cs) >> 16),
+    ('P', 0x0607): ('DPHASE2_LO', lambda cs: farrow_dphase(cs) & 0xffff),
+    ('P', 0x1636): ('1636', lambda cs: phy_1636(cs) & 0xffff),
+    ('P', 0x1637): ('1637', lambda cs: phy_1636(cs) >> 16),
+    ('R', 0x953): ('FREQ', centre),
+    ('R', 0x810): ('PLL_INT', lambda cs: radio_pll(cs) >> 16),
+    ('R', 0x811): ('PLL_FRAC', lambda cs: radio_pll(cs) & 0xffff),
+}
+
+
+def derived(s):
+    """The DERIVED entry of a statement's register, or None"""
+    a = s.a & 0x3fff if s.k[0] == 'P' else s.a
+    u = core_unit(s.k, a)
+    return DERIVED.get((s.k[0], u[0] if u else a))
 
 
 # ------------------------------------------------------------- statements
@@ -423,7 +481,7 @@ def render(s, v):
     if k in ('PM', 'RM'):
         fn = 'b67_phy' if k == 'PM' else 'b67_radio'
         if not v[0]:
-            return Line(f"{fn}_ac_rewrite(wl, {{A}});", k, a)
+            return Line(f"{fn}_rewrite(wl, {{A}});", k, a)
         return Line(f"{fn}_rmw(wl, {{A}}, 0x{v[0]:04x}, {v[1]});", k, a)
     if k == 'PO':
         return Line(f"b67_phy_set(wl, {{A}}, 0x{v[0]:04x});", k, a)
@@ -470,7 +528,7 @@ def render(s, v):
 def poll_line(k, a, m, v):
     if k == 'MR':
         return Line(f"b67_ac_poll_mmio(wl, 0x{a:03x}, 0x{m:04x}, 0x{v:04x});")
-    fn = 'b67_phy_ac_poll' if k == 'PR' else 'b67_radio_ac_poll'
+    fn = 'b67_phy_ac_poll' if k == 'PR' else 'b67_phy_ac_radio_poll'
     return Line(f"{fn}(wl, {{A}}, 0x{m:04x}, 0x{v:04x});", k, a)
 
 
@@ -516,10 +574,10 @@ def fold(lines, maxbody=80):
 
 
 LISTS = (
-    ('b67_radio_write(wl, {A}, 0x', 'b67_radio_ac_write_list', 'pair'),
-    ('b67_phy_write(wl, {A}, 0x', 'b67_phy_ac_write_list', 'pair'),
-    ('b67_phy_ac_rewrite(wl, {A});', 'b67_phy_ac_rewrite_list', 'reg'),
-    ('b67_radio_ac_rewrite(wl, {A});', 'b67_radio_ac_rewrite_list', 'reg'),
+    ('b67_radio_write(wl, {A}, 0x', 'b67_radio_write_list', 'pair'),
+    ('b67_phy_write(wl, {A}, 0x', 'b67_phy_write_list', 'pair'),
+    ('b67_phy_rewrite(wl, {A});', 'b67_phy_rewrite_list', 'reg'),
+    ('b67_radio_rewrite(wl, {A});', 'b67_radio_rewrite_list', 'reg'),
 )
 MIN_LIST = 5
 # The writes of consecutive registers of an init that make an array
@@ -706,18 +764,33 @@ class Prog:
         return tuple(x.pop() if x else None for x in out)
 
     def field(self, si, vec):
+        """The C of a row's value: its field, or what DERIVED computes"""
+        d = derived(si.s)
+        if d:
+            name, fn = d
+            for cs, v in zip(self.chans, vec):
+                if v is not None and v != fn(cs):
+                    sys.exit(f"{field_base(si.s)} of 0x{cs:04x}: 0x{v:04x}, "
+                             f"{name} gives 0x{fn(cs):04x}")
+            return name
         key = (si.s.k[0], tuple(vec))
         if key not in self.fields:
             self.fields[key] = (self.name(field_base(si.s)), si.s)
             self.field_order.append(key)
-        return self.fields[key][0]
+        return f"{self.row_of(si.s.k)}->{self.fields[key][0]}"
+
+    @staticmethod
+    def row_of(k, bw=False):
+        if k[0] == 'R':
+            return 't->rbw' if bw else 't->rc'
+        return 't->bw' if bw else 't->c'
 
     def bwfield(self, s, vals):
         key = (s.k[0], s.extra[1] if s.k[0] == 'T' else None, vals)
         if key not in self.bwfields:
             self.bwfields[key] = (self.name(field_base(s), self.bwnames), s)
             self.bw_order.append(key)
-        return f"t->bw->{self.bwfields[key][0]}"
+        return f"{self.row_of(s.k, True)}->{self.bwfields[key][0]}"
 
     def array(self, tid, off, width, vals):
         key = (width, tuple(vals))
@@ -730,7 +803,7 @@ class Prog:
         """The values of a run of writes, from its first register's"""
         key = (16, tuple(vals), 'run')
         if key not in self.arrays:
-            fn = 'radio_ac' if s.k[0] == 'R' else 'phy_ac'
+            fn = 'radio_20693' if s.k[0] == 'R' else 'phy_ac'
             base = s.a & 0x1ff if s.k[0] == 'R' and s.a < 0x800 else s.a
             self.arrays[key] = self.name(f"b67_{fn}_{base:03x}")
             self.array_order.append(key)
@@ -801,9 +874,9 @@ class Prog:
                       if v is not None}
             vals = self.per_bw(groups)
             e = self.bw_or_lit(s, vals, sw[0]) if vals else \
-                f"t->c->{self.field(si, vec)}"
+                self.field(si, vec)
         else:
-            e = f"t->c->{self.field(si, vec)}"
+            e = self.field(si, vec)
         if sel:
             ivals = self.per_bw(self.init_values(si))
             return f"b67_phy_ac_sel(t, {self.bw_or_lit(s, ivals, upv)}, {e})"
@@ -989,9 +1062,10 @@ class Prog:
         if key not in self.bwfields:
             self.bwfields[key] = (self.name(field_base(s), self.bwnames), s)
             self.bw_order.append(key)
-        fn = 'b67_radio_ac' if s.k == 'RW' else 'b67_phy_ac'
+        fn = 'b67_radio' if s.k == 'RW' else 'b67_phy'
         return Line(f"{fn}_write_run(wl, {{A}}, "
-                    f"t->bw->{self.bwfields[key][0]}, {len(run)});", s.k, s.a)
+                    f"{self.row_of(s.k, True)}->{self.bwfields[key][0]}, "
+                    f"{len(run)});", s.k, s.a)
 
     def init_line(self, s):
         if s.poll and s.poll[0] != s.poll[1]:
@@ -1090,17 +1164,25 @@ class Prog:
             return self.lit(s, v)
         return 'NULL' if self.member(s, '').startswith('\tconst') else '0'
 
-    def rows(self):
-        st = ["struct b67_phy_ac_chan {", "\tu16 chanspec;"]
-        for key in self.field_order:
+    @staticmethod
+    def is_radio(key, s):
+        return key[0] != 'peek' and s.k[0] == 'R'
+
+    def rows(self, radio):
+        ty = 'b67_radio_20693_chan' if radio else 'b67_phy_ac_chan'
+        keys = [k for k in self.field_order
+                if self.is_radio(k, self.fields[k][1]) == radio]
+        st = [f"struct {ty} {{", "\tu16 chanspec;"]
+        for key in keys:
             name, s = self.fields[key]
             st.append(f"\tu16 {name};" if key[0] == 'peek' else
                       self.member(s, name))
         st.append("};")
-        rows = ["const struct b67_phy_ac_chan b67_phy_ac_chans[] = {"]
+        static = 'static ' if radio else ''
+        rows = [f"{static}const struct {ty} {ty}s[] = {{"]
         for ci, cs in enumerate(self.chans):
             rows += ["\t{", f"\t\t.chanspec = 0x{cs:04x},"]
-            for key in self.field_order:
+            for key in keys:
                 name, s = self.fields[key]
                 v = key[1][ci]
                 lit = f"0x{v:03x}" if key[0] == 'peek' else \
@@ -1110,18 +1192,22 @@ class Prog:
         rows.append("};")
         return st, rows
 
-    def bandwidths(self):
-        st = ["struct b67_phy_ac_bw {"]
-        for key in self.bw_order:
+    def bandwidths(self, radio):
+        ty = 'b67_radio_20693_bw' if radio else 'b67_phy_ac_bw'
+        keys = [k for k in self.bw_order
+                if (self.bwfields[k][1].k[0] == 'R') == radio]
+        st = [f"struct {ty} {{"]
+        for key in keys:
             name, s = self.bwfields[key]
             st.append(f"\tconst u16 *{name};" if key[0] == 'run' else
                       self.member(s, name))
         st.append("};")
+        static = 'static ' if radio else ''
         rows = ["/* By b67_chanspec_bw() */",
-                "const struct b67_phy_ac_bw b67_phy_ac_bws[] = {"]
+                f"{static}const struct {ty} {ty}s[] = {{"]
         for bi, mhz in enumerate(BWS):
             rows += [f"\t{{\t/* {mhz} MHz */"]
-            for key in self.bw_order:
+            for key in keys:
                 name, s = self.bwfields[key]
                 v = self.run_array(s, key[2][bi]) if key[0] == 'run' else \
                     self.lit(s, key[2][bi])
@@ -1130,27 +1216,40 @@ class Prog:
         rows.append("};")
         return st, rows
 
-    def tables(self):
-        st, rows = self.rows()
-        bst, brows = self.bandwidths()
-        st += [""] + bst
-        rows += [""] + brows
+    def arrays_c(self, radio):
+        """The arrays of the PHY's tables, extern, or the radio's, static"""
         out_c, out_h = [], []
         for key in self.array_order:
+            name = self.arrays[key]
+            if name.startswith('b67_radio_20693_') != radio:
+                continue
             width, vals = key[:2]
             flat = [x for v in vals for x in (v if isinstance(v, tuple)
                                               else (v,))]
             ty = 'u32' if width == 32 else 'u16'
             fmt, per = ('0x%08x', 4) if ty == 'u32' else ('0x%04x', 8)
-            name = self.arrays[key]
-            out_c.append(f"const {ty} {name}[{len(flat)}] = {{")
+            static = 'static ' if radio else ''
+            out_c.append(f"{static}const {ty} {name}[{len(flat)}] = {{")
             for i in range(0, len(flat), per):
                 out_c.append('\t' + ', '.join(fmt % x for x in
                                               flat[i:i + per]) + ',')
             out_c += ["};", ""]
             out_h.append(f"extern const {ty} {name}[{len(flat)}];")
-        return ('\n'.join(out_c + rows) + '\n',
-                '\n'.join(st + [""] + out_h) + '\n')
+        return out_c, out_h
+
+    def tables(self):
+        """{file: its generated part}"""
+        out = {}
+        for radio, base in ((False, 'tables_phy_ac'), (True, 'radio_20693')):
+            st, rows = self.rows(radio)
+            bst, brows = self.bandwidths(radio)
+            arr_c, arr_h = self.arrays_c(radio)
+            out[f'{base}.c'] = '\n'.join(arr_c + rows + [""] + brows) + '\n'
+            h = st + [""] + bst
+            if not radio:
+                h += [""] + arr_h
+            out[f'{base}.h'] = '\n'.join(h) + '\n'
+        return out
 
 
 # ------------------------------------------------------------------ files
@@ -1195,9 +1294,8 @@ def main():
     steps = p.steps()
     if steps_out:
         open(steps_out, 'w').write(steps)
-    tab_c, tab_h = p.tables()
-    splice(f'{repo}/b67-next/tables_phy_ac.c', tab_c)
-    splice(f'{repo}/b67-next/tables_phy_ac.h', tab_h)
+    for name, text in p.tables().items():
+        splice(f'{repo}/b67-next/{name}', text)
     if p.measured:
         print(f'{len(p.measured)} values measured: the up\'s',
               file=sys.stderr)

@@ -25,7 +25,7 @@
 #define B67_AC_PMQ_STA_WORDS		128
 
 #define B67_AC_UNK_158			0x158
-#define B67_AC_MACHWCAP			0x15C
+#define B67_AC_HWCAP			0x15C
 #define B67_AC_PHY_UNK_3E6		0x3E6
 #define B67_AC_UNK_B48			0xB48
 #define B67_AC_UNK_B4A			0xB4A
@@ -101,7 +101,7 @@
 #define B67_AC_RX_STRIDE		0x40
 
 /* Shared memory */
-#define B67_AC_SH_MACHWCAP		0x00C0	/* Two halfwords */
+#define B67_AC_SH_HWCAP			0x00C0	/* Two halfwords */
 #define B67_AC_SH_UNK_092		0x0092
 #define B67_AC_SH_UNK_036		0x0036
 #define B67_AC_SH_UNK_038		0x0038
@@ -424,7 +424,7 @@ static void b67_ac_dma_rings(struct b67_wl *wl,
 static int b67_ac_coreinit(struct b67_wl *wl, u32 keep,
 			   const struct b67_ac_rings *rings)
 {
-	u32 hwcap = b67_read32(wl, B67_AC_MACHWCAP);
+	u32 hwcap = b67_read32(wl, B67_AC_HWCAP);
 	unsigned int i;
 	int err;
 
@@ -459,9 +459,9 @@ static int b67_ac_coreinit(struct b67_wl *wl, u32 keep,
 
 	b67_shm_write16(wl, B67_SHM_SHARED, B67_SHM_SH_WLCOREREV,
 			wl->chip->core_rev | wl->chip->core_minor << 12);
-	b67_shm_write16(wl, B67_SHM_SHARED, B67_AC_SH_MACHWCAP,
+	b67_shm_write16(wl, B67_SHM_SHARED, B67_AC_SH_HWCAP,
 			lower_16_bits(hwcap));
-	b67_shm_write16(wl, B67_SHM_SHARED, B67_AC_SH_MACHWCAP + 2,
+	b67_shm_write16(wl, B67_SHM_SHARED, B67_AC_SH_HWCAP + 2,
 			upper_16_bits(hwcap));
 	b67_shm_write16(wl, B67_SHM_SCRATCH, B67_SHM_SC_SRLIMIT, 7);
 	b67_shm_write16(wl, B67_SHM_SCRATCH, B67_SHM_SC_LRLIMIT, 6);

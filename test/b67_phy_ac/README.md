@@ -1,8 +1,8 @@
 # b67's AC-PHY against the BCM4366c0's firmware
 
-`b67-next/phy_ac.c`, `phy_ac_cal.c` and `tables_phy_ac.c` compiled as they
-are, against the kernel headers (as `../integration`, with `K` and `KG`), on
-a bus that logs every access of the 802.11 core's window and answers each
+`b67-next/phy_ac.c`, `phy_ac_cal.c`, `radio_20693.c` and `tables_phy_ac.c`
+compiled as they are, against the kernel headers (as `../integration`, with
+`K` and `KG`), on a bus that logs every access of the 802.11 core's window and answers each
 read with the value the capture read at the same register, in order. The captures are
 those of `$TRACES/bcm43664-rev4/askey-rtv1907/traces`, the accesses of the
 chip's own ARM, its firmware 10.10.122.309:
@@ -59,7 +59,9 @@ at 80 MHz are the means of the TX FIR's inferred rule (`phy_ac_cal.c`).
 must fail before any access, and the init after it too (the state guards of
 `phy_ac.h`, as b43's AC-PHY has them).
 
-`gen.py` derives `tables_phy_ac.[ch]` from the captures, the tables, each
-chanspec's row and each bandwidth's values: see its header. Its accessor
+`gen.py` derives `tables_phy_ac.[ch]` and the rows of `radio_20693.[ch]`
+from the captures, the tables, each chanspec's row and each bandwidth's
+values, and checks on every row the values the driver computes from the
+centre frequency: see its header. Its accessor
 PCs are those of this firmware build. `phy_ac.c` is written by hand, its
 phases named, and `check` holds it to the captures.

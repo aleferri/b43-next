@@ -40,8 +40,8 @@ KFLAGS += $(if $(shell grep -s '^CONFIG_FUNCTION_TRACER=y' $(AUTOCONF)),-DCC_USI
 
 UFLAGS := -O2 -g -Wall -Werror -std=gnu11
 
-DRIVER := phy_common.c phy_ac.c phy_ac_cal.c tables_phy_ac.c qmath.c fw.c \
-	  mac_ac.c
+DRIVER := phy_common.c phy_ac.c phy_ac_cal.c radio_20693.c tables_phy_ac.c \
+	  qmath.c fw.c mac_ac.c
 OBJS := $(addprefix $(B)/,$(DRIVER:.c=.o)) $(B)/bus.o $(B)/kshim.o \
         $(B)/user.o
 
