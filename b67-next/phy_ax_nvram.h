@@ -55,7 +55,7 @@ struct b67_phy_ax_nvram_rxgain {
 	u16 t07_f9[2];			/* T 0x07 cell 0xf9 + core */
 	u16 clip[B67_RXGAIN_CLIPS][2];
 	u16 trloss;			/* P 0x06f9 bits 13:9 */
-	u16 p06ee[B67_BWS];		/* P 0x06ee bits 3:0, the last write's */
+	u16 p06ee[B67_BWS];		/* P 0x06ee bits 3:2, the last write's */
 	u32 ladder[B67_BWS][B67_RXGAIN_LADDER];
 };
 

@@ -699,7 +699,7 @@ static const struct {
  * the last two in 6:4 and 13:12, LNA1 2 in 3:1, but for 2 and 0 the first
  * pass 1 and 1. The clip gains are its clip's, of the third 2 trisoa more,
  * less G. P 0x06f9's TR loss is trisoa + 4. At 2.4 GHz 40 MHz the ladder
- * is the tables'.
+ * is the tables'. SHM 0x02f2 and 0x02f4 have bit 0 at 2.4 GHz alone.
  */
 static void b67_phy_ax_nvram_rxgain(struct b67_phy_ax_nvram *b,
 				    const struct b67_nvram *nv)
@@ -767,7 +767,7 @@ static void b67_phy_ax_nvram_rxgain(struct b67_phy_ax_nvram *b,
 			rg->trloss = tr + 4;
 			path = 2 * tr + (1 - (int)v[s][c][2]) * g;
 			for (bw = 0; bw < bws; bw++) {
-				rg->p06ee[bw] = 1 | (band->p06ee +
+				rg->p06ee[bw] = (band->p06ee +
 					(path >= band->bw[bw].p06ee_steps[0]) +
 					(path >= band->bw[bw].p06ee_steps[1])) << 2;
 				if (bw >= band->ladders)
@@ -785,8 +785,10 @@ static void b67_phy_ax_nvram_rxgain(struct b67_phy_ax_nvram *b,
 				}
 			}
 			if (!c) {
-				b->rxgain_shm[s][0] = 0x03df | x << 10;
-				b->rxgain_shm[s][1] = 0x009f | (x >> 1) << 6;
+				b->rxgain_shm[s][0] = 0x03de | !nv->is_5g |
+						      x << 10;
+				b->rxgain_shm[s][1] = 0x009e | !nv->is_5g |
+						      (x >> 1) << 6;
 				b->rxgain_shm[s][2] = l;
 			}
 		}

@@ -2858,7 +2858,7 @@ static int b67_phy_ax_06dc_setup(struct b67_wl *wl,
 		b67_phy_ax_mod(wl, 0x06ee + co,
 			       t->is_5g ? up & 0x0003 : 0, 0x0002);
 		if (rg)
-			b67_phy_ax_mod(wl, 0x06ee + co, up & 0x000f,
+			b67_phy_ax_mod(wl, 0x06ee + co, up & 0x000c,
 				       rg->p06ee[t->bw]);
 		else
 			b67_phy_ax_mod(wl, 0x06ee + co,
