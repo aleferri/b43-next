@@ -59,9 +59,11 @@ at 80 MHz are the means of the TX FIR's inferred rule (`phy_ac_cal.c`).
 must fail before any access, and the init after it too (the state guards of
 `lmac.h`, as b43's AC-PHY has them).
 
-`gen.py` derives `tables_phy_ac.[ch]` and the rows of `radio_20693.[ch]`
-from the captures, the tables, each chanspec's row and each bandwidth's
-values, and checks on every row the values the driver computes from the
-centre frequency: see its header. Its accessor
-PCs are those of this firmware build. `phy_ac.c` is written by hand, its
-phases named, and `check` holds it to the captures.
+`make gen` takes the sites of the captures from trace-tools' `efw-sites`
+(`test/linked.sh TRACE_TOOLS src`), which knows the captures: their seq
+ranges and the accessor PCs of this firmware build. `gen.py` derives from
+them `tables_phy_ac.[ch]` and the rows of `radio_20693.[ch]`, the tables,
+each chanspec's row and each bandwidth's values, and checks on every row
+the values the driver computes from the centre frequency: see its header.
+`phy_ac.c` is written by hand, its phases named, and `check` holds it to
+the captures.

@@ -2,64 +2,34 @@
 # SPDX-License-Identifier: GPL-2.0
 """
 The tables of b67-next/tables_phy_ac.[ch] and radio_20693.[ch], the rows of
-their chanspecs and the values of each bandwidth, from the BCM4366c0's own
-firmware
+their chanspecs and the values of each bandwidth, from the sites of the
+BCM4366c0's own firmware that b43trace efw-sites finds in its captures
 (b43-next-traces bcm43664-rev4/askey-rtv1907, traces/efw-full and the ups
-of traces/efw-sweep*).
+of traces/efw-sweep*): see its header.
 
-    gen.py CAPTURE.ops REPO [INIT ...] [--steps OUT]
+    gen.py SITES.json REPO [--steps OUT]
 
-CAPTURE.ops is trace.py's decoding of full.txt.gz. An INIT is an up of
-another capture, OPS:CHANSPEC:LO:HI. The files are rewritten between their
-generated-part markers; --steps writes the model's steps as C, which
-phy_ac.c follows by hand.
+The files are rewritten between their generated-part markers; --steps
+writes the model's steps as C, which phy_ac.c follows by hand.
 
-The switch to channel 40 is the reference. The 23 other switches of the
-scan and the way back to 36 are aligned to it, and give each of its sites
-the value of each channel: a constant, or a field of the channel's row. The
-up is aligned to it too: the sites it has give the init's values where they
-differ from the switch's, its other blocks are the init's own steps. The
-up's idle TSSI, phy_ac_cal.c's, is left out, and so are the TX gain words
-of a switch, which phy_ac.c takes from table 0x70
+Each site has the value of each switch of the scan and of the way back: a
+constant, or a field of the channel's row. Where the up's differs, the init
+has its own; the up's own blocks are the init's steps. The TX gain words of
+a switch are left out, which phy_ac.c takes from table 0x70
 (b67_phy_ac_txgain_load()): no row has them.
 
-The INITs are aligned to the reference and to the up. A chanspec that only
-they have (40 and 80 MHz) gets a row of their values. A value that is the
-same for every chanspec of a bandwidth, and another for another bandwidth,
-is the bandwidth's: a field of struct b67_phy_ac_bw. Where the INITs of one
-chanspec disagree, the value is measured, and stays the up's. The radio's
-fields are in rows of their own, struct b67_radio_20693_chan and _bw. A field
-that DERIVED computes from the chanspec, as the driver does, is in no row:
-its formula has to give every row's value, or the generation fails.
-
-The capture names the accessor of each access by its PC, in this firmware
-build (10.10.122.309): the PHY's read-modify-write, OR and AND. A run of
-reads of a register that is polled anywhere is a poll.
+A chanspec that only the INITs have (40 and 80 MHz) gets a row of their
+values. A value that is the same for every chanspec of a bandwidth, and
+another for another bandwidth, is the bandwidth's: a field of struct
+b67_phy_ac_bw. Where the INITs of one chanspec disagree, the value is
+measured, and stays the up's. The radio's fields are in rows of their own,
+struct b67_radio_20693_chan and _bw. A field that DERIVED computes from the
+chanspec, as the driver does, is in no row: its formula has to give every
+row's value, or the generation fails.
 """
 import collections
-import difflib
+import json
 import sys
-
-PHY_MOD = ('0022c8f2', '0022c902')
-PHY_OR = ('0022c8cc', '0022c8d4')
-PHY_AND = ('0022c8b2', '0022c8b8')
-GATE = 0x019e
-
-# The chanspec writes of the scan, the way back to 36 included: a switch
-# runs from one to the next
-SCAN = [0x26519, 0x2da75, 0x34fc2, 0x3c598, 0x43aeb, 0x4b037, 0x525f9,
-        0x59b4b, 0x6109a, 0x6861d, 0x6fb33, 0x77042, 0x7e5c6, 0x85adb,
-        0x8cfeb, 0x94576, 0x9ba86, 0xa2f9a, 0xaa51e, 0xb1a2d, 0xb8f3d,
-        0xc0c89, 0xc8199, 0xcf6a8, 0xd6c38]
-# The up, from its chanspec, and the way back, up to its calibration
-UP = (0x18426, 0x26519)
-RET = (0xd6c38, 0xdd630)
-HOME = 0xd024
-# The up's calibration, by its first access
-CALIBRATION = '00023639'
-
-REPO = None
-
 
 # ---------------------------------------------------------------- derived
 
@@ -115,198 +85,25 @@ def derived(s):
     return DERIVED.get((s.k[0], u[0] if u else a))
 
 
-# ------------------------------------------------------------- statements
-
-def hv(x):
-    v = x.split('=')[1]
-    return None if v.startswith('?') else int(v, 16)
-
-
-class St:
-    """A statement: kind, address, value(s), first seq, extra"""
-    __slots__ = ('k', 'a', 'v', 'seq', 'extra', 'poll')
-
-    def __init__(self, k, a, v=None, seq=None, extra=None):
-        self.k, self.a, self.v, self.seq, self.extra = k, a, v, seq, extra
-        self.poll = None
-
-
-def load(ops, lo, hi):
-    return [f for f in ops if lo <= int(f[0], 16) < hi]
-
-
-def table_burst(ops, i, n, gated):
-    """A table access from the ID write at i: (statement, next index)"""
-    j = i
-    tid = hv(ops[j][4])
-    j += 1
-    toff = None
-    if j < n and ops[j][2] == 'PHY.WR' and hv(ops[j][3]) == 0x0e:
-        toff = hv(ops[j][4])
-        j += 1
-    vals, kind, width = [], None, None
-    while j < n and ops[j][2] in ('PHY.WR', 'PHY.RD') and \
-            hv(ops[j][3]) in (0x0f, 0x10, 0x11):
-        a = hv(ops[j][3])
-        wr = ops[j][2] == 'PHY.WR'
-        if kind and (kind == 'TW') != wr:
-            break
-        if a == 0x11:
-            w, step = 48, 3
-        elif a == 0x10 or (not wr and j + 1 < n and
-                           ops[j + 1][2] == 'PHY.RD' and
-                           hv(ops[j + 1][3]) == 0x10):
-            w, step = 32, 2
-        else:
-            w, step = 16, 1
-        if width not in (None, w) or j + step > n:
-            break
-        cell = [hv(ops[j + q][4]) or 0 for q in range(step)]
-        if w == 48:
-            vals.append(tuple(cell))
-        elif w == 32:
-            vals.append(cell[0] << 16 | cell[1] if wr else
-                        cell[0] | cell[1] << 16)
-        else:
-            vals.append(cell[0])
-        width, kind = w, 'TW' if wr else 'TR'
-        j += step
-    if kind is None or toff is None:
-        return None, i
-    return St(kind + ('' if gated else 'L'), tid, vals, ops[i][0],
-              (toff, width)), j
-
-
-def parse(ops):
-    st = []
-    i, n = 0, len(ops)
-    while i < n:
-        f = ops[i]
-        seq, pc, c = f[0], f[1], f[2]
-        nx = ops[i + 1] if i + 1 < n else None
-        if c == 'PHY.RD' and nx and nx[2] == 'PHY.WR' and nx[3] == f[3] and \
-           (pc, nx[1]) in (PHY_MOD, PHY_OR, PHY_AND):
-            kind = {PHY_MOD: 'PM', PHY_OR: 'PO', PHY_AND: 'PA'}[(pc, nx[1])]
-            st.append(St(kind, hv(f[3]), (hv(f[4]), hv(nx[4])), seq))
-            i += 2
-            continue
-        gated = c == 'PHY.RD' and hv(f[3]) == GATE and nx and \
-            nx[2] == 'PHY.WR' and hv(nx[3]) == 0x0d
-        if gated or (c == 'PHY.WR' and hv(f[3]) == 0x0d):
-            t, j = table_burst(ops, i + 1 if gated else i, n, gated)
-            if t:
-                st.append(t)
-                i = j
-                continue
-        if c == 'RAD.RD' and nx and nx[2] == 'RAD.WR' and nx[3] == f[3]:
-            st.append(St('RM', hv(f[3]), (hv(f[4]), hv(nx[4])), seq))
-            i += 2
-            continue
-        if c in ('PHY.WR', 'PHY.RD', 'RAD.WR', 'RAD.RD'):
-            st.append(St(c[0] + c[4], hv(f[3]), hv(f[4]), seq))
-        elif c.startswith('REG'):
-            st.append(St('M' + c[4], int(f[3][4:], 16), hv(f[5]), seq,
-                         int(f[4][2:])))
-        elif c.startswith('OBJ'):
-            st.append(St('O' + c[4], int(f[4][2:], 16), hv(f[6]), seq,
-                         (int(f[3][4:]), int(f[5][2:]))))
-        i += 1
-    return st
-
-
-def fold_locks(st):
-    """The gate's bit 1: held (after its read) and released"""
-    out = []
-    for s in st:
-        if s.k == 'PM' and s.a == GATE:
-            r, w = s.v
-            if not r & 2 and w & 2:
-                if out and out[-1].k == 'PR' and out[-1].a == GATE:
-                    out.pop()
-                    out.append(St('LOCK', GATE, None, s.seq))
-                else:
-                    out.append(St('LOCK1', GATE, None, s.seq))
-                continue
-            if r & 2 and not w & 2:
-                out.append(St('UNLOCK', GATE, None, s.seq))
-                continue
-        out.append(s)
-    return out
-
-
-def fold_cells(st):
-    """One-cell bursts at the next offsets of a table: cells"""
-    out = []
-    for s in st:
-        if s.k in ('TW', 'TWL') and len(s.v) == 1 and s.extra[1] != 48 and \
-           out:
-            p = out[-1]
-            if p.k in (s.k, s.k + 'C') and p.a == s.a and \
-               p.extra[1] == s.extra[1] and \
-               p.extra[0] + len(p.v) == s.extra[0] and \
-               (p.k.endswith('C') or len(p.v) == 1):
-                if not p.k.endswith('C'):
-                    p.k += 'C'
-                p.v = p.v + s.v
-                continue
-        out.append(s)
-    return out
-
-
-def fold_polls(st):
-    """Runs of reads of a register polled somewhere: a poll, then the read
-    of the value reached once more where the run has it twice"""
-    def run_end(i):
-        j = i
-        while j + 1 < len(st) and st[j + 1].k == st[i].k and \
-                st[j + 1].a == st[i].a and st[j + 1].extra == st[i].extra:
-            j += 1
-        return j
-    polled = set()
-    i = 0
-    while i < len(st):
-        j = run_end(i)
-        if st[i].k in ('PR', 'RR', 'MR') and \
-           len(set(x.v for x in st[i:j + 1])) > 1:
-            polled.add((st[i].k, st[i].a))
-        i = j + 1
-    out = []
-    i = 0
-    while i < len(st):
-        s = st[i]
-        if s.k not in ('PR', 'RR', 'MR') or (s.k, s.a) not in polled:
-            out.append(s)
-            i += 1
-            continue
-        j = run_end(i)
-        vals = [x.v for x in st[i:j + 1]]
-        n = len(vals)
-        again = n > 1 and vals[-1] == vals[-2]
-        if again:
-            n -= 1
-        p = St(s.k, s.a, vals[n - 1], s.seq, s.extra)
-        p.poll = (vals[0], vals[n - 1], n)
-        out.append(p)
-        if again:
-            out.append(St(s.k, s.a, vals[-1], st[j].seq, s.extra))
-        i = j + 1
-    return out
-
-
-def stmts(ops, lo, hi):
-    return fold_cells(fold_polls(fold_locks(parse(load(ops, lo, hi)))))
-
-
 # ------------------------------------------------------------------- sites
 
-def key(s):
-    return (s.k, s.a)
+class St:
+    """A statement of efw-sites: kind, address, value(s), first seq, extra,
+    poll, the up's id"""
+    __slots__ = ('k', 'a', 'v', 'seq', 'extra', 'poll', 'id')
 
-
-def alignment(ref, st):
-    sm = difflib.SequenceMatcher(None, [key(s) for s in ref],
-                                 [key(s) for s in st], autojunk=False)
-    return sm.get_opcodes()
+    def __init__(self, d):
+        self.k, self.a, self.seq, self.id = d['k'], d['a'], d['seq'], \
+            d.get('id')
+        v = d.get('v')
+        if self.k in ('PM', 'PO', 'PA', 'RM'):
+            v = tuple(v)
+        elif self.k[0] == 'T':
+            v = [tuple(c) if isinstance(c, list) else c for c in v]
+        self.v = v
+        extra = d.get('extra')
+        self.extra = tuple(extra) if isinstance(extra, list) else extra
+        self.poll = tuple(d['poll']) if 'poll' in d else None
 
 
 def written(s):
@@ -320,38 +117,28 @@ def written(s):
 
 
 def poll_bit(first, last):
+    """The bit a poll waits on, from its first and its last value"""
     bits = last & ~first or first & ~last
     return bits & -bits
 
 
+def label(text):
+    """A chanspec, 'up', 'ret' or an INIT's ('init', N)"""
+    if text.startswith('0x'):
+        return int(text, 16)
+    if text.startswith('init:'):
+        return ('init', int(text[5:]))
+    return text
+
+
 class Site:
     """A statement of the reference, and the same one in each capture:
-    obs[chanspec], obs['up'], obs['ret']"""
-    def __init__(self, s):
-        self.s = s
-        self.obs = {}
-        self.mask = None
-        self.poll = None
-
-    def finish(self):
-        """The bits a read-modify-write changes anywhere; a poll's bit"""
-        polls = [x.poll for x in self.obs.values() if x.poll]
-        if polls and self.s.k in ('PR', 'RR', 'MR'):
-            m = 0
-            for first, last, _ in polls:
-                m |= poll_bit(first, last)
-            vals = set(last & m for _, last, _ in polls)
-            if m and len(vals) == 1:
-                self.poll = (m, vals.pop())
-        m = 0
-        for x in self.obs.values():
-            if self.s.k in ('PM', 'RM'):
-                m |= x.v[0] ^ x.v[1]
-            elif self.s.k == 'PO':
-                m |= x.v[1] & ~x.v[0]
-            elif self.s.k == 'PA':
-                m |= x.v[0] & ~x.v[1]
-        self.mask = m
+    obs[chanspec], obs['up'], obs['ret'], obs[('init', N)]"""
+    def __init__(self, d):
+        self.s = St(d['st'])
+        self.obs = {label(k): St(x) for k, x in d['obs'].items()}
+        self.mask = d['mask']
+        self.poll = tuple(d['poll']) if d.get('poll') else None
 
     def val(self, label):
         x = self.obs.get(label)
@@ -367,67 +154,16 @@ class Site:
         return [self.obs[x].v for x in labels if x in self.obs]
 
 
-def build(ops, inits=()):
-    """The reference's sites, the init's own blocks before each, the sites
-    the init does not have; the INITs' statements of the up's, by its
-    statement"""
-    scans = []
-    for i in range(len(SCAN) - 1):
-        st = stmts(ops, SCAN[i], SCAN[i + 1])
-        scans.append((st[0].v, st))
-    ref = scans[0][1]
-    sites = [Site(s) for s in ref]
-    others = [(cs, st) for cs, st in scans] + \
-        [('ret', stmts(ops, *RET))] + \
-        [(label, st) for label, _, st in inits]
-    for label, st in others:
-        for t, i1, i2, j1, _ in alignment(ref, st):
-            if t == 'equal':
-                for q in range(i2 - i1):
-                    sites[i1 + q].obs[label] = st[j1 + q]
-    up = stmts(ops, *UP)
-    iobs = collections.defaultdict(dict)
-    for label, _, st in inits:
-        for t, i1, i2, j1, _ in alignment(up, st):
-            if t == 'equal':
-                for q in range(i2 - i1):
-                    iobs[id(up[i1 + q])][label] = st[j1 + q]
-    blocks = collections.defaultdict(list)
-    sw_only = set()
-    for t, i1, i2, j1, j2 in alignment(ref, up):
-        if t == 'equal':
-            for q in range(i2 - i1):
-                sites[i1 + q].obs['up'] = up[j1 + q]
-            continue
-        if j2 > j1:
-            blocks[i1].append(up[j1:j2])
-        sw_only.update(range(i1, i2))
-    for si in sites:
-        si.finish()
-    # What fewer than half of the switches have came in between (the MAC's
-    # interrupts, a frame received)
-    half = len(scans) // 2
-    keep = [i for i, si in enumerate(sites)
-            if sum(1 for k in si.obs if isinstance(k, int)) > half]
-    remap = {old: new for new, old in enumerate(keep)}
-    after = {}
-    nxt = len(keep)
-    for i in range(len(sites), -1, -1):
-        if i in remap:
-            nxt = remap[i]
-        after[i] = nxt
-    moved = collections.defaultdict(list)
-    for i, b in blocks.items():
-        moved[after[i]].extend(b)
-    sw_only = set(remap[i] for i in sw_only if i in remap)
-    sites = [sites[i] for i in keep]
-    # Up to the MAC's enable: what follows is the MAC's, and the visit's
-    end = next(i for i, si in enumerate(sites)
-               if i > 1000 and si.s.k == 'MW' and si.s.a == 0x120 and
-               si.obs[scans[0][0]].v & 1)
-    return ([cs for cs, _ in scans], sites[:end],
-            {i: b for i, b in moved.items() if i < end},
-            set(i for i in sw_only if i < end), dict(iobs))
+def load_sites(path):
+    d = json.load(open(path))
+    sites = [Site(x) for x in d['sites']]
+    sw_only = set(i for i, x in enumerate(d['sites']) if x['sw_only'])
+    blocks = {int(i): [[St(x) for x in blk] for blk in b]
+              for i, b in d['blocks'].items()}
+    iobs = {int(k): {label(lab): St(x) for lab, x in v.items()}
+            for k, v in d['iobs'].items()}
+    inits = [(label(x['label']), x['chanspec']) for x in d['inits']]
+    return d['home'], d['scans'], sites, blocks, sw_only, iobs, inits
 
 
 # --------------------------------------------------------------- rendering
@@ -701,7 +437,8 @@ def field_base(s):
 
 
 class Prog:
-    def __init__(self, scans, sites, blocks, sw_only, iobs=None, inits=()):
+    def __init__(self, home, scans, sites, blocks, sw_only, iobs, inits):
+        self.home = home
         self.scans = scans
         self.sites = sites
         self.idx = {id(si): i for i, si in enumerate(sites)}
@@ -709,7 +446,7 @@ class Prog:
         self.sw_only = sw_only
         self.iobs = iobs or {}
         self.inits = inits
-        self.chans = sorted(scans + [HOME], key=lambda cs: cs & 0xff)
+        self.chans = sorted(scans + [self.home], key=lambda cs: cs & 0xff)
         self.nsw = len(self.chans)
         self.ilabel = {}
         for label, cs in inits:
@@ -736,7 +473,7 @@ class Prog:
     def label(self, cs):
         """What a site's obs has of a row: a switch, the way back to 36, or
         a chanspec's first INIT"""
-        if cs == HOME:
+        if cs == self.home:
             return 'ret'
         return cs if cs in self.scans else self.ilabel[cs]
 
@@ -746,7 +483,7 @@ class Prog:
         vals = []
         for cs in self.chans[:self.nsw]:
             v = si.val(self.label(cs))
-            if v is None and cs == HOME:
+            if v is None and cs == self.home:
                 v = si.val('up')
             if v is None:
                 return None
@@ -823,7 +560,7 @@ class Prog:
         """{chanspec: the values of its inits} of a site"""
         groups = collections.defaultdict(set)
         if si.val('up') is not None:
-            groups[HOME].add(si.val('up'))
+            groups[self.home].add(si.val('up'))
         for label, cs in self.inits:
             v = si.val(label)
             if v is not None:
@@ -858,7 +595,7 @@ class Prog:
         if s.k == 'OW' and s.a == 0x00a0:
             return "t->c->chanspec"
         sw, rest = vec[:self.nsw], vec[self.nsw:]
-        home = vec[self.chans.index(HOME)]
+        home = vec[self.chans.index(self.home)]
         sel = upv is not None and upv != home
         measured = any(len(x) > 1 for x in self.init_values(si).values())
         if measured:
@@ -1022,9 +759,9 @@ class Prog:
     def init_groups(self, s, val):
         """{chanspec: values} of an init's own statement, the up's and the
         INITs'"""
-        obs = self.iobs.get(id(s), {})
+        obs = self.iobs.get(s.id, {})
         groups = collections.defaultdict(set)
-        groups[HOME].add(val(s))
+        groups[self.home].add(val(s))
         for label, cs in self.inits:
             if label in obs:
                 groups[cs].add(val(obs[label]))
@@ -1074,7 +811,7 @@ class Prog:
             return poll_line(s.k, s.a, m, last & m)
         if s.k in ('PM', 'RM'):
             m = 0
-            for x in [s] + list(self.iobs.get(id(s), {}).values()):
+            for x in [s] + list(self.iobs.get(s.id, {}).values()):
                 m |= x.v[0] ^ x.v[1]
             vals = self.per_bw(self.init_groups(s, lambda x: x.v[1] & m))
             return render(s, (m, m and self.bw_or_lit(s, vals, s.v[1] & m)))
@@ -1098,8 +835,6 @@ class Prog:
             cur.clear()
         for i in range(len(self.sites) + 1):
             for blk in self.blocks.get(i, []):
-                if blk[0].seq == CALIBRATION:
-                    continue
                 flush()
                 out.append(('init', self.init_lines(blk)))
                 kind = None
@@ -1265,10 +1000,6 @@ def splice(path, text):
     open(path, 'w').write(src[:a] + text + src[b:])
 
 
-def load_ops(path):
-    return [line.split() for line in open(path) if not line.startswith('MARK')]
-
-
 def main():
     args = sys.argv[1:]
     steps_out = None
@@ -1276,26 +1007,16 @@ def main():
         k = args.index('--steps')
         steps_out = args[k + 1]
         del args[k:k + 2]
-    if len(args) < 2:
-        sys.exit(__doc__ + '\nusage: gen.py CAPTURE.ops REPO [INIT ...] '
-                 '[--steps OUT]')
-    ops = load_ops(args[0])
-    repo = args[1]
-    inits = []
-    for n, arg in enumerate(args[2:]):
-        path, cs, lo, hi = arg.rsplit(':', 3)
-        inits.append((('init', n), int(cs, 16),
-                      stmts(load_ops(path), int(lo, 16), int(hi, 16))))
-    scans, sites, blocks, sw_only, iobs = build(ops, inits)
-    p = Prog(scans, sites, blocks, sw_only, iobs,
-             [(label, cs) for label, cs, _ in inits])
+    if len(args) != 2:
+        sys.exit(__doc__ + '\nusage: gen.py SITES.json REPO [--steps OUT]')
+    p = Prog(*load_sites(args[0]))
     # phy_ac.c is written by hand: the steps' model is what names the
     # tables and the fields
     steps = p.steps()
     if steps_out:
         open(steps_out, 'w').write(steps)
     for name, text in p.tables().items():
-        splice(f'{repo}/b67-next/{name}', text)
+        splice(f'{args[1]}/b67-next/{name}', text)
     if p.measured:
         print(f'{len(p.measured)} values measured: the up\'s',
               file=sys.stderr)
