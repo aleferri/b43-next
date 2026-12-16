@@ -25,8 +25,6 @@
 #include "tables_phy_ax.h"
 #include "tables_phy_ax_cal.h"
 
-#define B67_PHY_AX_TPC_CORE		0x678	/* Of an RF core */
-#define  B67_PHY_AX_TPC_CORE_OFF	0x0004
 /*
  * Of B67_PHY_AX_TPC_START_INDEX of an RF core: the start index that the
  * calibration leaves, that of a channel set (B67_PHY_AX_TPC_START_CHANNEL)
@@ -36,59 +34,6 @@
 #define  B67_PHY_AX_RFSEQ_RX2TX		0x0001
 #define  B67_PHY_AX_RFSEQ_TX2RX		0x0002
 #define  B67_PHY_AX_RFSEQ_UNK_0020	0x0020
-/* An estimator of the received signal, runs over a count of samples */
-#define B67_PHY_AX_IQEST_CMD		0x270
-#define  B67_PHY_AX_IQEST_CMD_START	0x0001	/* Until it has ended */
-#define B67_PHY_AX_IQEST_WAIT		0x271
-#define  B67_PHY_AX_IQEST_WAIT_VAL	0x0020
-#define B67_PHY_AX_IQEST_SAMPS		0x272
-/* Of core 0, the high halfword first: I and Q powers, their product */
-#define B67_PHY_AX_IQEST_II		0x6c2
-#define B67_PHY_AX_IQEST_QQ		0x6c4
-#define B67_PHY_AX_IQEST_IQ		0x6c0
-#define B67_PHY_AX_IQ_COMP		0x6a0	/* a, then b */
-#define B67_PHY_AX_IQ_COMP_MASK		0x03ff
-
-#define B67_PHY_AX_TXCAL_CMD		0x380
-#define  B67_PHY_AX_TXCAL_CMD_BUSY	0x8000	/* Set to start it */
-#define  B67_PHY_AX_TXCAL_CMD_CORE	0x1000
-#define B67_PHY_AX_TXCAL_CTL		0x382
-#define  B67_PHY_AX_TXCAL_CTL_TONE	0x8000
-/* The sample player: it plays table 0x0e */
-#define B67_PHY_AX_SAMP_CTL		0x460
-#define  B67_PHY_AX_SAMP_CTL_START	0x0001
-#define  B67_PHY_AX_SAMP_CTL_STOP	0x0002
-#define  B67_PHY_AX_SAMP_CTL_0200	0x0200
-#define B67_PHY_AX_SAMP_LOOPS		0x461
-#define B67_PHY_AX_SAMP_WAIT		0x462
-#define B67_PHY_AX_SAMP_LAST		0x463	/* Cells, less one */
-#define B67_PHY_AX_SAMP_STATUS		0x464
-#define  B67_PHY_AX_SAMP_PLAYING	0x0001
-#define  B67_PHY_AX_SAMP_TXCAL		0x0002	/* The TX calibration's tone */
-
-#define B67_PHY_AX_TAB_RFSEQ		0x07
-#define  B67_PHY_AX_RFSEQ_TXGAIN	0x100	/* and 3 and 6 on, of core 0 */
-#define  B67_PHY_AX_RFSEQ_TXGAIN_HI	0x17e	/* 0x10 further of core 1 */
-#define  B67_PHY_AX_RFSEQ_TXGAIN_HI_CORE	0x10
-#define B67_PHY_AX_TAB_SAMP		0x0e
-#define B67_PHY_AX_TAB_TXCAL		0x32
-#define  B67_PHY_AX_TXCAL_LADDER_LO	0x000
-#define  B67_PHY_AX_TXCAL_LADDER_IQ	0x020
-/* Where the commands begin, and where they leave their results */
-#define  B67_PHY_AX_TXCAL_START_IQ	0x040
-#define  B67_PHY_AX_TXCAL_START_LO	0x043
-#define  B67_PHY_AX_TXCAL_START_CORE	0x008
-#define  B67_PHY_AX_TXCAL_RES_IQ	0x080
-#define  B67_PHY_AX_TXCAL_RES_LO	0x083
-#define  B67_PHY_AX_TXCAL_RES_CORE	0x007
-/* Each of them twice, and for each RF core */
-#define  B67_PHY_AX_TXCAL_IQ		0x060
-#define  B67_PHY_AX_TXCAL_LO		0x062
-#define  B67_PHY_AX_TXCAL_COPY		0x010
-#define  B67_PHY_AX_TXCAL_CORE		0x004
-#define  B67_PHY_AX_TXCAL_BBMULT	0x063
-#define B67_PHY_AX_TAB_TXGAIN		0x70
-
 #define B67_PHY_AX_TXIQ_GAIN		0x1e	/* of table 0x70 */
 #define B67_PHY_AX_TXIQ_BBMULT		0x40
 #define B67_PHY_AX_TXIQ_CELLS		20
@@ -114,7 +59,6 @@
 #define B67_PHY_AX_TXGAIN_NOMINAL	0x30
 #define B67_PHY_AX_TXGAIN_NOMINAL_HIGH	0x40	/* b67_phy_ax_5g_hi() */
 
-#define B67_PHY_AX_IDLE_TSSI_MASK	0x03ff
 #define B67_PHY_AX_IDLE_TSSI_SAMPLES	8
 #define B67_PHY_AX_FIR_TAPS_LO		11	/* from PHY 0x6a4 */
 #define B67_PHY_AX_FIR_TAPS		15	/* the others from PHY 0x7ec */
@@ -336,7 +280,10 @@ static void b67_phy_ax_cal_txiq(struct b67_wl *wl, unsigned int c,
 static void b67_phy_ax_cal_idle_tssi(struct b67_wl *wl, unsigned int c,
 				     const struct b67_phy_ax_cal_core *core)
 {
-	static const u16 regs[] = { 0x645, 0x64c, 0x6b6 };
+	static const u16 regs[] = {
+		B67_PHY_AX_IDLE_TSSI_A, B67_PHY_AX_IDLE_TSSI_B,
+		B67_PHY_AX_IDLE_TSSI_C,
+	};
 	unsigned int i;
 
 	for (i = 0; i < ARRAY_SIZE(regs); i++)
@@ -1168,17 +1115,22 @@ static u16 b67_phy_ax_cal_tssi_read(struct b67_wl *wl, unsigned int c)
 	unsigned int i, sum = 0;
 
 	for (i = 0; i < B67_PHY_AX_IDLE_TSSI_SAMPLES; i++) {
-		b67_phy_read(wl, 0x395);
-		b67_phy_set(wl, 0x395, 0x0004);
-		b67_phy_read(wl, 0x393);
-		b67_phy_write(wl, 0x394, 0x0110 + c);
-		b67_phy_write(wl, 0x393, 0x8000);
-		b67_phy_set(wl, 0x6b4 + stride, 0x0001);
+		b67_phy_read(wl, B67_PHY_AX_TSSI_395);
+		b67_phy_set(wl, B67_PHY_AX_TSSI_395, B67_PHY_AX_TSSI_395_MEAS);
+		b67_phy_read(wl, B67_PHY_AX_TSSI_393);
+		b67_phy_write(wl, B67_PHY_AX_TSSI_394,
+			      B67_PHY_AX_TSSI_394_CORE0 + c);
+		b67_phy_write(wl, B67_PHY_AX_TSSI_393,
+			      B67_PHY_AX_TSSI_393_MEAS);
+		b67_phy_set(wl, B67_PHY_AX_TSSI_TRIG + stride,
+			    B67_PHY_AX_TSSI_TRIG_GO);
 		fsleep(50);
-		b67_phy_clear(wl, 0x6b4 + stride, 0x0001);
-		sum += b67_phy_read(wl, 0x648 + stride) &
+		b67_phy_clear(wl, B67_PHY_AX_TSSI_TRIG + stride,
+			      B67_PHY_AX_TSSI_TRIG_GO);
+		sum += b67_phy_read(wl, B67_PHY_AX_TSSI_VAL + stride) &
 		       B67_PHY_AX_IDLE_TSSI_MASK;
-		b67_phy_clear(wl, 0x395, 0x0004);
+		b67_phy_clear(wl, B67_PHY_AX_TSSI_395,
+			      B67_PHY_AX_TSSI_395_MEAS);
 	}
 	return sum / B67_PHY_AX_IDLE_TSSI_SAMPLES;
 }
@@ -1543,7 +1495,8 @@ static void b67_phy_ax_cal_rxiq_measure(struct b67_phy_ax_cal_run *r)
 		const struct b67_phy_ax_cal_rx_tone *t =
 			&b67_phy_ax_cal_rxiq_bw[r->bw].tones[i];
 
-		b67_phy_ax_cal_rx_tone(r, t, b67_phy_ax_cal_rxiq_bw[r->bw].samps,
+		b67_phy_ax_cal_rx_tone(r, t,
+				       b67_phy_ax_cal_rxiq_bw[r->bw].samps,
 				       !r->is_2g, est);
 		if (r->err)
 			return;

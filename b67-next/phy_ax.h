@@ -39,6 +39,15 @@
 /* The TX cores' mask, inferred (phy/chains.md 4) */
 #define  B67_PHY_AX_TBL_GATE_TXCORES		0x1800
 #define B67_PHY_AX_CCA_OFF			0x339	/* 0: off, 0xffff: on */
+/* The carrier search of an RF core: CRS_EN set in all four when on */
+#define B67_PHY_AX_CRS_167C			0x167c
+#define B67_PHY_AX_CRS_167D			0x167d
+#define B67_PHY_AX_CRS_167E			0x167e
+#define B67_PHY_AX_CRS_167F			0x167f
+#define  B67_PHY_AX_CRS_EN			0x0010
+/* The clip detector of an RF core */
+#define B67_PHY_AX_CLIP				0x6d4
+#define  B67_PHY_AX_CLIP_DIS			0x4000
 #define B67_PHY_AX_RFSEQ_MODE			0x400
 #define  B67_PHY_AX_RFSEQ_MODE_CORES		0x0001	/* RF core override */
 #define  B67_PHY_AX_RFSEQ_MODE_TROVER		0x0002	/* Trigger override */
@@ -67,6 +76,27 @@
 #define  B67_PHY_AX_TPC_START_CHANNEL		0x1032	/* Of a channel set */
 #define B67_PHY_AX_TPC_TARGET			0x646	/* In 0.25 dBm */
 #define  B67_PHY_AX_TPC_TARGET_POWER		0x00ff
+#define B67_PHY_AX_TPC_CORE			0x678	/* Of an RF core */
+#define  B67_PHY_AX_TPC_CORE_OFF		0x0004
+/*
+ * The TSSI of an RF core, measured: with TSSI_395_MEAS and TSSI_393_MEAS set
+ * and TSSI_394 at 0x0110 + the core, after a pulse of TSSI_TRIG_GO it is in
+ * TSSI_VAL's bits 9:0
+ */
+#define B67_PHY_AX_TSSI_393			0x393
+#define  B67_PHY_AX_TSSI_393_MEAS		0x8000
+#define B67_PHY_AX_TSSI_394			0x394
+#define  B67_PHY_AX_TSSI_394_CORE0		0x0110
+#define B67_PHY_AX_TSSI_395			0x395
+#define  B67_PHY_AX_TSSI_395_MEAS		0x0004
+#define B67_PHY_AX_TSSI_TRIG			0x6b4	/* Of an RF core */
+#define  B67_PHY_AX_TSSI_TRIG_GO		0x0001
+#define B67_PHY_AX_TSSI_VAL			0x648	/* Of an RF core */
+/* The registers an RF core's idle TSSI goes to */
+#define B67_PHY_AX_IDLE_TSSI_A			0x645
+#define B67_PHY_AX_IDLE_TSSI_B			0x64c
+#define B67_PHY_AX_IDLE_TSSI_C			0x6b6
+#define  B67_PHY_AX_IDLE_TSSI_MASK		0x03ff
 /*
  * The own BSS colour, in bits 5:0; bit 14 is set from the reset on, its use is
  * not known. The reset has colour 6 (sta-mode.md 6.2 H1.1 [M]).
@@ -137,6 +167,59 @@
 #define  B67_PHY_AX_VASIP_CTL_LOAD_START	0x039
 #define B67_PHY_AX_TAB_SMC			0x2f
 
+/* An estimator of the received signal, runs over a count of samples */
+#define B67_PHY_AX_IQEST_CMD			0x270
+#define  B67_PHY_AX_IQEST_CMD_START		0x0001	/* Until it has ended */
+#define B67_PHY_AX_IQEST_WAIT			0x271
+#define  B67_PHY_AX_IQEST_WAIT_VAL		0x0020
+#define B67_PHY_AX_IQEST_SAMPS			0x272
+/* Of core 0, the high halfword first: I and Q powers, their product */
+#define B67_PHY_AX_IQEST_II			0x6c2
+#define B67_PHY_AX_IQEST_QQ			0x6c4
+#define B67_PHY_AX_IQEST_IQ			0x6c0
+#define B67_PHY_AX_IQ_COMP			0x6a0	/* a, then b */
+#define B67_PHY_AX_IQ_COMP_MASK			0x03ff
+
+#define B67_PHY_AX_TXCAL_CMD			0x380
+#define  B67_PHY_AX_TXCAL_CMD_BUSY		0x8000	/* Set to start it */
+#define  B67_PHY_AX_TXCAL_CMD_CORE		0x1000
+#define B67_PHY_AX_TXCAL_CTL			0x382
+#define  B67_PHY_AX_TXCAL_CTL_TONE		0x8000
+/* The sample player: it plays table 0x0e */
+#define B67_PHY_AX_SAMP_CTL			0x460
+#define  B67_PHY_AX_SAMP_CTL_START		0x0001
+#define  B67_PHY_AX_SAMP_CTL_STOP		0x0002
+#define  B67_PHY_AX_SAMP_CTL_0200		0x0200
+#define B67_PHY_AX_SAMP_LOOPS			0x461
+#define B67_PHY_AX_SAMP_WAIT			0x462
+#define B67_PHY_AX_SAMP_LAST			0x463	/* Cells, less one */
+#define B67_PHY_AX_SAMP_STATUS			0x464
+#define  B67_PHY_AX_SAMP_PLAYING		0x0001
+#define  B67_PHY_AX_SAMP_TXCAL			0x0002	/* The TX cal's tone */
+
+#define B67_PHY_AX_TAB_RFSEQ			0x07
+#define  B67_PHY_AX_RFSEQ_TXGAIN		0x100	/* Core 0, +3, +6 */
+#define  B67_PHY_AX_RFSEQ_TXGAIN_HI		0x17e	/* Core 1's: + 0x10 */
+#define  B67_PHY_AX_RFSEQ_TXGAIN_HI_CORE	0x10
+#define B67_PHY_AX_TAB_SAMP			0x0e
+#define B67_PHY_AX_TAB_TXCAL			0x32
+#define  B67_PHY_AX_TXCAL_LADDER_LO		0x000
+#define  B67_PHY_AX_TXCAL_LADDER_IQ		0x020
+/* Where the commands begin, and where they leave their results */
+#define  B67_PHY_AX_TXCAL_START_IQ		0x040
+#define  B67_PHY_AX_TXCAL_START_LO		0x043
+#define  B67_PHY_AX_TXCAL_START_CORE		0x008
+#define  B67_PHY_AX_TXCAL_RES_IQ		0x080
+#define  B67_PHY_AX_TXCAL_RES_LO		0x083
+#define  B67_PHY_AX_TXCAL_RES_CORE		0x007
+/* Each of them twice, and for each RF core */
+#define  B67_PHY_AX_TXCAL_IQ			0x060
+#define  B67_PHY_AX_TXCAL_LO			0x062
+#define  B67_PHY_AX_TXCAL_COPY			0x010
+#define  B67_PHY_AX_TXCAL_CORE			0x004
+#define  B67_PHY_AX_TXCAL_BBMULT		0x063
+#define B67_PHY_AX_TAB_TXGAIN			0x70
+
 /* A chanspec, with the centre channel in its low byte */
 #define B67_CHANSPEC_CHAN		0x00FF
 #define B67_CHANSPEC_SB			0x0700	/* Control channel, from the lowest */
@@ -153,6 +236,13 @@
 static inline unsigned int b67_chanspec_bw(u16 chanspec)
 {
 	return FIELD_GET(B67_CHANSPEC_BW, chanspec) - B67_CHANSPEC_BW_20;
+}
+
+/* The bbmult cell of an RF core in table 0x32, or its copy */
+static inline u16 b67_phy_ax_txcal_bbmult(unsigned int core, bool copy)
+{
+	return B67_PHY_AX_TXCAL_BBMULT + core * B67_PHY_AX_TXCAL_CORE +
+	       (copy ? B67_PHY_AX_TXCAL_COPY : 0);
 }
 
 static inline bool b67_chanspec_2g(u16 chanspec)

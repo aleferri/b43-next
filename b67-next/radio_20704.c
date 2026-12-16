@@ -5,6 +5,7 @@
  * AX-PHY's sequences, with their tables
  */
 
+#include <linux/bitfield.h>
 #include <linux/delay.h>
 
 #include "b67.h"
@@ -1129,8 +1130,8 @@ static void b67_radio_20704_pll_setup(struct b67_wl *wl,
 	b67_radio_set(wl, 0x0841, 0x0080);
 	b67_radio_clear(wl, 0x082a, 0x0001);
 	b67_radio_ax_mod(wl, 0x082a, t->sw ? 0x0001 : 0x0000, 0x0001);
-	b67_phy_set(wl, 0x0070, 0x1000);
-	b67_phy_clear(wl, 0x0070, 0x1000);
+	b67_phy_set(wl, B67_PHY_AX_TPC, 0x1000);
+	b67_phy_clear(wl, B67_PHY_AX_TPC, 0x1000);
 }
 
 void b67_radio_20704_channel_setup(struct b67_wl *wl,
@@ -1208,6 +1209,18 @@ void b67_radio_20704_00a2_cal(struct b67_wl *wl,
 	b67_radio_clear(wl, 0x00a2 + co, 0x0004);
 }
 
+u16 b67_radio_20704_lpf_093(const struct b67_phy_ax_tune *t)
+{
+	return FIELD_PREP(B67_RADIO_AX_LPF_093_BW,
+			  b67_phy_ax_bw(t, 24, 12, 8));
+}
+
+u16 b67_radio_20704_lpf_094(const struct b67_phy_ax_tune *t)
+{
+	return FIELD_PREP(B67_RADIO_AX_LPF_094_BW,
+			  b67_phy_ax_bw(t, t->is_5g ? 12 : 10, 6, 4));
+}
+
 void b67_radio_20704_0002_setup(struct b67_wl *wl,
 				const struct b67_phy_ax_tune *t,
 				unsigned int core, u16 up)
@@ -1217,15 +1230,17 @@ void b67_radio_20704_0002_setup(struct b67_wl *wl,
 	b67_radio_read(wl, 0x0088 + co);
 	b67_radio_read(wl, 0x0002 + co);
 	b67_radio_clear(wl, 0x0002 + co, 0x0001);
-	b67_radio_ax_mod(wl, 0x0094 + co, up & 0x0018, 0x0010);
-	b67_radio_ax_mod(wl, 0x0094 + co,
+	b67_radio_ax_mod(wl, B67_RADIO_AX_LPF_094 + co,
+			 up & B67_RADIO_AX_LPF_MODE, 0x0010);
+	b67_radio_ax_mod(wl, B67_RADIO_AX_LPF_094 + co,
 			 up & ((t->is_5g ? 0x2c00 : 0x3400) |
-			       (t->wide & 0x3c00)),
-			 b67_phy_ax_bw(t, t->is_5g ? 0x3000 : 0x2800, 0x1800,
-				       0x1000));
-	b67_radio_ax_mod(wl, 0x0093 + co, up & 0x0018, 0x0010);
-	b67_radio_ax_mod(wl, 0x0093 + co, up & 0x7c00,
-			 b67_phy_ax_bw(t, 0x6000, 0x3000, 0x2000));
+			       (t->wide & B67_RADIO_AX_LPF_094_BW)),
+			 b67_radio_20704_lpf_094(t));
+	b67_radio_ax_mod(wl, B67_RADIO_AX_LPF_093 + co,
+			 up & B67_RADIO_AX_LPF_MODE, 0x0010);
+	b67_radio_ax_mod(wl, B67_RADIO_AX_LPF_093 + co,
+			 up & B67_RADIO_AX_LPF_093_BW,
+			 b67_radio_20704_lpf_093(t));
 	b67_radio_write(wl, 0x0088 + co, 0x0078);
 	b67_radio_write(wl, 0x0002 + co, 0x0001);
 }

@@ -35,6 +35,16 @@ struct b67_wl;
 #define B67_RADIO_AX_RCCAL_OUT_04A		0x04a
 #define B67_RADIO_AX_RCCAL_OUT_085		0x085
 
+/*
+ * Inference: low-pass filters of an RF core, as their field follows the
+ * bandwidth, halving from 20 to 40 MHz
+ */
+#define B67_RADIO_AX_LPF_093			0x093
+#define  B67_RADIO_AX_LPF_093_BW		0x7c00	/* 24, 12, 8 */
+#define B67_RADIO_AX_LPF_094			0x094
+#define  B67_RADIO_AX_LPF_094_BW		0x3c00	/* 12 (2G: 10), 6, 4 */
+#define  B67_RADIO_AX_LPF_MODE			0x0018	/* Both: 0x0010 */
+
 /* The PLL multiplies the channel frequency by pll_mult / 75. */
 #define B67_RADIO_AX_PLL_DIV			75
 #define B67_RADIO_AX_PLL_INT			0x81e
@@ -146,6 +156,8 @@ void b67_radio_20704_channel_setup(struct b67_wl *wl,
 void b67_radio_20704_00a2_cal(struct b67_wl *wl,
 			      const struct b67_phy_ax_tune *t,
 			      unsigned int core);
+u16 b67_radio_20704_lpf_093(const struct b67_phy_ax_tune *t);
+u16 b67_radio_20704_lpf_094(const struct b67_phy_ax_tune *t);
 void b67_radio_20704_0002_setup(struct b67_wl *wl,
 				const struct b67_phy_ax_tune *t,
 				unsigned int core, u16 up);
