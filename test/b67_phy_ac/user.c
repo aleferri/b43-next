@@ -222,7 +222,7 @@ int main(int argc, char **argv)
 	if (argc != 5 || sscanf(argv[3], "%x", &cs) != 1 ||
 	    sscanf(argv[4], "%x", &prev) != 1) {
 		fprintf(stderr,
-			"usage: %s ORACLE init|init-radar|switch|cal|temp|macup CHANSPEC PREV\n",
+			"usage: %s ORACLE init|init-radar|switch|cal|temp|macup|macen CHANSPEC PREV\n",
 			argv[0]);
 		return 2;
 	}
@@ -232,6 +232,8 @@ int main(int argc, char **argv)
 		err = h_init(cs, prev, 0);
 	else if (!strcmp(argv[2], "init-radar"))
 		err = h_init(cs, prev, 1);
+	else if (!strcmp(argv[2], "macen"))
+		err = h_macen();
 	else if (!strcmp(argv[2], "macup"))
 		err = macup();
 	else if (!strcmp(argv[2], "temp"))

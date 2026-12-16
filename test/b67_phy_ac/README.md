@@ -43,6 +43,7 @@ and under 99.3% for an up as an AP.
 | calibrations, 9 at 20 MHz, 4 at 40, 5 at 80 | 24750-54513 | 14 at 100%, the others at 99.99% or more |
 | temperature readings, before a calibration and the watchdog's | 1020 | 100% |
 | the MAC's up (`b67_ac_mac_reset()`, `_init()`), with `B67_FW_DIR` | 2690 | 95.50% |
+| the MAC's enable after the PHY's init (`b67_ac_mac_enable()`) | 14 | 100% |
 
 Four ops of five switches are the second start index of the TX power loops
 (`phy_ac.c`, "Not here"); the way back reads the TSF twice elsewhere, in

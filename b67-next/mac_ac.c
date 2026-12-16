@@ -33,6 +33,7 @@
 #define B67_AC_INDQ_TX_STATUS		0x0B0
 #define B67_AC_EXTRES_POLLS		1000
 #define B67_AC_EXTRES_REQ		0x0300
+#define  B67_AC_IFSCTL_UNK_4		0x0004
 #define B67_AC_UNK_42C			0x42C
 #define B67_AC_UNK_42E			0x42E
 #define B67_AC_UNK_43A			0x43A
@@ -478,6 +479,29 @@ int b67_ac_mac_coreinit(struct b67_wl *wl, const struct b67_ac_rings *rings)
 		return err;
 	b67_write_bsinitvals(wl, wl->fw[B67_FW_BSINITVALS]);
 	return 0;
+}
+
+/*
+ * After the PHY's init: interframe space bit 2 on, then each PSM's MAC
+ * enabled and its suspension acknowledged, read back; 0x3dc as rev 130's
+ * (b67_mac_enable())
+ */
+void b67_ac_mac_enable(struct b67_wl *wl)
+{
+	b67_write16(wl, B67_MMIO_IFSCTL,
+		    b67_read16(wl, B67_MMIO_IFSCTL) | B67_AC_IFSCTL_UNK_4);
+	b67_write32(wl, B67_MMIO_MACCTL,
+		    b67_read32(wl, B67_MMIO_MACCTL) | B67_MACCTL_ENABLED);
+	b67_write32(wl, B67_MMIO_GEN_IRQ_REASON, B67_IRQ_MAC_SUSPENDED);
+	b67_read32(wl, B67_MMIO_MACCTL);
+	b67_read32(wl, B67_MMIO_GEN_IRQ_REASON);
+	b67_write32(wl, B67_MMIO_PSMX_MACCTL,
+		    b67_read32(wl, B67_MMIO_PSMX_MACCTL) | B67_MACCTL_ENABLED);
+	b67_write32(wl, B67_MMIO_PSMX_IRQ_REASON, B67_IRQ_MAC_SUSPENDED);
+	b67_read32(wl, B67_MMIO_PSMX_MACCTL);
+	b67_read32(wl, B67_MMIO_PSMX_IRQ_REASON);
+	b67_read32(wl, B67_MMIO_MACCTL);
+	b67_write32(wl, B67_MMIO_UNK_3DC, 10000000);
 }
 
 /* The core's reset, the microcode on both PSMs and the core's init */

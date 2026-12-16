@@ -94,6 +94,9 @@ CALS := cal-36:cal:d024:d090:$(CAPTURE):de093:e8469 \
 # them, not run
 MACUPS := $(if $(B67_FW_DIR),macup-36:macup:d024:d024:$(CAPTURE):1739f:18425)
 
+# The MAC's enable after the PHY's init
+MACENS := macen-36:macen:d024:d024:$(CAPTURE):258ea:258f8
+
 # The temperature's: the first after an up, one of the watchdog's
 TEMPS := temp-36:temp:d024:d024:$(CAPTURE):dd7f7:ddfb1 \
 	temp-40:temp:d028:d028:$(SWEEP)/01-ch40-bw20:3f85c:40016 \
@@ -134,7 +137,7 @@ SEGMENTS := up-36:init:d024:d024:$(CAPTURE):18426:258ed \
 	    sw-140:switch:d08c:d088:$(CAPTURE):c8199:ceb86 \
 	    sw-144:switch:d090:d08c:$(CAPTURE):cf6a8:d6095 \
 	    ret-36:switch:d024:d090:$(CAPTURE):d6c38:dd62c \
-	    $(APS) $(CALS) $(TEMPS) $(MACUPS)
+	    $(APS) $(CALS) $(TEMPS) $(MACUPS) $(MACENS)
 
 # Every capture a segment reads, decoded
 OPS := $(sort $(foreach s,$(SEGMENTS),$(B)/$(word 5,$(subst :, ,$(s))).ops))
@@ -166,7 +169,7 @@ check: b67-phy-ac $(OPS)
 	    printf '%-10s ' $$1 && \
 	    python3 trace.py score $(B)/$$1.want $(B)/$$1.got \
 		--min $$(case $$2 in init) echo $(MIN_init);; \
-			ap|apr) echo $(MIN_ap);; cal|temp) echo $(MIN_cal);; \
+			ap|apr) echo $(MIN_ap);; cal|temp|macen) echo $(MIN_cal);; \
 			macup) echo $(MIN_macup);; \
 			*) echo $(MIN_switch);; esac) \
 		|| fail=1; \
