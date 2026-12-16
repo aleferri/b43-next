@@ -167,6 +167,33 @@ static void b67_ac_mac_hold(struct b67_wl *wl)
 }
 
 /*
+ * The main PSM suspended and enabled again around a calibration or a
+ * switch, as the firmware: MACCTL's AWAKE stays on (rev 130's
+ * b67_mac_resume() clears it without frames to send)
+ */
+int b67_ac_mac_suspend(struct b67_wl *wl)
+{
+	b67_maskset32(wl, B67_MMIO_MACCTL, ~B67_MACCTL_ENABLED, 0);
+	return b67_wait_suspended(wl, B67_MMIO_GEN_IRQ_REASON, "PSM");
+}
+
+void b67_ac_mac_resume(struct b67_wl *wl)
+{
+	b67_maskset32(wl, B67_MMIO_MACCTL, ~0, B67_MACCTL_ENABLED);
+	b67_write32(wl, B67_MMIO_GEN_IRQ_REASON, B67_IRQ_MAC_SUSPENDED);
+	b67_read32(wl, B67_MMIO_MACCTL);
+	b67_read32(wl, B67_MMIO_GEN_IRQ_REASON);
+}
+
+/* For the down: the DMA engines stopped and the PSMs held, as at the up */
+void b67_ac_mac_stop(struct b67_wl *wl)
+{
+	b67_ac_dma_reset(wl);
+	b67_ac_mac_hold(wl);
+	b67_write32(wl, B67_MMIO_PSMX_MACCTL, B67_MACCTL_IHR_ENABLED);
+}
+
+/*
  * The HT clock forced and the core's external resources requested, until
  * they are all up: the clock control and status, read once more
  */

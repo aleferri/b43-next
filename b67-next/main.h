@@ -113,6 +113,9 @@ void b67_irq_set(struct b67_wl *wl, u32 mask, bool on);
 int b67_conf_tx(struct b67_wl *wl, u16 ac,
 		const struct ieee80211_tx_queue_params *params);
 
+int b67_request_all_fw(struct b67_wl *wl);
+void b67_release_all_fw(struct b67_wl *wl);
+
 /* fw.c */
 void b67_write_initvals(struct b67_wl *wl, const struct b67_iv *iv,
 			u32 count);
