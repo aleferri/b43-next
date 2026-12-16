@@ -222,6 +222,7 @@ enum {
 
 /* BCMA 802.11 core specific IO Control (BCMN_IOCTL) flags */
 #define B67_BCMA_IOCTL_PHY_CLKEN	0x00000004	/* PHY Clock Enable */
+#define B67_IOCTL_DAC_LOW		0x00000100	/* Low bit of B43_BCMA_IOCTL_DAC */
 #define B67_BCMA_IOCTL_PHY_RESET	0x00000008	/* PHY Reset */
 #define B67_BCMA_IOCTL_MACPHYCLKEN	0x00000010	/* MAC PHY Clock Control Enable */
 #define B67_BCMA_IOCTL_PLLREFSEL	0x00000020	/* PLL Frequency Reference Select */
@@ -608,6 +609,7 @@ struct b67_chip {
 	const char *smc;
 	u16 chanspec[2];	/* Default, and with it the band, per bus */
 	u8 max_dl_users;	/* Of DL OFDMA, up to B67_DL_USERS_MAX */
+	bool ac;		/* The BCM4366c0's AC-PHY and rev 65 MAC (ac.c) */
 };
 
 /*
@@ -1466,6 +1468,7 @@ struct b67_wl {
 	u8 rx_mic[B67_RX_KEYS];
 	const struct firmware *fw[B67_NR_FW];
 	struct b67_phy_ac ac;
+	struct b67_ac_mac *ac_mac;	/* ac.c's, of a chip with ac */
 	struct b67_phy_ax ax;
 	u16 chanspec;
 	int power;			/* Its limit in dBm, INT_MAX if none */

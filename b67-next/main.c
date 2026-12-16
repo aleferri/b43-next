@@ -52,6 +52,7 @@
 #include "bfgap.h"
 #include "driver.h"
 #include "main.h"
+#include "mac_ac.h"
 #include "phy_common.h"
 #include "phy_ax.h"
 #include "dma.h"
@@ -73,6 +74,7 @@ MODULE_FIRMWARE("b67/smc1.fw");
 
 static const struct bcmn_device_id b67_bcma_tbl[] = {
 	BCMN_CORE(BCMN_MANUF_BCM, BCMN_CORE_80211, 0x82, BCMN_ANY_CLASS),
+	BCMN_CORE(BCMN_MANUF_BCM, BCMN_CORE_80211, 0x41, BCMN_ANY_CLASS),
 	{},
 };
 
@@ -8284,6 +8286,8 @@ static int b67_probe(struct bcmn_device *core)
 		dev_err(&core->dev, "second master wrapper not found\n");
 		return -ENODEV;
 	}
+	if (chip->ac)
+		return b67_ac_probe(core, chip);
 
 	hw = ieee80211_alloc_hw(sizeof(*wl), &b67_hw_ops);
 	if (!hw)
@@ -8540,6 +8544,10 @@ static void b67_remove(struct bcmn_device *core)
 	struct ieee80211_hw *hw = bcmn_get_drvdata(core);
 	struct b67_wl *wl = hw->priv;
 
+	if (wl->chip->ac) {
+		b67_ac_remove(core);
+		return;
+	}
 	b67_debugfs_remove(wl);
 	/*
 	 * The alarm of a restart whose start failed: mac80211 does not stop
@@ -8591,7 +8599,6 @@ module_param_array_named(ax_chanspec, modparam_ax_chanspec, ushort, NULL,
 MODULE_PARM_DESC(ax_chanspec,
 		 "Chanspec of the 802.11ax core at its up, per bus; 0: 6/20 on the 2.4 GHz core, 36/20 on the 5 GHz one");
 
-#define B67_IOCTL_DAC_LOW		0x00000100	/* Low bit of B43_BCMA_IOCTL_DAC */
 #define B67_CLKCTLST_PLL_REQ		(B67_BCMA_CLKCTLST_80211_PLL_REQ | \
 					 B67_BCMA_CLKCTLST_PHY_PLL_REQ)
 
@@ -8727,6 +8734,18 @@ static const struct b67_chip b67_chips[] = {
 		 */
 		.max_dl_users	= 2,
 	},
+	{
+		/* scripts/b67-fwcutter.py's files of the RTV1907's firmware */
+		.chip_id	= BCMN_CHIP_ID_BCM43664,
+		.core_rev	= 65,
+		.ucode		= "ucode65",
+		.ucodex		= "ucodex65",
+		.initvals	= "ac33initvals65",
+		.initvalsx	= "ac33initvalsx65",
+		.bsinitvals	= "ac33bsinitvals65",
+		.chanspec	= { 0xd024, 0xd024 },	/* 36/20 */
+		.ac		= true,
+	},
 };
 
 const struct b67_chip *b67_chip_find(struct bcmn_device *core)
@@ -8859,7 +8878,7 @@ err_format:
 	return -EINVAL;
 }
 
-static int b67_request_all_fw(struct b67_wl *wl)
+int b67_request_all_fw(struct b67_wl *wl)
 {
 	const struct b67_chip *n = wl->chip;
 	const struct {
@@ -8880,8 +8899,9 @@ static int b67_request_all_fw(struct b67_wl *wl)
 	int err = 0;
 
 	for (i = 0; i < B67_NR_FW && !err; i++)
-		err = b67_request_fw(wl, files[i].name, i, files[i].type,
-				     files[i].unit);
+		if (files[i].name)
+			err = b67_request_fw(wl, files[i].name, i,
+					     files[i].type, files[i].unit);
 	if (!err)
 		err = b67_iv_rev_check(wl, wl->fw[B67_FW_INITVALS],
 				       B67_SHM_SHARED, B67_SHM_SH_WLCOREREV);
@@ -8892,7 +8912,7 @@ static int b67_request_all_fw(struct b67_wl *wl)
 	return err;
 }
 
-static void b67_release_all_fw(struct b67_wl *wl)
+void b67_release_all_fw(struct b67_wl *wl)
 {
 	unsigned int i;
 
