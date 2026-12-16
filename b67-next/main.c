@@ -52,7 +52,8 @@
 #include "bfgap.h"
 #include "driver.h"
 #include "main.h"
-#include "mac_ac.h"
+#include "ac.h"
+#include "lmac.h"
 #include "phy_common.h"
 #include "phy_ax.h"
 #include "dma.h"
@@ -8635,8 +8636,6 @@ MODULE_PARM_DESC(ax_chanspec,
 #define B67_MMIO_QT_UNK_B60		0xB60
 #define B67_MMIO_QT_UNK_9EE		0x9EE
 #define B67_MMIO_QT_READY		0x9CC
-#define  B67_QT_READY_START		0x0005
-#define  B67_QT_READY_DONE		0x0004
 #define B67_MMIO_QT_UNK_9DA		0x9DA
 /* An entry is selected, written and committed (inferred) */
 #define B67_MMIO_QT_SEL			0x9D2
@@ -8651,22 +8650,12 @@ MODULE_PARM_DESC(ax_chanspec,
 #define B67_MMIO_QT_UNK_B9E		0xB9E
 /* A command, with the first and last entry and their count (inferred) */
 #define B67_MMIO_QT_CMD			0x9C0
-#define  B67_QT_CMD_BUSY		0x8000
-#define  B67_QT_CMD_ENTRY		0x0FF0
 #define B67_MMIO_QT_CMD_COUNT		0x9C2
 #define B67_MMIO_QT_CMD_FIRST		0x9C4
 #define B67_MMIO_QT_CMD_LAST		0x9C6
 #define B67_QT_QUEUES			38	/* The TX queues */
-#define B67_QT_ENTRIES			0x2A
-#define B67_QT_POLLS			1000
 #define B67_SRCHM_ENTRIES		16
-#define B67_MMIO_INTRCVLAZY		0x100
-#define  B67_INTRCVLAZY_FC1		0x01000000	/* After each frame */
-#define B67_FIFOS			6
-#define B67_MMIO_FIFO_UNK_060		0x060	/* One a FIFO, 4 bytes apart */
-#define B67_MMIO_INDQ_UNK_0BC		0x0BC	/* Of the queue selected */
 #define B67_PSMX_IRQ_MASK		0x00002000
-#define B67_MMIO_UNK_69C		0x69C
 #define B67_MMIO_UNK_6A2		0x6A2
 #define B67_MMIO_PWRUP_DLY		0x6C8	/* Inferred: fast power-up delay */
 #define  B67_PWRUP_DLY			0x0612
@@ -8752,6 +8741,7 @@ static const struct b67_chip b67_chips[] = {
 		.bsinitvals	= "ac33bsinitvals65",
 		.chanspec	= { 0xd024, 0xd024 },	/* 36/20 */
 		.ac		= true,
+		.lmac		= &b67_lmac_rev65,
 	},
 #endif
 };

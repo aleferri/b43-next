@@ -41,7 +41,7 @@ KFLAGS += $(if $(shell grep -s '^CONFIG_FUNCTION_TRACER=y' $(AUTOCONF)),-DCC_USI
 UFLAGS := -O2 -g -Wall -Werror -std=gnu11
 
 DRIVER := phy_common.c phy_ac.c phy_ac_cal.c radio_20693.c tables_phy_ac.c \
-	  qmath.c fw.c mac_ac.c
+	  qmath.c fw.c lmac.c
 OBJS := $(addprefix $(B)/,$(DRIVER:.c=.o)) $(B)/bus.o $(B)/kshim.o \
         $(B)/user.o
 
@@ -150,7 +150,7 @@ MIN_switch := 99.9
 MIN_ap := 99.3
 MIN_cal := 99.9
 # The MAC's up: all but the address and the firmware's own state in shared
-# memory (mac_ac.c), 121 ops
+# memory (lmac.c), 121 ops
 MIN_macup := 95.0
 
 .PHONY: check-guard check gen clean

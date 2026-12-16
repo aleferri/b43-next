@@ -90,6 +90,30 @@
 
 #define B67_MMIO_UNK_3DC		0x3DC	/* AC: 10,000,000 from the stock driver, purpose unknown */
 
+/*
+ * Of the core's init, the same in rev 65 and rev 130 (lmac.c, main.c): the
+ * lazy RX interrupt, and of each of the first FIFOs its DMA interrupt mask,
+ * a word and a word of the queue selected (B67_MMIO_INDQSEL)
+ */
+#define B67_MMIO_INTRCVLAZY		0x100
+#define  B67_INTRCVLAZY_FC1		0x01000000	/* After each frame */
+#define B67_FIFOS			6
+#define B67_MMIO_FIFO_UNK_060		0x060	/* One a FIFO, 4 bytes apart */
+#define B67_MMIO_INDQ_UNK_0BC		0x0BC	/* Of the queue selected */
+#define B67_MMIO_UNK_69C		0x69C
+
+/*
+ * The queue tables: their registers move between revisions (struct
+ * b67_lmac_rev, main.c's B67_MMIO_QT_*), not these. They are ready after a
+ * start, and each command sets up to three of the 0x2a entries.
+ */
+#define  B67_QT_READY_START		0x0005
+#define  B67_QT_READY_DONE		0x0004
+#define  B67_QT_CMD_BUSY		0x8000
+#define  B67_QT_CMD_ENTRY		0x0FF0
+#define B67_QT_ENTRIES			0x2A
+#define B67_QT_POLLS			1000
+
 #define  B67_MMIO_IFSCTL_USE_EDCF	0x0004
 
 #define B67_MMIO_WEPCTL			0x7C0
@@ -591,6 +615,7 @@ struct b67_phy_ax_watch;
 struct b67_bfgap;
 struct b67_bss;
 struct dentry;
+struct b67_lmac_rev;
 struct b67_rx;
 struct b67_tx;
 
@@ -609,7 +634,8 @@ struct b67_chip {
 	const char *smc;
 	u16 chanspec[2];	/* Default, and with it the band, per bus */
 	u8 max_dl_users;	/* Of DL OFDMA, up to B67_DL_USERS_MAX */
-	bool ac;		/* The BCM4366c0's AC-PHY and rev 65 MAC (ac.c) */
+	bool ac;		/* The BCM4366c0's AC-PHY (ac.c) */
+	const struct b67_lmac_rev *lmac;	/* Its MAC, where lmac.c has it */
 };
 
 /*
@@ -1467,8 +1493,9 @@ struct b67_wl {
 	u8 rx_algo[B67_RX_KEYS];
 	u8 rx_mic[B67_RX_KEYS];
 	const struct firmware *fw[B67_NR_FW];
+	u16 state;			/* B67_STATE_* (lmac.h) */
 	struct b67_phy_ac ac;
-	struct b67_ac_mac *ac_mac;	/* ac.c's, of a chip with ac */
+	struct b67_ac_dev *ac_dev;	/* ac.c's, of a chip with ac */
 	struct b67_phy_ax ax;
 	u16 chanspec;
 	int power;			/* Its limit in dBm, INT_MAX if none */

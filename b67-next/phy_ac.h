@@ -118,40 +118,13 @@ struct b67_phy_ac {
 	u16 txgain_index;
 	/* Each RF core's TSSI with nothing transmitted, of the last init */
 	u16 idle_tssi[B67_PHY_AC_CORES];
-	/* B67_PHY_AC_STATE_*: the mirror the entry points check */
-	u16 status;
 };
 
 /*
- * A mirror of the hardware's state that the sequences need, as b43's AC-PHY
- * status_mask: the code that changes the state changes it (ac.c, mac_ac.c,
- * phy_ac.c), the entry points check it with B67_PHY_AC_REQUIRE(). A failed
- * check sets FAULTED, which stays until the next up, and every checked entry
- * point then returns without touching the hardware. The firmware's order:
- * the PHY's init, a switch and a calibration with the MAC suspended, the
- * temperature with it enabled or not.
+ * The entry points check the core's state (lmac.h, B67_REQUIRE()) in the
+ * firmware's order: the init, a switch and a calibration with the MAC
+ * suspended, the temperature with it enabled or not
  */
-#define B67_PHY_AC_STATE_CLOCKED	0x0001	/* The core out of reset, the PHY clocked */
-#define B67_PHY_AC_STATE_UCODE		0x0002	/* Both PSMs running, the MAC initialised */
-#define B67_PHY_AC_STATE_MAC_EN		0x0004	/* MACCTL bit 0: the main PSM enabled */
-#define B67_PHY_AC_STATE_TUNED		0x0008	/* The PHY programmed on ac.chanspec */
-#define B67_PHY_AC_STATE_FAULTED	0x8000	/* Sticky: a precondition failed */
-#define B67_PHY_AC_STATE_RUNNING	(B67_PHY_AC_STATE_UCODE | \
-					 B67_PHY_AC_STATE_TUNED)
-
-bool b67_phy_ac_require_failed(struct b67_wl *wl, u16 want, u16 forbid,
-			       const char *func);
-
-#define B67_PHY_AC_REQUIRE(wl, want, forbid) do {			\
-	if (b67_phy_ac_require_failed((wl), (want), (forbid), __func__)) \
-		return;							\
-} while (0)
-
-#define B67_PHY_AC_REQUIRE_RET(wl, want, forbid, ret) do {		\
-	if (b67_phy_ac_require_failed((wl), (want), (forbid), __func__)) \
-		return (ret);						\
-} while (0)
-
 int b67_phy_ac_init_chanspec(struct b67_wl *wl, u16 chanspec);
 int b67_phy_ac_switch_chanspec(struct b67_wl *wl, u16 chanspec);
 

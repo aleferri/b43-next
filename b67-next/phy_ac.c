@@ -45,6 +45,7 @@
 #include <linux/delay.h>
 
 #include "b67.h"
+#include "lmac.h"
 #include "main.h"
 #include "phy_ac.h"
 #include "radio_20693.h"
@@ -2498,36 +2499,19 @@ static int b67_phy_ac_program(struct b67_wl *wl, u16 chanspec, bool sw)
 	return err;
 }
 
-/* The check of B67_PHY_AC_REQUIRE(): true when @func must return */
-bool b67_phy_ac_require_failed(struct b67_wl *wl, u16 want, u16 forbid,
-			       const char *func)
-{
-	u16 st = wl->ac.status;
-
-	if (st & B67_PHY_AC_STATE_FAULTED)
-		return true;
-	if ((st & want) == want && !(st & forbid))
-		return false;
-	dev_err(&wl->core->dev, "%s: precondition failed: status 0x%04x, want 0x%04x, forbid 0x%04x\n",
-		func, st, want, forbid);
-	wl->ac.status |= B67_PHY_AC_STATE_FAULTED;
-	return true;
-}
-
 static int b67_phy_ac_tuned(struct b67_wl *wl, int err)
 {
 	if (err)
-		wl->ac.status &= ~B67_PHY_AC_STATE_TUNED;
+		wl->state &= ~B67_STATE_TUNED;
 	else
-		wl->ac.status |= B67_PHY_AC_STATE_TUNED;
+		wl->state |= B67_STATE_TUNED;
 	return err;
 }
 
 /* With the MAC initialised and suspended */
 int b67_phy_ac_init_chanspec(struct b67_wl *wl, u16 chanspec)
 {
-	B67_PHY_AC_REQUIRE_RET(wl, B67_PHY_AC_STATE_UCODE,
-			       B67_PHY_AC_STATE_MAC_EN, -EIO);
+	B67_REQUIRE_RET(wl, B67_STATE_UCODE, B67_STATE_MAC_EN, -EIO);
 	return b67_phy_ac_tuned(wl, b67_phy_ac_program(wl, chanspec, false));
 }
 
@@ -2537,8 +2521,7 @@ int b67_phy_ac_init_chanspec(struct b67_wl *wl, u16 chanspec)
  */
 int b67_phy_ac_switch_chanspec(struct b67_wl *wl, u16 chanspec)
 {
-	B67_PHY_AC_REQUIRE_RET(wl, B67_PHY_AC_STATE_RUNNING,
-			       B67_PHY_AC_STATE_MAC_EN, -EIO);
+	B67_REQUIRE_RET(wl, B67_STATE_RUNNING, B67_STATE_MAC_EN, -EIO);
 	if (b67_chanspec_bw(chanspec) || !wl->ac.chanspec ||
 	    b67_chanspec_bw(wl->ac.chanspec))
 		return -EOPNOTSUPP;
