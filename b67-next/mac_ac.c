@@ -173,13 +173,18 @@ static void b67_ac_mac_hold(struct b67_wl *wl)
  */
 int b67_ac_mac_suspend(struct b67_wl *wl)
 {
+	B67_PHY_AC_REQUIRE_RET(wl, B67_PHY_AC_STATE_MAC_EN, 0, -EIO);
 	b67_maskset32(wl, B67_MMIO_MACCTL, ~B67_MACCTL_ENABLED, 0);
+	wl->ac.status &= ~B67_PHY_AC_STATE_MAC_EN;
 	return b67_wait_suspended(wl, B67_MMIO_GEN_IRQ_REASON, "PSM");
 }
 
 void b67_ac_mac_resume(struct b67_wl *wl)
 {
+	B67_PHY_AC_REQUIRE(wl, B67_PHY_AC_STATE_RUNNING,
+			   B67_PHY_AC_STATE_MAC_EN);
 	b67_maskset32(wl, B67_MMIO_MACCTL, ~0, B67_MACCTL_ENABLED);
+	wl->ac.status |= B67_PHY_AC_STATE_MAC_EN;
 	b67_write32(wl, B67_MMIO_GEN_IRQ_REASON, B67_IRQ_MAC_SUSPENDED);
 	b67_read32(wl, B67_MMIO_MACCTL);
 	b67_read32(wl, B67_MMIO_GEN_IRQ_REASON);
@@ -188,6 +193,7 @@ void b67_ac_mac_resume(struct b67_wl *wl)
 /* For the down: the DMA engines stopped and the PSMs held, as at the up */
 void b67_ac_mac_stop(struct b67_wl *wl)
 {
+	wl->ac.status &= ~(B67_PHY_AC_STATE_RUNNING | B67_PHY_AC_STATE_MAC_EN);
 	b67_ac_dma_reset(wl);
 	b67_ac_mac_hold(wl);
 	b67_write32(wl, B67_MMIO_PSMX_MACCTL, B67_MACCTL_IHR_ENABLED);
@@ -232,6 +238,9 @@ int b67_ac_mac_reset(struct b67_wl *wl)
 	u32 clk;
 	int err;
 
+	B67_PHY_AC_REQUIRE_RET(wl, B67_PHY_AC_STATE_CLOCKED,
+			       B67_PHY_AC_STATE_MAC_EN, -EIO);
+	wl->ac.status &= ~B67_PHY_AC_STATE_RUNNING;
 	b67_write16(wl, B67_AC_PHY_UNK_3E6, 0x00f4);
 	clk = bcmn_read32(wl->core, BCMN_CLKCTLST);
 	bcmn_write32(wl->core, BCMN_CLKCTLST, clk | BCMN_CLKCTLST_FORCEHT);
@@ -491,6 +500,9 @@ int b67_ac_mac_init(struct b67_wl *wl, const struct b67_ac_rings *rings)
 	u32 keep;
 	int err;
 
+	B67_PHY_AC_REQUIRE_RET(wl, B67_PHY_AC_STATE_CLOCKED,
+			       B67_PHY_AC_STATE_UCODE | B67_PHY_AC_STATE_MAC_EN,
+			       -EIO);
 	err = b67_ac_psm_start(wl);
 	if (err)
 		return err;
@@ -505,6 +517,7 @@ int b67_ac_mac_init(struct b67_wl *wl, const struct b67_ac_rings *rings)
 	if (err)
 		return err;
 	b67_write_bsinitvals(wl, wl->fw[B67_FW_BSINITVALS]);
+	wl->ac.status |= B67_PHY_AC_STATE_UCODE;
 	return 0;
 }
 
@@ -515,6 +528,9 @@ int b67_ac_mac_init(struct b67_wl *wl, const struct b67_ac_rings *rings)
  */
 void b67_ac_mac_enable(struct b67_wl *wl)
 {
+	B67_PHY_AC_REQUIRE(wl, B67_PHY_AC_STATE_RUNNING,
+			   B67_PHY_AC_STATE_MAC_EN);
+	wl->ac.status |= B67_PHY_AC_STATE_MAC_EN;
 	b67_write16(wl, B67_MMIO_IFSCTL,
 		    b67_read16(wl, B67_MMIO_IFSCTL) | B67_AC_IFSCTL_UNK_4);
 	b67_write32(wl, B67_MMIO_MACCTL,

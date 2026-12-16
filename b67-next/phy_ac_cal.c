@@ -1880,6 +1880,8 @@ int b67_phy_ac_calibrate(struct b67_wl *wl)
 	};
 	int err;
 
+	B67_PHY_AC_REQUIRE_RET(wl, B67_PHY_AC_STATE_RUNNING,
+			       B67_PHY_AC_STATE_MAC_EN, -EIO);
 	b67_phy_ac_cal_begin(&r);
 	err = b67_phy_ac_txcal(&r);
 	b67_phy_ac_txcal_end(&r);
@@ -2002,6 +2004,7 @@ void b67_phy_ac_tempsense(struct b67_wl *wl, u32 *sum)
 	u16 sel, start;
 	unsigned int i, step;
 
+	B67_PHY_AC_REQUIRE(wl, B67_PHY_AC_STATE_RUNNING, 0);
 	for (i = 0; i < ARRAY_SIZE(regs); i++)
 		regs[i] = b67_phy_read(wl, b67_phy_ac_temp_regs[i]);
 	b67_phy_ac_temp_setup(wl);

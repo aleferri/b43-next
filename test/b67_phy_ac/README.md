@@ -55,6 +55,10 @@ calibration starts from the nominal TX gain of the chanspec before it: of
 its up, or of the switch before the way back (144). Two to four ops of four
 at 80 MHz are the means of the TX FIR's inferred rule (`phy_ac_cal.c`).
 
+`check` also runs `check-guard`: a calibration called with the MAC enabled
+must fail before any access, and the init after it too (the state guards of
+`phy_ac.h`, as b43's AC-PHY has them).
+
 `gen.py` derives `tables_phy_ac.[ch]` from the captures, the tables, each
 chanspec's row and each bandwidth's values: see its header. Its accessor
 PCs are those of this firmware build. `phy_ac.c` is written by hand, its
