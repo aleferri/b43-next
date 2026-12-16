@@ -15,6 +15,7 @@ struct b67_wl;
 #define B67_RADIO_AX_PLL_087A			0x087a
 #define  B67_RADIO_AX_PLL_087A_MASK		0x003f
 #define B67_RADIO_AX_PLL_087C			0x087c
+#define  B67_RADIO_AX_PLL_087C_START		0x0001	/* 1 ms on: 0x00d3 */
 #define B67_RADIO_AX_PLL_0882			0x0882
 #define  B67_RADIO_AX_PLL_0882_MASK		0x001f
 #define B67_RADIO_AX_PLL_088A			0x088a
@@ -29,12 +30,32 @@ struct b67_wl;
 #define B67_RADIO_AX_RCCAL_STAT			0x2f3
 #define  B67_RADIO_AX_RCCAL_STAT_DONE		0x0001
 #define B67_RADIO_AX_RCCAL_RES_2F4		0x2f4
+/* Per core: what they do is unknown, they take the result */
+#define B67_RADIO_AX_RCCAL_OUT_049		0x049
+#define B67_RADIO_AX_RCCAL_OUT_04A		0x04a
+#define B67_RADIO_AX_RCCAL_OUT_085		0x085
 
 /* The PLL multiplies the channel frequency by pll_mult / 75. */
 #define B67_RADIO_AX_PLL_DIV			75
 #define B67_RADIO_AX_PLL_INT			0x81e
 #define B67_RADIO_AX_PLL_FRAC			0x81f	/* in 1 / 65536 */
 #define B67_RADIO_AX_FREQ			0x845	/* channel frequency, MHz */
+/*
+ * pll_mult is 9 or 8 times 4 at 2.4 GHz, times 2 at 5 GHz: these bits follow
+ * the 9 or the 8 on every captured channel
+ */
+#define B67_RADIO_AX_PLL_0847			0x847
+#define  B67_RADIO_AX_PLL_0847_X8_2G		0x0008
+#define  B67_RADIO_AX_PLL_0847_X8_5G		0x0010
+#define B67_RADIO_AX_PLL_0848			0x848
+#define  B67_RADIO_AX_PLL_0848_X9		0x0029
+#define B67_RADIO_AX_PLL_09F6			0x9f6
+#define  B67_RADIO_AX_PLL_09F6_X9		0x2000
+/*
+ * A frequency, MHz, of the subband and the multiplier: 2442 or 2454 at
+ * 2.4 GHz, 5070 or 5095, 5370 or 5397, 5700 or 5729 at 5 GHz, by 8 or 9
+ */
+#define B67_RADIO_AX_PLL_0849			0x849
 
 /*
  * The radio registers that differ between channels and that the channel's
@@ -42,23 +63,20 @@ struct b67_wl;
  */
 struct b67_radio_20704_chan {
 	u16 freq;		/* MHz */
-	u8 pll_mult;
+	u8 pll_mult;		/* 9 or 8, times 4 or 2 (5 GHz) */
 	u16 radio_81b;
 	u16 radio_821;
 	u16 radio_822;
 	u16 radio_823;
 	u16 radio_824;
 	u16 radio_826;
-	u16 radio_847;
-	u16 radio_848;
-	u16 radio_849;
+	u16 radio_849;		/* MHz */
 	u16 radio_84a;
 	u16 radio_84b;
 	u16 radio_84c;
 	u16 radio_84d;
 	u16 radio_854;
 	u16 radio_85a;
-	u16 radio_9f6;
 };
 
 /*
