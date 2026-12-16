@@ -112,10 +112,25 @@ void b67_tx_mgd(struct b67_wl *wl, struct sk_buff *skb);
 void b67_irq_set(struct b67_wl *wl, u32 mask, bool on);
 int b67_conf_tx(struct b67_wl *wl, u16 ac,
 		const struct ieee80211_tx_queue_params *params);
+
+/* fw.c */
+void b67_write_initvals(struct b67_wl *wl, const struct b67_iv *iv,
+			u32 count);
+void b67_write_initvals_rev(struct b67_wl *wl, const struct firmware *fw,
+			    u16 rev_offset);
+void b67_write_bsinitvals(struct b67_wl *wl, const struct firmware *fw);
+int b67_shm_test(struct b67_wl *wl);
+int b67_upload_ucode(struct b67_wl *wl, u16 routing,
+		     const struct firmware *fw);
+int b67_wait_suspended(struct b67_wl *wl, u16 reason, const char *psm);
+int b67_wait_awake(struct b67_wl *wl);
+int b67_psm_start(struct b67_wl *wl);
+u32 b67_shm_read_halves(struct b67_wl *wl, u16 routing, u16 index);
 void b67_shm_write_halves(struct b67_wl *wl, u16 routing, u16 index,
 			  u32 val);
 void b67_shmx_write16(struct b67_wl *wl, u16 offset, u16 value);
 u16 b67_shmx_read16(struct b67_wl *wl, u16 offset);
+
 void b67_debugfs_add(struct b67_wl *wl);
 void b67_debugfs_remove(struct b67_wl *wl);
 void b67_summary(struct b67_wl *wl);
