@@ -118,6 +118,8 @@ struct b67_phy_ac {
 	u16 txgain_index;
 	/* Each RF core's TSSI with nothing transmitted, of the last init */
 	u16 idle_tssi[B67_PHY_AC_CORES];
+	/* The microcode's patch level: some shared memory words move with it */
+	u16 ucode_patch;
 };
 
 /*
