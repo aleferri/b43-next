@@ -152,6 +152,7 @@ void b67_phy_ac_txgain_set(struct b67_wl *wl, unsigned int core, u16 index,
 			   const struct b67_phy_ac_gain *gain);
 u16 b67_phy_ac_txgain_nominal(u16 chanspec);
 void b67_phy_ac_idle_tssi(struct b67_wl *wl);
+void b67_phy_ac_tempsense(struct b67_wl *wl, u32 *sum);
 int b67_phy_ac_calibrate(struct b67_wl *wl);
 
 #endif /* B67_PHY_AC_H_ */

@@ -88,6 +88,12 @@ CALS := cal-36:cal:d024:d090:$(CAPTURE):de093:e8469 \
 	cal-149:cal:d095:d095:$(SWEEP)/17-ch149-bw20:3883db:3925d1 \
 	cal-56:cal:d038:d038:$(DFS)/01-ch56-bw20:7a48b:873b3
 
+# The temperature's: the first after an up, one of the watchdog's
+TEMPS := temp-36:temp:d024:d024:$(CAPTURE):dd7f7:ddfb1 \
+	temp-40:temp:d028:d028:$(SWEEP)/01-ch40-bw20:3f85c:40016 \
+	temp-100-80:temp:e06a:e06a:$(SWEEP)/10-ch100-bw80:2515a8:251d62 \
+	temp-56:temp:d038:d038:$(DFS)/01-ch56-bw20:a0359:a0b13
+
 # A segment: name, mode, chanspec, the one programmed before, capture, first
 # and last seq. An ap is the init of an up as an AP (capture_efw_ap.sh), from
 # its chanspec to the MAC's enable; the first up after the firmware's boot
@@ -122,7 +128,7 @@ SEGMENTS := up-36:init:d024:d024:$(CAPTURE):18426:258ed \
 	    sw-140:switch:d08c:d088:$(CAPTURE):c8199:ceb86 \
 	    sw-144:switch:d090:d08c:$(CAPTURE):cf6a8:d6095 \
 	    ret-36:switch:d024:d090:$(CAPTURE):d6c38:dd62c \
-	    $(APS) $(CALS)
+	    $(APS) $(CALS) $(TEMPS)
 
 # Every capture a segment reads, decoded
 OPS := $(sort $(foreach s,$(SEGMENTS),$(B)/$(word 5,$(subst :, ,$(s))).ops))
@@ -151,7 +157,7 @@ check: b67-phy-ac $(OPS)
 	    printf '%-10s ' $$1 && \
 	    python3 trace.py score $(B)/$$1.want $(B)/$$1.got \
 		--min $$(case $$2 in init) echo $(MIN_init);; \
-			ap|apr) echo $(MIN_ap);; cal) echo $(MIN_cal);; \
+			ap|apr) echo $(MIN_ap);; cal|temp) echo $(MIN_cal);; \
 			*) echo $(MIN_switch);; esac) \
 		|| fail=1; \
 	done; exit $$fail

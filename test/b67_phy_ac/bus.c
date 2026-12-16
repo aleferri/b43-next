@@ -99,6 +99,16 @@ int h_cal(u16 chanspec, u16 prev)
 	return b67_phy_ac_calibrate(h_wl);
 }
 
+int h_temp(u16 chanspec)
+{
+	u32 sum[4];
+
+	h_wl->chanspec = chanspec;
+	h_wl->ac.chanspec = chanspec;
+	b67_phy_ac_tempsense(h_wl, sum);
+	return 0;
+}
+
 /* main.c's, which the harness does not build */
 u32 b67_shm_read32(struct b67_wl *wl, u16 routing, u16 offset)
 {
