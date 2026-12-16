@@ -53,6 +53,9 @@
 
 #define B67_PHY_AC_POLL_LIMIT	1000
 
+/* The microcode 1128.17924 has 16 blocks in the PSM-X's shared memory */
+#define B67_AC_UCODE_PATCH_16	17924
+
 /* The channel an init or a channel switch is for */
 struct b67_phy_ac_tune {
 	const struct b67_phy_ac_chan *c;
@@ -471,13 +474,16 @@ static void b67_phy_ac_chanspec_begin(struct b67_wl *wl,
  */
 static void b67_phy_ac_radio_tune(struct b67_wl *wl, struct b67_phy_ac_tune *t)
 {
+	u16 block;
+
 	b67_radio_20693_pll_tune(wl, t->rc, t->freq);
 	b67_radio_20693_vcocal(wl, t->radio_94d);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x0180);
-	b67_shm_write16(wl, B67_SHM_SHARED, 0x0c44, 0x1000 | t->radio_94d[0]);
-	b67_shm_write16(wl, B67_SHM_SHARED, 0x0c4c, 0x1000 | t->radio_94d[1]);
-	b67_shm_write16(wl, B67_SHM_SHARED, 0x0c54, 0x1000 | t->radio_94d[2]);
-	b67_shm_write16(wl, B67_SHM_SHARED, 0x0c5c, 0x1000 | t->radio_94d[2]);
+	/* A pointer, in halfwords: where the block is depends on the microcode */
+	block = b67_shm_read16(wl, B67_SHM_SHARED, 0x0180) * 2;
+	b67_shm_write16(wl, B67_SHM_SHARED, block + 0x1c, 0x1000 | t->radio_94d[0]);
+	b67_shm_write16(wl, B67_SHM_SHARED, block + 0x24, 0x1000 | t->radio_94d[1]);
+	b67_shm_write16(wl, B67_SHM_SHARED, block + 0x2c, 0x1000 | t->radio_94d[2]);
+	b67_shm_write16(wl, B67_SHM_SHARED, block + 0x34, 0x1000 | t->radio_94d[2]);
 	b67_radio_20693_lo_on(wl, !t->sw);
 	b67_phy_clear(wl, B67_PHY_AC_TBL_GATE, B67_PHY_AC_TBL_GATE_BIT0);
 }
@@ -2064,6 +2070,7 @@ static void b67_phy_ac_radar_setup(struct b67_wl *wl,
 	};
 	unsigned int k = t->mhz / 20;
 	u16 thresh = k == 4 ? 0x001f : 0x0008 * k;
+	u16 block;
 
 	b67_phy_ac_tbl_lock(wl);
 	b67_phy_write(wl, 0x10f8, 0x1000);
@@ -2104,8 +2111,8 @@ static void b67_phy_ac_radar_setup(struct b67_wl *wl,
 	b67_phy_write(wl, 0x117f, 0x043d);
 	b67_phy_write(wl, 0x116f, 0xa000);
 	b67_phy_ac_mac_check(wl);
-	b67_shm_read16(wl, B67_SHM_SHARED, 0x0038);
-	b67_shm_write16(wl, B67_SHM_SHARED, 0x10d0, 0x0000);
+	block = b67_shm_read16(wl, B67_SHM_SHARED, 0x0038) * 2;
+	b67_shm_write16(wl, B67_SHM_SHARED, block + 0x40, 0x0000);
 }
 
 /*
@@ -2409,6 +2416,7 @@ static void b67_phy_ac_tab30_load(struct b67_wl *wl,
 				  const struct b67_phy_ac_tune *t)
 {
 	const struct b67_phy_ac_chan *c = t->c;
+	u16 word;
 
 	b67_phy_ac_mac_check(wl);
 	b67_phy_ac_tbl_lock(wl);
@@ -2428,9 +2436,11 @@ static void b67_phy_ac_tab30_load(struct b67_wl *wl,
 	b67_actab_write_bulk(wl, 0x30, 0xef0, 32, 8, c->tab_30_ef0);
 	b67_actab_write_bulk(wl, 0x30, 0xef8, 32, 8, c->tab_30_ef8);
 	b67_actab_write_bulk(wl, 0x30, 0xf00, 32, 8, c->tab_30_f00);
-	b67_shm_read16(wl, 9, 0x0008);
-	b67_shm_read16(wl, 9, 0x00e1);
-	b67_shm_write16(wl, 9, 0x00e1, c->shm_0384);
+	/* The word after an array of 8 or 16 blocks of 0x20 bytes */
+	word = b67_shmx_read16(wl, 0x0020) * 2 +
+	       (wl->ac.ucode_patch == B67_AC_UCODE_PATCH_16 ? 0x200 : 0x100);
+	b67_shmx_read16(wl, word);
+	b67_shmx_write16(wl, word, c->shm_0384);
 	b67_phy_ac_tbl_unlock(wl);
 }
 

@@ -175,6 +175,8 @@ static int b67_ac_up(struct b67_wl *wl)
 	err = b67_lmac_up(wl, &wl->ac_dev->rings);
 	if (err)
 		goto fail;
+	wl->ac.ucode_patch = b67_shm_read16(wl, B67_SHM_SHARED,
+					    B67_SHM_SH_UCODEPATCH);
 	/*
 	 * As b67_coreinit(). Without it the RF cores leave the receive state
 	 * at a table access after a tone.
@@ -192,8 +194,10 @@ static int b67_ac_up(struct b67_wl *wl)
 	wl->ac_dev->ticks = 0;
 	wiphy_delayed_work_queue(wl->hw->wiphy, &wl->ac_dev->watchdog,
 				 msecs_to_jiffies(B67_AC_WATCHDOG_MS));
-	dev_info(&wl->core->dev, "up on chanspec 0x%04x, temperature sums %u %u %u %u\n",
-		 wl->chanspec, wl->ac_dev->temp[0], wl->ac_dev->temp[1],
+	dev_info(&wl->core->dev, "up on chanspec 0x%04x, microcode %u.%u, temperature sums %u %u %u %u\n",
+		 wl->chanspec,
+		 b67_shm_read16(wl, B67_SHM_SHARED, B67_SHM_SH_UCODEREV),
+		 wl->ac.ucode_patch, wl->ac_dev->temp[0], wl->ac_dev->temp[1],
 		 wl->ac_dev->temp[2], wl->ac_dev->temp[3]);
 	return 0;
 
