@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 /*
- * The BCM4366c0's MAC, 802.11 core rev 65, from the microcode's upload to
- * the PHY's init, in the firmware's steps (test/b67_phy_ac, macup): both
- * PSMs, the tables cleared, initvals, the core's init with its queue tables
- * and DMA rings, bsinitvals. Rev 65's queue tables are rev 130's
+ * The BCM4366c0's MAC, 802.11 core rev 65, from its reset to the PHY's
+ * init, in the firmware's steps (test/b67_phy_ac, macup): the DMA engines
+ * stopped, the clocks, the microcode on both PSMs, the tables cleared,
+ * initvals, the core's init with its queue tables and DMA rings,
+ * bsinitvals. Rev 65's queue tables are rev 130's
  * (b67_queue_tables()) at other registers.
  *
  * Not here: the firmware writes in shared memory 0x1824 to 0x190e its own
@@ -23,7 +24,15 @@
 #define B67_AC_AMT_ENTRIES		128	/* Two words each */
 #define B67_AC_PMQ_STA_WORDS		128
 
+#define B67_AC_UNK_158			0x158
 #define B67_AC_MACHWCAP			0x15C
+#define B67_AC_PHY_UNK_3E6		0x3E6
+#define B67_AC_UNK_B48			0xB48
+#define B67_AC_UNK_B4A			0xB4A
+#define B67_AC_RX_STATUS		0x230
+#define B67_AC_INDQ_TX_STATUS		0x0B0
+#define B67_AC_EXTRES_POLLS		1000
+#define B67_AC_EXTRES_REQ		0x0300
 #define B67_AC_UNK_42C			0x42C
 #define B67_AC_UNK_42E			0x42E
 #define B67_AC_UNK_43A			0x43A
@@ -129,6 +138,95 @@ static const u8 b67_ac_tx_fifos[B67_AC_TX_FIFOS] = {
 static const u32 b67_ac_rx_ctl[B67_AC_RX_FIFOS] = {
 	0x076c0a61, 0x076c0861, 0x076c0861,
 };
+
+/* Every FIFO's engines stopped: transmit, AQM and receive 0 */
+static void b67_ac_dma_reset(struct b67_wl *wl)
+{
+	unsigned int i;
+
+	for (i = 0; i < B67_AC_TX_FIFOS; i++) {
+		b67_write32(wl, B67_MMIO_INDQSEL, b67_ac_tx_fifos[i]);
+		b67_write32(wl, B67_AC_INDQ_TX_CTL, 0);
+		b67_write32(wl, B67_MMIO_INDQSEL, b67_ac_tx_fifos[i]);
+		b67_write32(wl, B67_AC_INDQ_AQM_CTL, 0);
+		b67_read32(wl, B67_AC_INDQ_TX_STATUS);
+	}
+	b67_write32(wl, B67_AC_RX_CTL, 0);
+	b67_read32(wl, B67_AC_RX_STATUS);
+}
+
+/* The PSMs held, with the IHR on */
+static void b67_ac_mac_hold(struct b67_wl *wl)
+{
+	b67_write32(wl, B67_MMIO_MACCTL, B67_MACCTL_IHR_ENABLED);
+	b67_write16(wl, B67_AC_UNK_B48, 0x0002);
+	b67_write16(wl, B67_AC_UNK_B4A, 0x4000);
+	b67_write32(wl, B67_MMIO_MACCTL,
+		    B67_MACCTL_AWAKE | B67_MACCTL_IHR_ENABLED);
+}
+
+/*
+ * The HT clock forced and the core's external resources requested, until
+ * they are all up: the clock control and status, read once more
+ */
+static int b67_ac_extres(struct b67_wl *wl, u32 *clk)
+{
+	unsigned int i;
+	u32 v;
+
+	b67_ac_mac_hold(wl);
+	b67_write32(wl, B67_MMIO_PSMX_MACCTL, B67_MACCTL_IHR_ENABLED);
+	v = bcmn_read32(wl->core, BCMN_CLKCTLST);
+	bcmn_write32(wl->core, BCMN_CLKCTLST, v | BCMN_CLKCTLST_FORCEHT);
+	bcmn_read32(wl->core, BCMN_CLKCTLST);
+	b67_write16(wl, B67_AC_PHY_UNK_3E6, 0);
+	v = bcmn_read32(wl->core, BCMN_CLKCTLST);
+	bcmn_write32(wl->core, BCMN_CLKCTLST, v | B67_AC_EXTRES_REQ);
+	bcmn_read32(wl->core, BCMN_CLKCTLST);
+	for (i = 0; i < B67_AC_EXTRES_POLLS; i++) {
+		v = bcmn_read32(wl->core, BCMN_CLKCTLST);
+		if ((v & BCMN_CLKCTLST_EXTRESST) == BCMN_CLKCTLST_EXTRESST) {
+			*clk = bcmn_read32(wl->core, BCMN_CLKCTLST);
+			return 0;
+		}
+	}
+	dev_err(&wl->core->dev, "external resources not up: 0x%08x\n", v);
+	return -ETIMEDOUT;
+}
+
+/*
+ * The core's reset before the microcode's upload, as the firmware's: the
+ * DMA engines stopped twice, each time with the clocks and the external
+ * resources up, then the request dropped and the main PSM to jump to 0
+ */
+int b67_ac_mac_reset(struct b67_wl *wl)
+{
+	u32 clk;
+	int err;
+
+	b67_write16(wl, B67_AC_PHY_UNK_3E6, 0x00f4);
+	clk = bcmn_read32(wl->core, BCMN_CLKCTLST);
+	bcmn_write32(wl->core, BCMN_CLKCTLST, clk | BCMN_CLKCTLST_FORCEHT);
+	bcmn_read32(wl->core, BCMN_CLKCTLST);
+	b67_ac_mac_hold(wl);
+	b67_read32(wl, B67_AC_UNK_158);
+	b67_ac_dma_reset(wl);
+	err = b67_ac_extres(wl, &clk);
+	if (err)
+		return err;
+	b67_read32(wl, B67_MMIO_MACCTL);
+	b67_ac_dma_reset(wl);
+	err = b67_ac_extres(wl, &clk);
+	if (err)
+		return err;
+	bcmn_write32(wl->core, BCMN_CLKCTLST, clk & ~B67_AC_EXTRES_REQ);
+	bcmn_read32(wl->core, BCMN_CLKCTLST);
+	b67_write32(wl, B67_MMIO_GEN_IRQ_MASK, 0);
+	b67_read32(wl, B67_MMIO_GEN_IRQ_MASK);
+	b67_write32(wl, B67_MMIO_MACCTL, B67_MACCTL_AWAKE |
+		    B67_MACCTL_IHR_ENABLED | B67_MACCTL_PSM_JMP0);
+	return 0;
+}
 
 /*
  * Both PSMs from where the upload left them, the main one first, each
@@ -382,12 +480,15 @@ int b67_ac_mac_coreinit(struct b67_wl *wl, const struct b67_ac_rings *rings)
 	return 0;
 }
 
-/* The microcode on both PSMs and the core's init, for the PHY's */
+/* The core's reset, the microcode on both PSMs and the core's init */
 int b67_ac_firmware(struct b67_wl *wl, const struct b67_ac_rings *rings)
 {
 	int err;
 
-	err = b67_upload_ucode(wl, B67_SHM_UCODE, wl->fw[B67_FW_UCODE]);
+	err = b67_ac_mac_reset(wl);
+	if (!err)
+		err = b67_upload_ucode(wl, B67_SHM_UCODE,
+				       wl->fw[B67_FW_UCODE]);
 	if (!err)
 		err = b67_upload_ucode(wl, B67_SHM_UCODE_X,
 				       wl->fw[B67_FW_UCODEX]);

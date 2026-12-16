@@ -89,10 +89,10 @@ CALS := cal-36:cal:d024:d090:$(CAPTURE):de093:e8469 \
 	cal-149:cal:d095:d095:$(SWEEP)/17-ch149-bw20:3883db:3925d1 \
 	cal-56:cal:d038:d038:$(DFS)/01-ch56-bw20:7a48b:873b3
 
-# The MAC's up of efw-full, from the microcode's upload to the PHY's init,
+# The MAC's up of efw-full, from the core's reset to the PHY's init,
 # with rev 65's firmware files from B67_FW_DIR (b67-fwcutter.py); without
 # them, not run
-MACUPS := $(if $(B67_FW_DIR),macup-36:macup:d024:d024:$(CAPTURE):17497:18425)
+MACUPS := $(if $(B67_FW_DIR),macup-36:macup:d024:d024:$(CAPTURE):1739f:18425)
 
 # The temperature's: the first after an up, one of the watchdog's
 TEMPS := temp-36:temp:d024:d024:$(CAPTURE):dd7f7:ddfb1 \

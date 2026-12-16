@@ -20,6 +20,7 @@ struct b67_ac_rings {
 	u64 rx_last[B67_AC_RX_FIFOS];
 };
 
+int b67_ac_mac_reset(struct b67_wl *wl);
 int b67_ac_mac_coreinit(struct b67_wl *wl, const struct b67_ac_rings *rings);
 int b67_ac_firmware(struct b67_wl *wl, const struct b67_ac_rings *rings);
 

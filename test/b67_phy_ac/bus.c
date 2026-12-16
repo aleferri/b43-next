@@ -128,7 +128,7 @@ static const struct b67_ac_rings h_rings = {
 };
 
 /*
- * The MAC's init with the microcode's files, as user.c read them
+ * The MAC's reset and init with the microcode's files, as user.c read them
  * (B67_FW_DIR): the capture has not the upload
  */
 int h_macup(void *const *fw, const unsigned long *len)
@@ -145,7 +145,7 @@ int h_macup(void *const *fw, const unsigned long *len)
 	}
 	h_wl->chip = &chip;
 	memcpy(h_wl->addr, addr, ETH_ALEN);
-	return b67_ac_mac_coreinit(h_wl, &h_rings);
+	return b67_ac_mac_reset(h_wl) ?: b67_ac_mac_coreinit(h_wl, &h_rings);
 }
 
 /* main.c's, which the harness does not build */
