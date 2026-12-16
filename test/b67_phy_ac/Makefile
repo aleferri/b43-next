@@ -153,8 +153,8 @@ MIN_cal := 99.9
 # memory (mac_ac.c), 121 ops
 MIN_macup := 95.0
 
-.PHONY: check gen clean
-check: b67-phy-ac $(OPS)
+.PHONY: check-guard check gen clean
+check: b67-phy-ac $(OPS) check-guard
 	@fail=0; for s in $(SEGMENTS); do \
 	    set -- $$(echo $$s | tr : ' '); \
 	    ops=$(B)/$$5.ops; \
@@ -174,6 +174,11 @@ check: b67-phy-ac $(OPS)
 			*) echo $(MIN_switch);; esac) \
 		|| fail=1; \
 	done; exit $$fail
+
+# The state guards (phy_ac.h): a call in the wrong state touches nothing
+check-guard: b67-phy-ac
+	@out=$$(./b67-phy-ac /dev/null guard 0 0 2>/dev/null) && \
+	    test -z "$$out" && echo "guard      the wrong state touches nothing"
 
 # The aps are gen.py's INITs
 gen: $(OPS)

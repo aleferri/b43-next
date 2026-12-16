@@ -63,6 +63,10 @@ static const struct bcmn_host_ops h_ops = {
 	.awrite32 = h_awrite32,
 };
 
+/* The state each segment's function runs in, in the captures (phy_ac.h) */
+#define H_UCODE		(B67_PHY_AC_STATE_CLOCKED | B67_PHY_AC_STATE_UCODE)
+#define H_RUNNING	(H_UCODE | B67_PHY_AC_STATE_TUNED)
+
 static struct bcmn_bus h_bus;
 static struct bcmn_device h_core;
 static struct b67_wl *h_wl;
@@ -83,11 +87,13 @@ int h_init(u16 chanspec, u16 prev, int radar)
 	h_wl->chanspec = chanspec;
 	h_wl->ac.chanspec = prev;
 	h_wl->ac.radar = radar;
+	h_wl->ac.status = H_UCODE;
 	return b67_phy_ac_init_chanspec(h_wl, chanspec);
 }
 
 int h_switch(u16 chanspec, u16 prev)
 {
+	h_wl->ac.status = H_RUNNING;
 	h_wl->chanspec = chanspec;
 	h_wl->ac.chanspec = prev;
 	return b67_phy_ac_switch_chanspec(h_wl, chanspec);
@@ -95,6 +101,7 @@ int h_switch(u16 chanspec, u16 prev)
 
 int h_cal(u16 chanspec, u16 prev)
 {
+	h_wl->ac.status = H_RUNNING;
 	h_wl->chanspec = chanspec;
 	h_wl->ac.chanspec = chanspec;
 	h_wl->ac.txgain_index = b67_phy_ac_txgain_nominal(prev);
@@ -105,6 +112,7 @@ int h_temp(u16 chanspec)
 {
 	u32 sum[4];
 
+	h_wl->ac.status = H_RUNNING | B67_PHY_AC_STATE_MAC_EN;
 	h_wl->chanspec = chanspec;
 	h_wl->ac.chanspec = chanspec;
 	b67_phy_ac_tempsense(h_wl, sum);
@@ -144,14 +152,32 @@ int h_macup(void *const *fw, const unsigned long *len)
 		h_wl->fw[i] = &files[i];
 	}
 	h_wl->chip = &chip;
+	h_wl->ac.status = B67_PHY_AC_STATE_CLOCKED;
 	memcpy(h_wl->addr, addr, ETH_ALEN);
 	return b67_ac_mac_reset(h_wl) ?: b67_ac_mac_coreinit(h_wl, &h_rings);
 }
 
 int h_macen(void)
 {
+	h_wl->ac.status = H_RUNNING;
 	b67_ac_mac_enable(h_wl);
 	return 0;
+}
+
+/*
+ * The state guards: a calibration with the MAC enabled fails before any
+ * access, and leaves FAULTED, which then stops an init too: 0 if so
+ */
+int h_guard(void)
+{
+	h_wl->chanspec = 0xd024;
+	h_wl->ac.chanspec = 0xd024;
+	h_wl->ac.status = H_RUNNING | B67_PHY_AC_STATE_MAC_EN;
+	if (b67_phy_ac_calibrate(h_wl) != -EIO ||
+	    !(h_wl->ac.status & B67_PHY_AC_STATE_FAULTED))
+		return 1;
+	h_wl->ac.status &= ~B67_PHY_AC_STATE_MAC_EN;
+	return b67_phy_ac_init_chanspec(h_wl, 0xd024) == -EIO ? 0 : 1;
 }
 
 /* main.c's, which the harness does not build */

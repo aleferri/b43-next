@@ -133,6 +133,7 @@ static int b67_ac_core_up(struct b67_wl *wl)
 			tmp, B67_AC_PHY_REV);
 		return -ENODEV;
 	}
+	wl->ac.status = B67_PHY_AC_STATE_CLOCKED;
 	return 0;
 }
 
@@ -182,6 +183,7 @@ fail:
 	b67_ac_mac_stop(wl);
 	b67_ac_rings_free(wl);
 	bcmn_core_disable(wl->core, 0);
+	wl->ac.status = 0;
 	return err;
 }
 
@@ -193,6 +195,7 @@ static void b67_ac_down(struct b67_wl *wl)
 	wiphy_delayed_work_cancel(wl->hw->wiphy, &wl->ac_mac->watchdog);
 	b67_ac_mac_stop(wl);
 	bcmn_core_disable(wl->core, 0);
+	wl->ac.status = 0;
 	b67_ac_rings_free(wl);
 }
 
@@ -223,7 +226,7 @@ static int b67_ac_set_chanspec(struct b67_wl *wl, u16 chanspec)
 		return err;
 	wl->chanspec = chanspec;
 	err = b67_phy_ac_switch_chanspec(wl, chanspec);
-	if (err == -EINVAL)
+	if (err == -EOPNOTSUPP)
 		err = b67_phy_ac_init_chanspec(wl, chanspec);
 	if (!err)
 		wl->ac.chanspec = chanspec;
