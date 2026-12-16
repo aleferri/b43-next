@@ -21,6 +21,11 @@ struct b67_wl;
 #define B67_ACTAB_LOFT(core)		(0x42 + B67_ACTAB_CORE_STRIDE * (core))
 #define B67_ACTAB_GAIN(core)		(0x44 + B67_ACTAB_CORE_STRIDE * (core))
 #define B67_ACTAB_GAINBITS(core)	(0x45 + B67_ACTAB_CORE_STRIDE * (core))
+/*
+ * Inference: a bank of each core's RX gain tables, 0x144 to 0x148 of core 0,
+ * which the AGC's first setting is copied to (phy_ac.c, b67_phy_ac_agc_copy())
+ */
+#define B67_ACTAB_GAIN_BANK(core)	(0x145 + B67_ACTAB_CORE_STRIDE * (core))
 
 /*
  * What each chanspec has of its own, and the tables the steps write: from
