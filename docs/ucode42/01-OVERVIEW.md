@@ -10,13 +10,13 @@
 | `wlDSL-3580_EU.o_save` | BCM4352 (2x2, 5 GHz only) | 6.30.102.7.cpe4.12L07.0 | 5 May 2014 | 0x310 / 0x0002 |
 
 UCODEREV and UCODEPATCH are what the ucode's stamping block writes to SHM
-(checked by running it, `08`). Driver versions, dates and chips come from
+(checked by running it). Driver versions, dates and chips come from
 the ELF files, which are not part of the archive of this revision: they
 have not been checked again.
 
 All four build for **D11 corerev 42**. UCODEREV tells two families apart:
 0x3A0 (D6220, tg789vac_v2, vd625) and 0x310 (DSL-3580_EU, the `wl` 6.30.x
-branch). D6220 and tg789vac_v2 share the `wl` although their chips differ,
+branch), 928 and 784 in `b43-next/fw_layout.c`. D6220 and tg789vac_v2 share the `wl` although their chips differ,
 and their ucode differs only in the stamp (`03`).
 
 ## Reference projects
@@ -26,16 +26,15 @@ and their ucode differs only in the stamp (`03`).
   (`b43-next/b43.h`), the TX header (`b43-next/xmit.h`) and the captures in
   `$TRACES/`.
 - **b43-tools**: assembler/disassembler for the PSM ISA, plus
-  `interpreter/` (decoder, executor, co-simulation). This revision's fixes
-  are in `09`.
+  `interpreter/` (decoder, executor, co-simulation); see `00-INDEX.md`.
 - **brcmsmac** (Linux): source for the initialisation order
   (`brcms_b_coreinit`), the d11init format and the `objaddr` registers.
 - **OpenFWWF**: hand-written microcode for corerev 5, assembled with b43-asm
   and used on real hardware. The vendor corerev 42 ucode shares its
   structure (main loop, `mac_suspend_check`, `tx_frame_now`,
-  `tx_infos_update`): it is the source for the semantics of
-  `jand`/`jnand`, for condition register 4 = SPR_BRC, for the names of the
-  external conditions (`cond.inc`) and for the transmit sequence.
+  `tx_infos_update`): it is the source for condition register 4 =
+  SPR_BRC, for the names of the external conditions (`cond.inc`) and for
+  the transmit sequence.
 
 ## What each blob holds
 

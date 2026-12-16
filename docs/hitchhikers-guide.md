@@ -1420,10 +1420,10 @@ them with `make install` in each directory. `b43-asm` is a script that
 runs `b43-asm.bin`, and before it is installed it finds it only from
 `assembler/`.
 
-If the two files differ, find out why before editing anything. The
-disassembler's notes (`docs/ucode42/04-DISASSEMBLER-AND-DECODER.md`)
-list the instructions that the vendor's assembler and b43-asm encode
-differently.
+If the two files differ, find out why before editing anything. On
+ucode42 784.2 comes back byte for byte; the 928 builds differ only in
+their 12 `nap`, which the vendor's assembler encodes with zero operands
+and b43-asm with r0.
 
 The log is a mailbox of four shared memory words that the ucode does
 not otherwise use: KEY, MARKER, VALUE and ACK. The ucode zeroes them

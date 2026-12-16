@@ -9,7 +9,7 @@ The number is how many instructions the ucode needs to finish reacting; the
   waits for them counts as a lower bound;
 - the TX engine delays are model parameters (`--tx-engine IFS,START,DONE`,
   here 20,10,30): the rows that depend on them say so;
-- the TSF advances only with `--psm-mhz` (`08`); without it, a wait on the
+- the TSF advances only with `--psm-mhz`; without it, a wait on the
   TSF never ends.
 
 ## Boot: `MAC.MCTRL` 0x04000404 then 0x04020402

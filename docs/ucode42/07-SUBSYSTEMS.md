@@ -10,14 +10,13 @@ not checked again.
 
 ## The block at 0x0374 (D6220)
 
-The previous dossier read it as "AMPDU first/next". With the correct
-semantics of `jand`/`jnand` (`08`) and condition register 4 = SPR_BRC, the
-block says:
+The previous dossier read it as "AMPDU first/next". With `jand` jumping
+on a nonzero AND and condition register 4 = SPR_BRC, the block says:
 
 ```
 0374 jzx   0,14,[0x01,off0],0x0, 0381   ; bit 14 clear      -> jump
 0375 jext  0x44, 03C1                   ; SPR_BRC bit 4     -> jump
-0376 jnand [0x01,off0],0x200, 0381      ; bit 9 set         -> jump
+0376 jand  [0x01,off0],0x200, 0381      ; bit 9 set         -> jump
 0377 jzx   0,2,[0x2F],0x0, 037D         ; HOSTF1 bit 2
 0378 jzx   0,0,[0x6AA],0x0, 037D
 0379..037B  spr1F2..1F4 <- [0x6AD..0x6AF]
@@ -28,8 +27,8 @@ block says:
 
 - spr1F2..1F4 are set up if bit 14 of the word is set, bit 4 of SPR_BRC
   clear and bit 9 of the word clear. The twin block at 0x03C4–0x03C6 makes
-  the same check with `jnzx 0,9` instead of `jnand ...,0x200`: with b43-asm's
-  semantics the two blocks would have contradicted each other.
+  the same check with `jnzx 0,9` instead of `jand ...,0x200`: with upstream
+  b43-asm's semantics the two blocks would have contradicted each other.
 - In OpenFWWF bit 4 of SPR_BRC is `COND_MORE_FRAGMENT`.
 - If off0 points to the AC TX header (`struct b43_txhdr_ac` without `toe`),
   [0x01,off0] is `mac_ctl_lo`, and bit 14 is `B43_TXH_AC_MAC_STMSDU` ("first
@@ -50,7 +49,7 @@ The vendor ucode has the same check as OpenFWWF (`mac_suspend_check`):
 ```
 00BE jnext 0x24, 0DA2            ; COND_MACEN clear -> suspend check
 0DA2 jnzx  0,8,spr148,0x0, 00C0  ; SPR_IFS_STAT bit 8 -> not yet
-0DA3 jnand 0xE2,spr48, 00C0      ; work flags in SPR_BRC -> not yet
+0DA3 jand  0xE2,spr48, 00C0      ; work flags in SPR_BRC -> not yet
 0DA4 jext  0x2D, 00C0            ; COND_TX_PHYERR
 0DA5 jext  0x2C, 00C0            ; COND_TX_TBTTEXPIRE
 0DA6 jext  0x22, 00C0            ; COND_TX_DONE
@@ -118,7 +117,7 @@ The path is the same in both families, at different addresses:
 | test of COND_TX_TBTTEXPIRE (0x2C) in EOI form, `jnext 0xAC` | 0x00D1 | 0x00DE |
 | SPR_BRC bit 12 = 1 (TBTT to serve) | 0x00D2 | 0x00DF |
 | dispatch on bit 12, `jext 0x4C` | 0x00E8 | 0x00F8 |
-| `jnand 0xE3, spr48` → main loop if SPR_BRC has work in progress | 0x0163 | 0x0178 |
+| `jand 0xE3, spr48` → main loop if SPR_BRC has work in progress | 0x0163 | 0x0178 |
 | load the beacon phyctl from SHM bytes 0x00CC/0x00CE/0x00D0 | 0x016B | 0x0188 |
 | IRQ TBTT_INDI (0x4) | 0x017F | 0x019B |
 | SPR_TXE0_CTL = 0x4D95 | 0x018B | 0x01A7 |
@@ -128,7 +127,7 @@ The path is the same in both families, at different addresses:
 On 0x310, between the dispatch and the phyctl:
 
 ```
-0163 jnand 0xE3,spr48, L0          ; work in progress -> retry from the main loop
+0163 jand  0xE3,spr48, L0          ; work in progress -> retry from the main loop
 0164 jnext 0x3D, 0168              ; 0x3D low -> beacon
 0165 jext  0x3E, 0168              ; 0x3D high and 0x3E high -> beacon
 0166 calls 0197                    ; otherwise a TBTT without beacon: TBTT_INDI,
@@ -140,7 +139,7 @@ On 0x310, between the dispatch and the phyctl:
 016E r18 = 0x20                    ; the beacon's internal frame code
 ```
 
-- The TBTT selector was found with `condfuzz.py` (`08`): from an idle main
+- The TBTT selector was found with `condfuzz.py`: from an idle main
   loop with the MAC enabled and `MACCMD = 0x3`, 0x2C is the only condition
   that leads to the beacon block on both families. 0x4C follows it because
   it is bit 12 of SPR_BRC, which the 0x2C handler sets. The name
@@ -148,7 +147,9 @@ On 0x310, between the dispatch and the phyctl:
 - The DTIM period comes from SHM word 0x09 (byte 0x0012,
   `B43_SHM_SH_DTIMPER`).
 - 0x3D and 0x3E are bits 13 and 14 of the PHY condition register (3), with
-  no name in `cond.inc`: their meaning is OPEN.
+  no name in `cond.inc`. b43-tools reads them as MACCONTROL's INFRA and AP
+  (`interpreter/core.py`), which fits the branch above: no beacon for a
+  station. HYPOTHESIS.
 - At 0x0171 the block puts 1 in bits 2:0 of SPR_BRC: bit 0 is
   COND_NEED_BEACON in OpenFWWF, consistent with its use here. Bit 12, which
   OpenFWWF calls COND_PROBE_RESP_LOADED, marks the TBTT to serve here
@@ -156,7 +157,7 @@ On 0x310, between the dispatch and the phyctl:
   one.
 - `r18 = 0x20` is assigned only at 0x016E on 0x310: it identifies the beacon
   in the TX fault copy too (below).
-- With the model of `08` (TSF at 80 or 200 MHz, a 100 TU interval
+- With `lockstep.py`'s model (TSF at 80 or 200 MHz, a 100 TU interval
   programmed, `--tx-engine 20,10,30`) both families send a beacon at every
   TBTT. Before the TX engine also started on the 0x8000 value of SPR 0x320,
   the first beacon never completed, SPR_BRC stayed at 0x21 and the test at

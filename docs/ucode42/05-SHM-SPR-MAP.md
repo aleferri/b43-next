@@ -34,12 +34,12 @@ ones confirmed by the ucode's behaviour or by the captures:
 | 0x018/0x019 | SPR_Ext_IHR_Address/Data | the ucode writes 0x018 with bit 14 (and 13 for a read) and waits for bit 14 to clear: the interface to the PHY registers |
 | 0x042/0x043 | SPR_MAC_IRQLO/HI | 0x0DB8 writes bit 0 (MAC_SUSPENDED) when the ucode suspends |
 | 0x047 | SPR_MAC_CMD | MACCMD (MMIO 0x124) |
-| 0x048 | SPR_BRC | ucode state and flags; condition register 4 mirrors it (`08`) |
+| 0x048 | SPR_BRC | ucode state and flags; condition register 4 mirrors it |
 | 0x060..0x066 | SPR_BASE0..6 | offset registers `off0..off6` (below) |
 | 0x080 | SPR_TXE0_CTL | 0x4001 starts the TX engine and 0x4000 stops it, as in OpenFWWF; the beacon block writes 0x4D95 |
 | 0x086, 0x08A, 0x08B | SPR_TXE0_PHY_CTL, `_CTL1`, `0x16` | the frame's three PHY control words: the beacon block loads them from the SHM words of the beacon phyctl (bytes 0x00CC/0x00CE/0x00D0, `B43_SHM_SH_BEACPHYCTL_AC` for the first) and the PHY TX error handler copies them to SHM (`07`) |
 | 0x119..0x11C | SPR_TSF_WORD0..3 | the 64-bit TSF: 0x07F3–0x07F6 of DSL-3580_EU read all of it, 0x0654 saves the low word and 0x066C measures an 8 µs wait on it; from the host it is MMIO 0x632..0x638 (0x400 + 2n) |
-| 0x320 | SPR_TX_Serial_Control | written with bit 15 set once a frame is ready: 0x8001 for a queued frame, 0x8000 for the beacon (MODEL in `08`) |
+| 0x320 | SPR_TX_Serial_Control | written with bit 15 set once a frame is ready: 0x8001 for a queued frame, 0x8000 for the beacon (MODEL, b43-tools' TX engine) |
 | 0x321..0x327 | SPR_TX_PLCP_Sig0..1, `HT_Sig0..2`, `VHT_SigB0..1` | the frame's PLCP, copied to SHM by the PHY TX error handler (`07`) |
 
 ## Offset registers
@@ -48,7 +48,7 @@ ones confirmed by the ucode's behaviour or by the captures:
 `spr.inc` calls them SPR_BASE0..6, and the corerev 42 blobs write
 spr060..066 (for example `spr60 = 0x594` and `spr61 = 0x7D5` right after the
 stamp) and never touch spr0C0..0C5. The arch15 assembler encoded them as
-spr0C0+N, a bug fixed in `09`. Its warning about `off6` ("broken on certain
+spr0C0+N, a bug fixed in b43-tools `cf63d7c`. Its warning about `off6` ("broken on certain
 devices") does not apply to this core: D6220 uses it 66 times.
 
 ## Correlation with the MMIO traces

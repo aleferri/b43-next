@@ -22,7 +22,7 @@ big-endian 32-bit words, put together as `(word_B << 32) | word_A`, that is
 with the two halves swapped with respect to a 64-bit read
 (`b43-tools/disassembler/main.c`, fetch loop). The disassembler reads 8
 bytes per instruction in arch5 too: the instruction size is not new in
-corerev 42 (`04`).
+corerev 42.
 
 ## `d11ac1initvals42` / `d11ac1bsinitvals42`
 
