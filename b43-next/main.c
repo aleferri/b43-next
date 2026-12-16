@@ -5773,9 +5773,11 @@ static int b43_op_config(struct ieee80211_hw *hw, int radio_idx, u32 changed)
 		    (dev->scan_detuned ||
 		     !cfg80211_chandef_identical(&dev->tuned_chandef,
 						 &conf->chandef))) {
-			b43_switch_channel(dev, phy->channel);
 			dev->scan_detuned = true;
 			retune = false;
+			err = b43_switch_channel(dev, phy->channel);
+			if (err)
+				goto out_mac_enable;
 		} else if (dev->scan_detuned) {
 			dev->scan_detuned = false;
 			retune = true;
