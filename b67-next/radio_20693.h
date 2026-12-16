@@ -16,6 +16,12 @@ struct b67_wl;
 #define B67_RADIO_20693_CORE_STRIDE		0x200
 #define B67_RADIO_20693_PLLS			2
 
+/* Its revision and its ID */
+#define B67_RADIO_20693_REV			0x000
+#define  B67_RADIO_20693_REV_21			0x0021
+#define B67_RADIO_20693_ID			0x001
+#define  B67_RADIO_20693_ID_20693		0x03eb
+
 /* The offset of each PLL's block in turn */
 #define for_each_pll(co) \
 	for ((co) = 0; (co) < B67_RADIO_20693_PLLS * B67_RADIO_20693_CORE_STRIDE; \
