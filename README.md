@@ -112,9 +112,10 @@ each rate (`maxp2ga*`, `maxp5gb*`, and the rates' offsets, `*po` and
 `mcs*poexp`, those of 20 MHz in 40 and 80 and of 40 in 80 too), at 20, 40 and
 80 MHz: the board's limits alone, as wl has them under its locale ALL, the
 country's being Linux's regulatory limit. Without it (no NVRAM, no prefix,
-or no `sromrev` under it), or for values wl's
-model is not known for (a `maxp` of 128 or more, eLNA gains outside 2 to 4),
-b67 has the values of the board it was traced on, under that board's locale.
+or no `sromrev` under it), or for values wl's model is not known for (a
+`maxp` of 128 or more, eLNA gains outside 2 to 4), b67 has the values of the
+board it was traced on, under that board's locale. What is left is in
+[`docs/ax-retrace-todo.md`](docs/ax-retrace-todo.md).
 
 On OpenWrt, which has no udev, the `kmod-b43-next` package
 ([openwrt/openwrt#26717](https://github.com/openwrt/openwrt/pull/26717))
