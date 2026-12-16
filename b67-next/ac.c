@@ -173,8 +173,14 @@ static int b67_ac_up(struct b67_wl *wl)
 	if (err)
 		return err;
 	err = b67_lmac_up(wl, &wl->ac_dev->rings);
-	if (!err)
-		err = b67_phy_ac_init_chanspec(wl, wl->chanspec);
+	if (err)
+		goto fail;
+	/*
+	 * As b67_coreinit(). Without it the RF cores leave the receive state
+	 * at a table access after a tone.
+	 */
+	b67_ioctl_maskset(wl->core, ~0, B67_BCMA_IOCTL_MACPHYCLKEN);
+	err = b67_phy_ac_init_chanspec(wl, wl->chanspec);
 	if (err)
 		goto fail;
 	wl->ac.chanspec = wl->chanspec;
