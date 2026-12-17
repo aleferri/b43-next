@@ -725,6 +725,7 @@ int b67_ac_probe(struct bcmn_device *core, const struct b67_chip *chip)
 	hw->max_rate_tries = 7;
 	ieee80211_hw_set(hw, RX_INCLUDES_FCS);
 	ieee80211_hw_set(hw, SIGNAL_DBM);
+	ieee80211_hw_set(hw, MFP_CAPABLE);
 	wiphy_ext_feature_set(hw->wiphy,
 			      NL80211_EXT_FEATURE_CAN_REPLACE_PTK0);
 	SET_IEEE80211_DEV(hw, &core->dev);

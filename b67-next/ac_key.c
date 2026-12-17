@@ -78,7 +78,8 @@ int b67_ac_key_set(struct b67_wl *wl, const struct ieee80211_vif *vif,
 	if (pairwise)
 		b67_amt_write(wl, slot, sta->addr, B67_AMT_F_KEY);
 
-	key->flags |= IEEE80211_KEY_FLAG_GENERATE_IV;
+	key->flags |= IEEE80211_KEY_FLAG_GENERATE_IV |
+		      IEEE80211_KEY_FLAG_SW_MGMT_TX;
 	return 0;
 }
 
