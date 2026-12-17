@@ -11,15 +11,15 @@
  * 20 MHz, and the ups of traces/efw-sweep and efw-sweep-dfs20).
  *
  * The sequence is the firmware's, op for op, against its captures
- * (test/b67_phy_ac). Its phases are named after b43's AC-PHY rev 1, the
- * AX-PHY's in phy_ax.c and wl's of this family, where the capture's
- * accesses match them; "Inference" marks a name the capture alone does not
- * prove. A value is a constant where every chanspec has the same, the
- * bandwidth's (b67_phy_ac_bws[]) where each bandwidth has one, otherwise a
- * field of the chanspec's row; where the init has its own, it is
- * b67_phy_ac_sel()'s. The mask of a read-modify-write has the bits that some
- * capture changes; a rewrite is one that changes none anywhere. Where the
- * meaning of a register or a value is not known, it stays a number.
+ * (test/b67_phy_ac). Its phases are named after b43's AC-PHY rev 1 and the
+ * AX-PHY's in phy_ax.c, where the capture's accesses match them;
+ * "Inference" marks a name the capture alone does not prove. A value is a
+ * constant where every chanspec has the same, the bandwidth's
+ * (b67_phy_ac_bws[]) where each bandwidth has one, otherwise a field of the
+ * chanspec's row; where the init has its own, it is b67_phy_ac_sel()'s. The
+ * mask of a read-modify-write has the bits that some capture changes; a
+ * rewrite is one that changes none anywhere. Where the meaning of a register
+ * or a value is not known, it stays a number.
  *
  * The radio's own steps are radio_20693.c's; the calibration that follows,
  * with the MAC suspended, is phy_ac_cal.c's b67_phy_ac_calibrate().
