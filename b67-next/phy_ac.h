@@ -88,6 +88,9 @@
 #define B67_PHY_AC_ALL_CORES			0x4000	/* Of a write, for every core */
 #define B67_PHY_AC_CORES			4
 #define B67_PHY_AC_OFDM_RATES			8
+#define B67_PHY_AC_MCS				10	/* Of VHT, of one stream */
+#define B67_PHY_AC_BWS				3	/* 20, 40 and 80 MHz */
+#define B67_PHY_AC_CLASSES			8	/* Modulation and coding */
 
 /*
  * The 802.11 core rev 65's register of the PHY's clock on the MAC's side,
@@ -130,6 +133,8 @@ struct b67_phy_ac {
 	 * PHY TX control word 1 has it (b43's B43_TXH_AC_PHY1_TXPWR_OFFSET)
 	 */
 	u16 rate_po[B67_PHY_AC_OFDM_RATES];
+	/* And of each MCS, the same for any number of streams */
+	u16 mcs_po[B67_PHY_AC_BWS][B67_PHY_AC_MCS];
 };
 
 /*
