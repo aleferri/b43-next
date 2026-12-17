@@ -12,6 +12,7 @@
 
 #include <stdint.h>
 #include <endian.h>
+#include <string.h>
 
 typedef uint8_t  u8;
 typedef int8_t   s8;
@@ -37,6 +38,13 @@ typedef uint16_t __be16;
 	(((_reg) & (_mask)) >> __builtin_ctzll((unsigned long long)(_mask)))
 #define FIELD_PREP(_mask, _val) \
 	((((_val) << __builtin_ctzll((unsigned long long)(_mask))) & (_mask)))
+
+static inline int32_t sign_extend32(uint32_t value, int index)
+{
+	uint8_t shift = 31 - index;
+
+	return (int32_t)(value << shift) >> shift;
+}
 
 /* ARRAY_SIZE: bcma-next/sprom.c relies on the kernel-wide
  * definition. The compile-time-constant version below is sufficient
