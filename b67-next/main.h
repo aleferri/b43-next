@@ -34,6 +34,7 @@ void b67_shm_write16(struct b67_wl *wl, u16 routing, u16 offset, u16 value);
 void b67_tpl_write(struct b67_wl *wl, u16 offset, const u8 *buf,
 		   unsigned int len);
 void b67_amt_write(struct b67_wl *wl, u16 index, const u8 *addr, u16 flags);
+int b67_chandef_chanspec(const struct cfg80211_chan_def *def);
 
 void b67_update_basic_rates(struct b67_wl *wl,
 			    struct ieee80211_supported_band *sband, u32 brates);
@@ -45,6 +46,7 @@ unsigned int b67_tx_buffered_bc(struct b67_wl *wl, struct ieee80211_vif *vif);
 
 /* The 802.11ax cores */
 struct b67_wl;
+struct cfg80211_chan_def;
 struct bcmn_device;
 struct seq_file;
 

@@ -8,10 +8,10 @@
  * the temperature every tenth second, as the firmware.
  *
  * Frames go through ac_dma.c, at the legacy, HT and VHT rates of the 5 GHz
- * band on 20 MHz channels, to a station, an access point or a monitor
- * interface. Not seen by any capture: the core's wrapper bits, as b43's AC
- * core reset sets them, and the core's interrupt through the PCIe2 core of a
- * chip whose own CPU takes it otherwise.
+ * band on 20, 40 and 80 MHz channels, to a station, an access point or a
+ * monitor interface. Not seen by any capture: the core's wrapper bits, as
+ * b43's AC core reset sets them, and the core's interrupt through the PCIe2
+ * core of a chip whose own CPU takes it otherwise.
  */
 
 #include <linux/etherdevice.h>
@@ -402,8 +402,15 @@ static int b67_ac_set_chanspec(struct b67_wl *wl, u16 chanspec)
 	wl->chanspec = chanspec;
 	err = b67_phy_ac_switch_chanspec(wl, chanspec);
 	if (err == -EOPNOTSUPP) {
+		/* The PHY comes up only with its width in the I/O control */
+		b67_ioctl_maskset(wl->core, ~B67_BCMA_IOCTL_PHY_BW,
+				  b67_phy_ax_ioctl_bw(chanspec));
 		err = b67_phy_ac_init_chanspec(wl, chanspec);
+		b67_shm_write16(wl, B67_SHM_SHARED, B67_SHM_SH_CHAN, chanspec);
 		wl->ac_dev->cal_due = true;
+		/* The init clears the interrupt mask */
+		if (READ_ONCE(wl->ac_dev->irq_on))
+			b67_write32(wl, B67_MMIO_GEN_IRQ_MASK, B67_AC_IRQS);
 	}
 	if (!err) {
 		wl->ac.chanspec = chanspec;
@@ -500,10 +507,12 @@ static int b67_ac_config_chan(struct b67_wl *wl,
 	const bool tx_ok = !(def->chan->flags & (IEEE80211_CHAN_DISABLED |
 						 IEEE80211_CHAN_NO_IR |
 						 IEEE80211_CHAN_RADAR));
+	int chanspec = b67_chandef_chanspec(def);
 	struct b67_ac_dev *m = wl->ac_dev;
-	u16 chanspec = def->chan->hw_value;
 	int err = 0;
 
+	if (chanspec < 0)
+		return chanspec;
 	if (m->up && chanspec != wl->chanspec)
 		err = b67_ac_set_chanspec(wl, chanspec);
 	wl->chanspec = chanspec;
@@ -676,16 +685,28 @@ static void b67_ac_band_caps(struct ieee80211_supported_band *band)
 
 	ht->ht_supported = true;
 	ht->cap = IEEE80211_HT_CAP_LDPC_CODING |
+		  IEEE80211_HT_CAP_SUP_WIDTH_20_40 |
 		  WLAN_HT_CAP_SM_PS_DISABLED << IEEE80211_HT_CAP_SM_PS_SHIFT |
-		  IEEE80211_HT_CAP_SGI_20;
+		  IEEE80211_HT_CAP_SGI_20 | IEEE80211_HT_CAP_SGI_40;
 	memset(ht->mcs.rx_mask, 0xff, B67_PHY_AC_CORES);
 	ht->mcs.tx_params = IEEE80211_HT_MCS_TX_DEFINED;
 
 	vht->vht_supported = true;
-	vht->cap = IEEE80211_VHT_CAP_RXLDPC;
+	vht->cap = IEEE80211_VHT_CAP_RXLDPC | IEEE80211_VHT_CAP_SHORT_GI_80;
 	/* MCS 0 to 9 of streams 1 to 4; 3: none */
 	vht->vht_mcs.rx_mcs_map = cpu_to_le16(0xffaa);
 	vht->vht_mcs.tx_mcs_map = vht->vht_mcs.rx_mcs_map;
+}
+
+/* The wider channels: only those of 36 to 48, where they were tried */
+static u32 b67_ac_chan_flags(unsigned int chan)
+{
+	if (chan > 48)
+		return IEEE80211_CHAN_NO_HT40 | IEEE80211_CHAN_NO_80MHZ |
+		       IEEE80211_CHAN_NO_160MHZ;
+	return (chan == 36 || chan == 44 ? IEEE80211_CHAN_NO_HT40MINUS :
+					   IEEE80211_CHAN_NO_HT40PLUS) |
+	       IEEE80211_CHAN_NO_160MHZ;
 }
 
 /* The 20 MHz channels of b67_phy_ac_chans[] */
@@ -709,8 +730,7 @@ static int b67_ac_band(struct b67_wl *wl)
 							NL80211_BAND_5GHZ);
 		ch[n].hw_value = cs;
 		ch[n].max_power = B67_AC_POWER_MAX;
-		ch[n].flags = IEEE80211_CHAN_NO_HT40 | IEEE80211_CHAN_NO_80MHZ |
-			      IEEE80211_CHAN_NO_160MHZ;
+		ch[n].flags = b67_ac_chan_flags(cs & 0xff);
 		n++;
 	}
 	band->band = NL80211_BAND_5GHZ;
@@ -792,7 +812,7 @@ int b67_ac_probe(struct bcmn_device *core, const struct b67_chip *chip)
 	err = ieee80211_register_hw(hw);
 	if (err)
 		goto err_fw;
-	dev_info(&core->dev, "BCM4366c0, rev 65: 5 GHz, 20 MHz\n");
+	dev_info(&core->dev, "BCM4366c0, rev 65: 5 GHz\n");
 	return 0;
 
 err_fw:

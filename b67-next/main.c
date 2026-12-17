@@ -6619,7 +6619,7 @@ static int b67_power(struct b67_wl *wl, u16 chanspec)
  * centre channel, the bandwidth and the sideband, which is the index of the
  * primary 20 MHz in it
  */
-static int b67_chandef_chanspec(const struct cfg80211_chan_def *def)
+int b67_chandef_chanspec(const struct cfg80211_chan_def *def)
 {
 	u16 cs = def->chan->hw_value;
 	unsigned int bw;
