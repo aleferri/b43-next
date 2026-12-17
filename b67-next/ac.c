@@ -31,6 +31,8 @@
 #define B67_AC_WATCHDOG_MS	1000
 #define B67_AC_TEMP_TICKS	10
 #define B67_AC_POWER_MAX	17	/* dBm, not tested above */
+/* The firmware's. With 0 the microcode drops half of the frames as too old */
+#define B67_AC_AGING_THRSH	800
 #define B67_AC_PHY_TYPE		0x0b
 #define B67_AC_PHY_REV		33
 #define B67_AC_IRQS		(B67_AC_IRQ_DMA | B67_IRQ_TX_OK)
@@ -253,6 +255,8 @@ static int b67_ac_up(struct b67_wl *wl)
 		goto fail;
 	wl->ac.chanspec = wl->chanspec;
 	b67_phy_ac_set_power(wl, wl->hw->conf.power_level);
+	b67_shm_write16(wl, B67_SHM_SHARED, B67_SHM_SH_AGING_THRSH,
+			B67_AC_AGING_THRSH);
 	b67_lmac_enable(wl);
 	err = b67_ac_calibrate(wl);
 	if (!err)
