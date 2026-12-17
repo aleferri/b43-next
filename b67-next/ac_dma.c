@@ -53,6 +53,8 @@
 #define B67_AC_AQM1_LEN		0x00003FFF	/* The MPDU, without the FCS */
 #define B67_AC_AQM1_LONG	0x00080000	/* The TX header's long format */
 
+#define B67_AC_TXQS		(B67_AC_TX_GROUP + 1)
+
 #define B67_AC_RX_FIFOS		0x5	/* 0 and 2 */
 #define B67_AC_RX_BUF		4096
 #define B67_AC_RX_POSTED	128
@@ -144,7 +146,7 @@ struct b67_ac_dma {
 	dma_addr_t ring_dma[B67_AC_RINGS];
 	u32 ext;			/* The PCIe address extension */
 	spinlock_t lock;		/* The transmit queues and INDQSEL */
-	struct b67_ac_txq txq[B67_AC_TX_FIFOS];
+	struct b67_ac_txq txq[B67_AC_TXQS];
 	struct b67_ac_rxq rxq[B67_LMAC_RX_FIFOS_MAX];
 };
 
@@ -279,7 +281,7 @@ void b67_ac_dma_stop(struct b67_ac_dma *d)
 {
 	unsigned int f, i;
 
-	for (f = 0; f < B67_AC_TX_FIFOS; f++) {
+	for (f = 0; f < B67_AC_TXQS; f++) {
 		struct b67_ac_txq *q = &d->txq[f];
 
 		for (i = 0; i < B67_AC_DESCS; i++) {
@@ -379,9 +381,10 @@ static void b67_ac_tx_kick(struct b67_ac_dma *d, unsigned int fifo)
 						  head)));
 }
 
-int b67_ac_dma_tx(struct b67_ac_dma *d, struct sk_buff *skb)
+/* A frame, of the @group FIFO or of its access category's */
+int b67_ac_dma_tx(struct b67_ac_dma *d, struct sk_buff *skb, bool group)
 {
-	unsigned int fifo = b67_ac_fifo(skb);
+	unsigned int fifo = group ? B67_AC_TX_GROUP : b67_ac_fifo(skb);
 	struct b67_ac_txq *q = &d->txq[fifo];
 	unsigned int mpdu = skb->len;
 	unsigned int slot;
@@ -423,11 +426,22 @@ int b67_ac_dma_tx(struct b67_ac_dma *d, struct sk_buff *skb)
 		    map + B67_AC_TOE_LEN);
 	q->head = (slot + 1) % B67_AC_DESCS;
 	b67_ac_tx_kick(d, fifo);
-	if ((q->head + 1) % B67_AC_DESCS == q->tail)
+	if (!group && (q->head + 1) % B67_AC_DESCS == q->tail)
 		ieee80211_stop_queue(d->wl->hw, skb_get_queue_mapping(skb));
 out:
 	spin_unlock_bh(&d->lock);
 	return err;
+}
+
+bool b67_ac_dma_group_empty(struct b67_ac_dma *d)
+{
+	const struct b67_ac_txq *q = &d->txq[B67_AC_TX_GROUP];
+	bool empty;
+
+	spin_lock_bh(&d->lock);
+	empty = q->head == q->tail;
+	spin_unlock_bh(&d->lock);
+	return empty;
 }
 
 static void b67_ac_tx_done(struct b67_ac_dma *d, unsigned int fifo,
@@ -448,7 +462,8 @@ static void b67_ac_tx_done(struct b67_ac_dma *d, unsigned int fifo,
 		return;
 	}
 	q->skb[slot] = NULL;
-	wake = (q->head + 1) % B67_AC_DESCS == q->tail;
+	wake = fifo != B67_AC_TX_GROUP &&
+	       (q->head + 1) % B67_AC_DESCS == q->tail;
 	q->tail = (slot + 1) % B67_AC_DESCS;
 	spin_unlock_bh(&d->lock);
 
@@ -486,7 +501,7 @@ void b67_ac_dma_txstatus(struct b67_ac_dma *d)
 		for (i = 1; i < 8; i++)
 			w[i] = b67_read32(wl, B67_MMIO_XMITSTAT_0 + 4 * (i % 4));
 		fifo = (w[0] >> 16) & B67_AC_FID_FIFO;
-		if (fifo >= B67_AC_TX_FIFOS)
+		if (fifo >= B67_AC_TXQS)
 			continue;
 		b67_ac_tx_done(d, fifo,
 			       (w[0] >> (16 + B67_AC_FID_SLOT_SHIFT)) %

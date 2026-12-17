@@ -77,6 +77,13 @@ bool b67_ac_beacon_update(struct b67_wl *wl, struct ieee80211_vif *vif)
 	return true;
 }
 
+/* If the next beacon is a DTIM one, by the microcode's count */
+bool b67_ac_beacon_dtim_next(struct b67_wl *wl)
+{
+	return b67_shm_read16(wl, B67_SHM_SCRATCH, B67_SHM_SC_DTIMC) == 1 ||
+	       b67_shm_read16(wl, B67_SHM_SHARED, B67_SHM_SH_DTIMPER) == 1;
+}
+
 /* With a beacon in a template */
 void b67_ac_bss_start(struct b67_wl *wl, const struct ieee80211_bss_conf *conf)
 {

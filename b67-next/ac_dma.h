@@ -14,13 +14,16 @@ struct sk_buff;
 
 /* The FIFOs that frames go out of, by mac80211's queue: BK, BE, VI, VO */
 #define B67_AC_TX_FIFOS		4
+/* Then that of the group frames after a beacon */
+#define B67_AC_TX_GROUP		4
 
 struct b67_ac_dma *b67_ac_dma_alloc(struct b67_wl *wl);
 void b67_ac_dma_free(struct b67_ac_dma *d);
 int b67_ac_dma_start(struct b67_ac_dma *d, struct b67_lmac_rings *rings);
 void b67_ac_dma_post(struct b67_ac_dma *d);
 void b67_ac_dma_stop(struct b67_ac_dma *d);
-int b67_ac_dma_tx(struct b67_ac_dma *d, struct sk_buff *skb);
+int b67_ac_dma_tx(struct b67_ac_dma *d, struct sk_buff *skb, bool group);
+bool b67_ac_dma_group_empty(struct b67_ac_dma *d);
 void b67_ac_dma_txstatus(struct b67_ac_dma *d);
 void b67_ac_dma_rx(struct b67_ac_dma *d);
 bool b67_ac_dma_pending(struct b67_ac_dma *d);

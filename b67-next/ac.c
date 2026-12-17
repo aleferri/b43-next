@@ -38,7 +38,9 @@
 #define B67_AC_AGING_THRSH	800
 #define B67_AC_PHY_TYPE		0x0b
 #define B67_AC_PHY_REV		33
-#define B67_AC_IRQS		(B67_AC_IRQ_DMA | B67_IRQ_TX_OK)
+#define B67_AC_IRQS		(B67_AC_IRQ_DMA | B67_IRQ_TX_OK | \
+				 B67_IRQ_TBTT_INDI)
+#define B67_AC_GROUP_MAX	128	/* Frames waiting for a DTIM beacon */
 #define B67_AC_RX_FIFO_IRQS	0x5	/* FIFOs 0 and 2 */
 
 /* The device's state of ac.c: the DMA, the watchdog, the band */
@@ -52,6 +54,8 @@ struct b67_ac_dev {
 	struct ieee80211_vif *vif;	/* The station's or the AP's */
 	struct ieee80211_vif *ap;	/* With its beacon on */
 	struct wiphy_delayed_work beacon;
+	struct sk_buff_head group;	/* For after a DTIM beacon */
+	struct wiphy_work group_work;
 	u32 filter;		/* MACCTL's filter bits */
 	struct mutex service;	/* The rings, by the IRQ or the watchdog */
 	unsigned int irqs;	/* The IRQ thread's runs */
@@ -197,6 +201,8 @@ static irqreturn_t b67_ac_irq_thread(int irq, void *data)
 	if (reason & B67_IRQ_TX_OK)
 		b67_ac_dma_txstatus(m->dma);
 	mutex_unlock(&m->service);
+	if (reason & B67_IRQ_TBTT_INDI && !skb_queue_empty(&m->group))
+		wiphy_work_queue(wl->hw->wiphy, &m->group_work);
 	if (READ_ONCE(m->irq_on))
 		b67_write32(wl, B67_MMIO_GEN_IRQ_MASK, B67_AC_IRQS);
 	return IRQ_HANDLED;
@@ -300,6 +306,8 @@ static void b67_ac_down(struct b67_wl *wl)
 	wiphy_delayed_work_cancel(wl->hw->wiphy, &m->watchdog);
 	wiphy_delayed_work_cancel(wl->hw->wiphy, &m->beacon);
 	b67_ac_irq_off(wl);
+	wiphy_work_cancel(wl->hw->wiphy, &m->group_work);
+	ieee80211_purge_tx_queue(wl->hw, &m->group);
 	b67_lmac_stop(wl);
 	b67_ac_dma_stop(m->dma);
 	bcmn_core_disable(wl->core, 0);
@@ -354,6 +362,32 @@ static void b67_ac_beacon_work(struct wiphy *wiphy, struct wiphy_work *work)
 					 msecs_to_jiffies(B67_AC_BEACON_MS));
 }
 
+/*
+ * After a beacon. The microcode sends the frames of the group FIFO after the
+ * next beacon, DTIM or not. So they go there only when the next one is a DTIM
+ * beacon, and only when the FIFO is empty.
+ */
+static void b67_ac_group_work(struct wiphy *wiphy, struct wiphy_work *work)
+{
+	struct b67_ac_dev *m = container_of(work, struct b67_ac_dev,
+					    group_work);
+	struct ieee80211_hw *hw = wiphy_to_ieee80211_hw(wiphy);
+	struct ieee80211_hdr *hdr;
+	struct sk_buff *skb;
+
+	if (!m->up || !b67_ac_beacon_dtim_next(hw->priv) ||
+	    !b67_ac_dma_group_empty(m->dma))
+		return;
+	while ((skb = skb_dequeue(&m->group))) {
+		hdr = (void *)skb->data;
+		if (!skb_queue_empty(&m->group))
+			hdr->frame_control |=
+				cpu_to_le16(IEEE80211_FCTL_MOREDATA);
+		if (b67_ac_dma_tx(m->dma, skb, true))
+			ieee80211_free_txskb(hw, skb);
+	}
+}
+
 /* A chanspec change: a switch where the PHY has one, an init otherwise */
 static int b67_ac_set_chanspec(struct b67_wl *wl, u16 chanspec)
 {
@@ -390,8 +424,16 @@ static void b67_ac_op_tx(struct ieee80211_hw *hw,
 			 struct sk_buff *skb)
 {
 	struct b67_wl *wl = hw->priv;
+	struct b67_ac_dev *m = wl->ac_dev;
 
-	if (!wl->ac_dev->up || b67_ac_dma_tx(wl->ac_dev->dma, skb))
+	if (IEEE80211_SKB_CB(skb)->flags & IEEE80211_TX_CTL_SEND_AFTER_DTIM) {
+		if (skb_queue_len(&m->group) < B67_AC_GROUP_MAX)
+			skb_queue_tail(&m->group, skb);
+		else
+			ieee80211_free_txskb(hw, skb);
+		return;
+	}
+	if (!m->up || b67_ac_dma_tx(m->dma, skb, false))
 		ieee80211_free_txskb(hw, skb);
 }
 
@@ -492,6 +534,7 @@ static void b67_ac_ap_changed(struct b67_wl *wl, struct ieee80211_vif *vif,
 			b67_ac_bss_start(wl, conf);
 		} else {
 			b67_ac_bss_stop(wl);
+			ieee80211_purge_tx_queue(wl->hw, &m->group);
 		}
 	} else if (changed & BSS_CHANGED_BEACON) {
 		b67_ac_beacon_work(wl->hw->wiphy, &m->beacon.work);
@@ -641,6 +684,8 @@ int b67_ac_probe(struct bcmn_device *core, const struct b67_chip *chip)
 	}
 	wiphy_delayed_work_init(&wl->ac_dev->watchdog, b67_ac_watchdog);
 	wiphy_delayed_work_init(&wl->ac_dev->beacon, b67_ac_beacon_work);
+	skb_queue_head_init(&wl->ac_dev->group);
+	wiphy_work_init(&wl->ac_dev->group_work, b67_ac_group_work);
 	mutex_init(&wl->ac_dev->service);
 	err = b67_ac_of_addr(core, wl->addr);
 	if (err == -EPROBE_DEFER)
