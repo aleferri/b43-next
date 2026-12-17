@@ -2,11 +2,13 @@
 #ifndef B67_AC_DMA_H_
 #define B67_AC_DMA_H_
 
+#include <linux/ieee80211.h>
 #include <linux/types.h>
 
 struct b67_wl;
 struct b67_ac_dma;
 struct b67_lmac_rings;
+struct ieee80211_sta;
 struct sk_buff;
 
 /* GEN_IRQ_REASON's DMA interrupt: a FIFO's status at 0x20 + 8 * FIFO */
@@ -19,12 +21,18 @@ struct sk_buff;
 /* The rate blocks of a TX header */
 #define B67_AC_TX_RATES_MAX	4
 
+/* The driver's area of mac80211's station */
+struct b67_ac_sta {
+	u8 win[IEEE80211_NUM_TIDS];	/* Block ack window of a session, or 0 */
+};
+
 struct b67_ac_dma *b67_ac_dma_alloc(struct b67_wl *wl);
 void b67_ac_dma_free(struct b67_ac_dma *d);
 int b67_ac_dma_start(struct b67_ac_dma *d, struct b67_lmac_rings *rings);
 void b67_ac_dma_post(struct b67_ac_dma *d);
 void b67_ac_dma_stop(struct b67_ac_dma *d);
-int b67_ac_dma_tx(struct b67_ac_dma *d, struct sk_buff *skb, bool group);
+int b67_ac_dma_tx(struct b67_ac_dma *d, struct ieee80211_sta *sta,
+		  struct sk_buff *skb, bool group);
 bool b67_ac_dma_group_empty(struct b67_ac_dma *d);
 void b67_ac_dma_txstatus(struct b67_ac_dma *d);
 void b67_ac_dma_rx(struct b67_ac_dma *d);

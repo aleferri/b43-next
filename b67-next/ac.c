@@ -386,7 +386,7 @@ static void b67_ac_group_work(struct wiphy *wiphy, struct wiphy_work *work)
 		if (!skb_queue_empty(&m->group))
 			hdr->frame_control |=
 				cpu_to_le16(IEEE80211_FCTL_MOREDATA);
-		if (b67_ac_dma_tx(m->dma, skb, true))
+		if (b67_ac_dma_tx(m->dma, NULL, skb, true))
 			ieee80211_free_txskb(hw, skb);
 	}
 }
@@ -445,7 +445,7 @@ static void b67_ac_op_tx(struct ieee80211_hw *hw,
 			ieee80211_free_txskb(hw, skb);
 		return;
 	}
-	if (!m->up || b67_ac_dma_tx(m->dma, skb, false))
+	if (!m->up || b67_ac_dma_tx(m->dma, control->sta, skb, false))
 		ieee80211_free_txskb(hw, skb);
 }
 
@@ -577,11 +577,35 @@ static void b67_ac_ap_changed(struct b67_wl *wl, struct ieee80211_vif *vif,
 	}
 }
 
-/* No aggregation yet. mac80211 asks for it at an HT station and warns without */
+/*
+ * The microcode makes the A-MPDUs and the block acks by itself, so a session
+ * is only its window in the TX header. mac80211 sorts the received MPDUs.
+ */
 static int b67_ac_op_ampdu_action(struct ieee80211_hw *hw,
 				  struct ieee80211_vif *vif,
 				  struct ieee80211_ampdu_params *params)
 {
+	struct b67_ac_sta *s = (void *)params->sta->drv_priv;
+
+	switch (params->action) {
+	case IEEE80211_AMPDU_RX_START:
+	case IEEE80211_AMPDU_RX_STOP:
+		return 0;
+	case IEEE80211_AMPDU_TX_START:
+		return IEEE80211_AMPDU_TX_START_IMMEDIATE;
+	case IEEE80211_AMPDU_TX_OPERATIONAL:
+		WRITE_ONCE(s->win[params->tid], params->buf_size);
+		return 0;
+	case IEEE80211_AMPDU_TX_STOP_CONT:
+		WRITE_ONCE(s->win[params->tid], 0);
+		ieee80211_stop_tx_ba_cb_irqsafe(vif, params->sta->addr,
+						params->tid);
+		return 0;
+	case IEEE80211_AMPDU_TX_STOP_FLUSH:
+	case IEEE80211_AMPDU_TX_STOP_FLUSH_CONT:
+		WRITE_ONCE(s->win[params->tid], 0);
+		return 0;
+	}
 	return -EOPNOTSUPP;
 }
 
@@ -688,11 +712,14 @@ static void b67_ac_band_caps(struct ieee80211_supported_band *band)
 		  IEEE80211_HT_CAP_SUP_WIDTH_20_40 |
 		  WLAN_HT_CAP_SM_PS_DISABLED << IEEE80211_HT_CAP_SM_PS_SHIFT |
 		  IEEE80211_HT_CAP_SGI_20 | IEEE80211_HT_CAP_SGI_40;
+	ht->ampdu_factor = IEEE80211_HT_MAX_AMPDU_64K;
+	ht->ampdu_density = IEEE80211_HT_MPDU_DENSITY_8;
 	memset(ht->mcs.rx_mask, 0xff, B67_PHY_AC_CORES);
 	ht->mcs.tx_params = IEEE80211_HT_MCS_TX_DEFINED;
 
 	vht->vht_supported = true;
-	vht->cap = IEEE80211_VHT_CAP_RXLDPC | IEEE80211_VHT_CAP_SHORT_GI_80;
+	vht->cap = IEEE80211_VHT_CAP_RXLDPC | IEEE80211_VHT_CAP_SHORT_GI_80 |
+		   IEEE80211_VHT_CAP_MAX_A_MPDU_LENGTH_EXPONENT_MASK;
 	/* MCS 0 to 9 of streams 1 to 4; 3: none */
 	vht->vht_mcs.rx_mcs_map = cpu_to_le16(0xffaa);
 	vht->vht_mcs.tx_mcs_map = vht->vht_mcs.rx_mcs_map;
@@ -804,6 +831,9 @@ int b67_ac_probe(struct bcmn_device *core, const struct b67_chip *chip)
 	ieee80211_hw_set(hw, RX_INCLUDES_FCS);
 	ieee80211_hw_set(hw, SIGNAL_DBM);
 	ieee80211_hw_set(hw, MFP_CAPABLE);
+	ieee80211_hw_set(hw, AMPDU_AGGREGATION);
+	ieee80211_hw_set(hw, SUPPORTS_AMSDU_IN_AMPDU);
+	hw->sta_data_size = sizeof(struct b67_ac_sta);
 	wiphy_ext_feature_set(hw->wiphy,
 			      NL80211_EXT_FEATURE_CAN_REPLACE_PTK0);
 	SET_IEEE80211_DEV(hw, &core->dev);

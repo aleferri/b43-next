@@ -33,6 +33,8 @@
 #include "txrec.h"
 
 #define B67_AC_DESCS		256	/* 4 KiB, inside an 8 KiB boundary */
+/* Of a FIFO's frames from mac80211 in flight: a block ack window */
+#define B67_AC_TX_INFLIGHT	64
 #define B67_AC_RING_BYTES	(B67_AC_DESCS * sizeof(struct b67_dmadesc64))
 #define B67_AC_RINGS		(2 * B67_LMAC_TX_FIFOS_MAX + \
 				 B67_LMAC_RX_FIFOS_MAX)
@@ -50,6 +52,7 @@
 
 /* An AQM descriptor: the transmit descriptor's address, low 16 bits */
 #define B67_AC_AQM0_SOFPTR	0x0000FFFF
+#define B67_AC_AQM0_EPOCH	BIT(16)		/* See b67_ac_tx_epoch() */
 #define B67_AC_AQM0_NUMD	GENMASK(23, 20)	/* Transmit descriptors */
 #define B67_AC_AQM0_FIFO	GENMASK(27, 24)
 #define B67_AC_AQM1_LEN		0x00003FFF	/* The MPDU, without the FCS */
@@ -94,10 +97,14 @@
 #define B67_AC_FID_FIFO		0x007F
 #define B67_AC_FID_SLOT_SHIFT	7
 
+/* A TX status: two packages of four words, as rev 130's (b67_txs_read()) */
 #define B67_AC_TXS_VALID	0x00000001
+#define B67_AC_TXS_MPDUS	GENMASK(14, 8)
 #define B67_AC_TXS_ACKED	0x00008000
+#define B67_AC_TXS_SSN		GENMASK(11, 0)	/* Of word 1 */
 
 /* MAC control, low and high */
+#define B67_AC_TXC_AMPDU	0x0040	/* An MPDU of a block ack session */
 #define B67_AC_TXC_IACK		0x0080	/* An ACK expected */
 #define B67_AC_TXC_UNK_200	0x0200	/* In the firmware's management frames */
 #define B67_AC_TXC_STMSDU	0x4000	/* An MSDU's first */
@@ -152,9 +159,36 @@ struct b67_ac_txh {
 	__le16 tx_status;
 	u8 cipher;			/* In bits 7:4, as in a key word */
 	u8 key;				/* Its entry */
-	u8 cache[22];
+	u8 mpdu_max;			/* MPDUs of an A-MPDU, at the first rate */
+	u8 mpdu_max_fb;			/* and at the others */
+	__le16 ampdu_dur;		/* Its longest time, and the MPDU density */
+	u8 ba_win;			/* The block ack window less one */
+	u8 ampdu_len;			/* Its longest, log2 of the bytes */
+	u8 unk_1c[16];
 	struct b67_ac_rate_block rate[B67_AC_TX_RATES_MAX];
 } __packed;
+
+/*
+ * The limits of an A-MPDU that the chip's own firmware has: 48 MPDUs, 5408 us.
+ * The layout is b43's of the AC cores.
+ */
+#define B67_AC_AMPDU_MPDUS	48
+#define B67_AC_AMPDU_DUR	GENMASK(15, 4)	/* In 16 us */
+#define  B67_AC_AMPDU_DUR_MAX	0x152
+#define B67_AC_AMPDU_DENSITY	GENMASK(3, 0)	/* Code of 802.11 */
+
+/*
+ * What the last MPDU of a FIFO had, for the next one's epoch: the microcode
+ * makes an A-MPDU only of MPDUs in a row with the same epoch
+ */
+struct b67_ac_run {
+	bool ampdu;
+	bool epoch;
+	u8 addr[ETH_ALEN];
+	u8 tid;
+	u16 seq;
+	struct ieee80211_tx_rate rate;
+};
 
 static_assert(sizeof(struct b67_ac_txh) == B67_AC_TXH_LEN);
 
@@ -163,6 +197,7 @@ struct b67_ac_txq {
 	dma_addr_t map[B67_AC_DESCS];
 	unsigned int head;		/* The next slot to post */
 	unsigned int tail;		/* The oldest without its TX status */
+	struct b67_ac_run run;
 };
 
 struct b67_ac_rxq {
@@ -589,8 +624,56 @@ static void b67_ac_tx_duration(struct b67_wl *wl, struct sk_buff *skb)
 	hdr->duration_id = cpu_to_le16(B67_AC_SIFS + le16_to_cpu(us));
 }
 
-static void b67_ac_txh_fill(struct b67_ac_dma *d, struct sk_buff *skb,
-			    u16 frame_id)
+/* Of an MPDU in a block ack session with the window @win */
+static void b67_ac_txh_ampdu(struct b67_ac_txh *h,
+			     const struct ieee80211_sta *sta, u8 win)
+{
+	const struct ieee80211_sta_vht_cap *vht = &sta->deflink.vht_cap;
+	const struct ieee80211_sta_ht_cap *ht = &sta->deflink.ht_cap;
+	unsigned int factor = ht->ampdu_factor;
+
+	if (vht->vht_supported)
+		factor = (vht->cap &
+			  IEEE80211_VHT_CAP_MAX_A_MPDU_LENGTH_EXPONENT_MASK) >>
+			 IEEE80211_VHT_CAP_MAX_A_MPDU_LENGTH_EXPONENT_SHIFT;
+	h->mac_ctl_lo |= cpu_to_le16(B67_AC_TXC_AMPDU);
+	h->mac_ctl_hi &= cpu_to_le16(~B67_AC_TXC_SVHT);
+	h->mpdu_max = min(win, B67_AC_AMPDU_MPDUS);
+	h->mpdu_max_fb = h->mpdu_max;
+	h->ampdu_dur = cpu_to_le16(FIELD_PREP(B67_AC_AMPDU_DUR,
+					      B67_AC_AMPDU_DUR_MAX) |
+				   FIELD_PREP(B67_AC_AMPDU_DENSITY,
+					      ht->ampdu_density));
+	h->ba_win = win - 1;
+	h->ampdu_len = IEEE80211_HT_MAX_AMPDU_FACTOR + factor;
+}
+
+/* Another epoch where the MPDU cannot be in an A-MPDU with the one before it */
+static bool b67_ac_tx_epoch(struct b67_ac_run *run, struct sk_buff *skb,
+			    bool ampdu)
+{
+	const struct ieee80211_tx_info *info = IEEE80211_SKB_CB(skb);
+	const struct ieee80211_tx_rate *rate = &info->control.rates[0];
+	struct ieee80211_hdr *hdr = (void *)skb->data;
+	const u16 seq = IEEE80211_SEQ_TO_SN(le16_to_cpu(hdr->seq_ctrl));
+	const u8 tid = ampdu ? ieee80211_get_tid(hdr) : 0;
+
+	if (!ampdu || !run->ampdu || tid != run->tid ||
+	    seq != ieee80211_sn_inc(run->seq) ||
+	    !ether_addr_equal(hdr->addr1, run->addr) ||
+	    rate->idx != run->rate.idx || rate->flags != run->rate.flags)
+		run->epoch = !run->epoch;
+	run->ampdu = ampdu;
+	run->tid = tid;
+	run->seq = seq;
+	run->rate = *rate;
+	ether_addr_copy(run->addr, hdr->addr1);
+	return run->epoch;
+}
+
+static void b67_ac_txh_fill(struct b67_ac_dma *d,
+			    const struct ieee80211_sta *sta,
+			    struct sk_buff *skb, u16 frame_id, u8 win)
 {
 	struct ieee80211_tx_info *info = IEEE80211_SKB_CB(skb);
 	struct ieee80211_hdr *hdr = (void *)skb->data;
@@ -618,11 +701,20 @@ static void b67_ac_txh_fill(struct b67_ac_dma *d, struct sk_buff *skb,
 		h->cipher = B67_KEYW_ALGO_CCMP << 4;
 		h->key = key->hw_key_idx;
 	}
+	if (!ieee80211_is_ctl(hdr->frame_control))
+		h->seq = hdr->seq_ctrl;
 	b67_ac_txh_rates(d->wl, h, info, mpdu + FCS_LEN);
+	if (win)
+		b67_ac_txh_ampdu(h, sta, win);
 
 	toe = skb_push(skb, B67_AC_TOE_LEN);
 	memset(toe, 0, B67_AC_TOE_LEN);
 	toe[0] = B67_AC_TOE_PASS;
+}
+
+static unsigned int b67_ac_txq_len(const struct b67_ac_txq *q)
+{
+	return (q->head - q->tail) % B67_AC_DESCS;
 }
 
 /* The engines of @fifo to its queue's head, through INDQSEL */
@@ -640,19 +732,31 @@ static void b67_ac_tx_kick(struct b67_ac_dma *d, unsigned int fifo)
 }
 
 /* A frame, of the @group FIFO or of its access category's */
-int b67_ac_dma_tx(struct b67_ac_dma *d, struct sk_buff *skb, bool group)
+/* A frame, of the @group FIFO or of its access category's, to @sta or not */
+int b67_ac_dma_tx(struct b67_ac_dma *d, struct ieee80211_sta *sta,
+		  struct sk_buff *skb, bool group)
 {
+	struct ieee80211_tx_info *info = IEEE80211_SKB_CB(skb);
 	unsigned int fifo = group ? B67_AC_TX_GROUP : b67_ac_fifo(skb);
 	struct b67_ac_txq *q = &d->txq[fifo];
 	unsigned int mpdu = skb->len;
 	unsigned int slot;
 	dma_addr_t map;
+	bool epoch;
+	u8 win = 0;
 	u64 data;
 	int err = 0;
 
 	/* An injected frame can ask for any */
-	if (!b67_ac_tx_rate_ok(&IEEE80211_SKB_CB(skb)->control.rates[0]))
+	if (!b67_ac_tx_rate_ok(&info->control.rates[0]))
 		return -EINVAL;
+	if (info->flags & IEEE80211_TX_CTL_AMPDU && sta) {
+		const struct b67_ac_sta *s = (const void *)sta->drv_priv;
+
+		win = READ_ONCE(s->win[ieee80211_get_tid((void *)skb->data)]);
+	}
+	if (!win)
+		info->flags &= ~IEEE80211_TX_CTL_AMPDU;
 	if (skb_headroom(skb) < B67_AC_TOE_LEN + B67_AC_TXH_LEN &&
 	    pskb_expand_head(skb, B67_AC_TOE_LEN + B67_AC_TXH_LEN, 0,
 			     GFP_ATOMIC))
@@ -664,7 +768,8 @@ int b67_ac_dma_tx(struct b67_ac_dma *d, struct sk_buff *skb, bool group)
 		err = -ENOSPC;
 		goto out;
 	}
-	b67_ac_txh_fill(d, skb, slot << B67_AC_FID_SLOT_SHIFT | fifo);
+	epoch = b67_ac_tx_epoch(&q->run, skb, win);
+	b67_ac_txh_fill(d, sta, skb, slot << B67_AC_FID_SLOT_SHIFT | fifo, win);
 	map = dma_map_single(d->dev, skb->data, skb->len, DMA_TO_DEVICE);
 	if (dma_mapping_error(d->dev, map)) {
 		skb_pull(skb, B67_AC_TOE_LEN + B67_AC_TXH_LEN);
@@ -680,6 +785,7 @@ int b67_ac_dma_tx(struct b67_ac_dma *d, struct sk_buff *skb, bool group)
 	b67_ac_desc(d, &d->ring[B67_AC_RING_AQM(fifo)][slot], slot,
 		    B67_DMA64_DCTL0_FRAMESTART | B67_DMA64_DCTL0_FRAMEEND |
 		    B67_DMA64_DCTL0_IRQ | B67_AC_DCTL0_CORE |
+		    (epoch ? B67_AC_AQM0_EPOCH : 0) |
 		    FIELD_PREP(B67_AC_AQM0_FIFO, fifo) |
 		    FIELD_PREP(B67_AC_AQM0_NUMD, 1) |
 		    (lower_32_bits(data) & B67_AC_AQM0_SOFPTR),
@@ -687,7 +793,7 @@ int b67_ac_dma_tx(struct b67_ac_dma *d, struct sk_buff *skb, bool group)
 		    map + B67_AC_TOE_LEN);
 	q->head = (slot + 1) % B67_AC_DESCS;
 	b67_ac_tx_kick(d, fifo);
-	if (!group && (q->head + 1) % B67_AC_DESCS == q->tail)
+	if (!group && b67_ac_txq_len(q) >= B67_AC_TX_INFLIGHT)
 		ieee80211_stop_queue(d->wl->hw, skb_get_queue_mapping(skb));
 out:
 	spin_unlock_bh(&d->lock);
@@ -705,6 +811,11 @@ bool b67_ac_dma_group_empty(struct b67_ac_dma *d)
 	return empty;
 }
 
+static unsigned int b67_ac_txs_tries(const u32 *w, unsigned int rate)
+{
+	return w[2 + rate / 2] >> 16 * (rate % 2) & 0xff;
+}
+
 /*
  * The tries at each rate block, a byte each in words 2 and 3. Of a frame with
  * one block the second count is not of tries (b67_txs_read()).
@@ -715,45 +826,145 @@ static void b67_ac_tx_tries(struct ieee80211_tx_info *info, const u32 *w)
 	unsigned int i;
 
 	for (i = 0; i < B67_AC_TX_RATES_MAX && rates[i].idx >= 0; i++)
-		rates[i].count = w[2 + i / 2] >> 16 * (i % 2) & 0xff;
+		rates[i].count = b67_ac_txs_tries(w, i);
 	rates[0].count = max_t(u8, rates[0].count, 1);
 	for (; i < IEEE80211_TX_MAX_RATES; i++)
 		rates[i].idx = -1;
 }
 
-static void b67_ac_tx_done(struct b67_ac_dma *d, unsigned int fifo,
-			   unsigned int slot, const u32 *w)
+/* Of them those acknowledged, of an A-MPDU */
+static unsigned int b67_ac_txs_acked(const u32 *w, unsigned int rate)
 {
-	struct b67_ac_txq *q = &d->txq[fifo];
-	struct ieee80211_tx_info *info;
-	struct sk_buff *skb;
-	bool wake;
+	return w[2 + rate / 2] >> (16 * (rate % 2) + 8) & 0xff;
+}
 
-	spin_lock_bh(&d->lock);
-	skb = q->skb[slot];
-	if (!skb) {
-		spin_unlock_bh(&d->lock);
-		dev_warn_ratelimited(&d->wl->core->dev,
-				     "TX status of an empty slot: FIFO %u slot %u\n",
-				     fifo, slot);
-		return;
+/*
+ * The MPDUs sent and acknowledged at each rate of an A-MPDU to the rate
+ * control: mac80211's status of a frame has them of one rate
+ */
+static void b67_ac_tx_ampdu_rates(struct b67_wl *wl, struct ieee80211_sta *sta,
+				  struct sk_buff *skb, const u32 *w)
+{
+	const struct ieee80211_tx_info *info = IEEE80211_SKB_CB(skb);
+	struct ieee80211_tx_info rc = {};
+	unsigned int i;
+
+	for (i = 0; i < B67_AC_TX_RATES_MAX &&
+	     info->control.rates[i].idx >= 0; i++) {
+		if (!b67_ac_txs_tries(w, i))
+			continue;
+		rc.flags = IEEE80211_TX_CTL_AMPDU | IEEE80211_TX_STAT_AMPDU;
+		rc.band = info->band;
+		rc.status.rates[0] = info->control.rates[i];
+		rc.status.rates[0].count = 1;
+		rc.status.rates[1].idx = -1;
+		rc.status.ampdu_len = b67_ac_txs_tries(w, i);
+		rc.status.ampdu_ack_len = b67_ac_txs_acked(w, i);
+		ieee80211_tx_rate_update(wl->hw, sta, &rc);
 	}
-	q->skb[slot] = NULL;
-	wake = fifo != B67_AC_TX_GROUP &&
-	       (q->head + 1) % B67_AC_DESCS == q->tail;
-	q->tail = (slot + 1) % B67_AC_DESCS;
-	spin_unlock_bh(&d->lock);
+}
 
-	dma_unmap_single(d->dev, q->map[slot], skb->len, DMA_TO_DEVICE);
-	skb_pull(skb, B67_AC_TOE_LEN + B67_AC_TXH_LEN);
-	info = IEEE80211_SKB_CB(skb);
+/*
+ * An MPDU of a status: by its bit in the block ack's bitmap, words 5 and 6,
+ * from the sequence number in word 1 on
+ */
+static bool b67_ac_txs_mpdu_acked(const u32 *w, struct sk_buff *skb)
+{
+	const struct ieee80211_hdr *hdr = (const void *)skb->data;
+	const u64 bitmap = w[5] | (u64)w[6] << 32;
+	u16 ofs = ieee80211_sn_sub(IEEE80211_SEQ_TO_SN(le16_to_cpu(hdr->seq_ctrl)),
+				   FIELD_GET(B67_AC_TXS_SSN, w[1]));
+
+	return w[0] & B67_AC_TXS_ACKED && ofs < 64 && bitmap & BIT_ULL(ofs);
+}
+
+/*
+ * The frames of an A-MPDU. After the last one that is lost mac80211 sends a
+ * block ack request, so that the station does not wait for it.
+ */
+static void b67_ac_tx_ampdu_report(struct sk_buff_head *done, const u32 *w)
+{
+	struct ieee80211_tx_info *info, *lost = NULL;
+	struct sk_buff *skb;
+
+	skb_queue_walk(done, skb) {
+		info = IEEE80211_SKB_CB(skb);
+		ieee80211_tx_info_clear_status(info);
+		if (b67_ac_txs_mpdu_acked(w, skb))
+			info->flags |= IEEE80211_TX_STAT_ACK;
+		else
+			lost = info;
+	}
+	if (lost)
+		lost->flags |= IEEE80211_TX_STAT_AMPDU_NO_BACK;
+}
+
+static void b67_ac_tx_report(struct sk_buff *skb, const u32 *w)
+{
+	struct ieee80211_tx_info *info = IEEE80211_SKB_CB(skb);
+
 	ieee80211_tx_info_clear_status(info);
 	if (info->flags & IEEE80211_TX_CTL_NO_ACK)
 		info->flags |= IEEE80211_TX_STAT_NOACK_TRANSMITTED;
 	else if (w[0] & B67_AC_TXS_ACKED)
 		info->flags |= IEEE80211_TX_STAT_ACK;
 	b67_ac_tx_tries(info, w);
-	ieee80211_tx_status_ni(d->wl->hw, skb);
+}
+
+/*
+ * The frames of a TX status: of an A-MPDU @n in a row from @slot on, else
+ * one. The FIFO's tail moves past those that are done.
+ */
+static void b67_ac_tx_done(struct b67_ac_dma *d, unsigned int fifo,
+			   unsigned int slot, unsigned int n, const u32 *w)
+{
+	struct b67_ac_txq *q = &d->txq[fifo];
+	struct ieee80211_sta *sta = NULL;
+	struct ieee80211_tx_info *info;
+	struct sk_buff_head done;
+	struct sk_buff *skb;
+	bool wake, ampdu;
+
+	__skb_queue_head_init(&done);
+	spin_lock_bh(&d->lock);
+	wake = fifo != B67_AC_TX_GROUP &&
+	       b67_ac_txq_len(q) >= B67_AC_TX_INFLIGHT;
+	for (; n && q->skb[slot]; n--) {
+		skb = q->skb[slot];
+		q->skb[slot] = NULL;
+		dma_unmap_single(d->dev, q->map[slot], skb->len,
+				 DMA_TO_DEVICE);
+		skb_pull(skb, B67_AC_TOE_LEN + B67_AC_TXH_LEN);
+		__skb_queue_tail(&done, skb);
+		slot = (slot + 1) % B67_AC_DESCS;
+	}
+	while (q->tail != q->head && !q->skb[q->tail])
+		q->tail = (q->tail + 1) % B67_AC_DESCS;
+	wake &= b67_ac_txq_len(q) < B67_AC_TX_INFLIGHT;
+	spin_unlock_bh(&d->lock);
+
+	skb = skb_peek(&done);
+	if (!skb) {
+		dev_warn_ratelimited(&d->wl->core->dev,
+				     "TX status of an empty slot: FIFO %u slot %u\n",
+				     fifo, slot);
+		return;
+	}
+	info = IEEE80211_SKB_CB(skb);
+	ampdu = info->flags & IEEE80211_TX_CTL_AMPDU;
+	rcu_read_lock();
+	if (ampdu) {
+		sta = ieee80211_find_sta(info->control.vif,
+					 ((struct ieee80211_hdr *)skb->data)->addr1);
+		if (sta)
+			b67_ac_tx_ampdu_rates(d->wl, sta, skb, w);
+		b67_ac_tx_ampdu_report(&done, w);
+	} else {
+		b67_ac_tx_report(skb, w);
+	}
+	while ((skb = __skb_dequeue(&done)))
+		ieee80211_tx_status_ni(d->wl->hw, skb);
+	rcu_read_unlock();
 	if (wake)
 		ieee80211_wake_queue(d->wl->hw,
 				     B67_AC_TX_FIFOS - 1 - fifo);
@@ -781,7 +992,8 @@ void b67_ac_dma_txstatus(struct b67_ac_dma *d)
 			continue;
 		b67_ac_tx_done(d, fifo,
 			       (w[0] >> (16 + B67_AC_FID_SLOT_SHIFT)) %
-			       B67_AC_DESCS, w);
+			       B67_AC_DESCS,
+			       max(FIELD_GET(B67_AC_TXS_MPDUS, w[0]), 1), w);
 	}
 }
 
