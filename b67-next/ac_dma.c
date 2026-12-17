@@ -1,0 +1,620 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+/*
+ * The frames of the BCM4366c0 (802.11 core rev 65), as its own firmware
+ * moves them on b43-tools' dongle emulation (dongled.py --host, d11dma65.py):
+ * docs/b67-4366c0.md, "Frames".
+ *
+ * A frame out takes a descriptor of its FIFO's transmit ring, for its buffer
+ * (the 4-byte offload header, the 128-byte TX header, the MPDU), and one of
+ * the FIFO's AQM ring that names that descriptor, the MPDU's length and the
+ * TX header. Its TX status comes in XMITSTAT, two packages of four words,
+ * with the frame ID of its TX header: the descriptor's index above bit 7,
+ * the FIFO under it, as the firmware numbers them.
+ *
+ * A frame in fills one buffer of FIFO 0 (data) or FIFO 2 (management), the
+ * firmware's classification: 48 bytes of RX header, the PLCP's 6 bytes, the
+ * MPDU and its FCS. The firmware splits FIFO 0's buffers between its own
+ * memory and the host's; here they are whole, in the host's.
+ */
+
+#include <linux/bitfield.h>
+#include <linux/dma-mapping.h>
+#include <linux/etherdevice.h>
+#include <linux/slab.h>
+#include <linux/unaligned.h>
+#include <net/mac80211.h>
+
+#include "ac_dma.h"
+#include "b67.h"
+#include "dma.h"
+#include "lmac.h"
+#include "rx.h"
+
+#define B67_AC_DESCS		256	/* 4 KiB, inside an 8 KiB boundary */
+#define B67_AC_RING_BYTES	(B67_AC_DESCS * sizeof(struct b67_dmadesc64))
+#define B67_AC_RINGS		(2 * B67_LMAC_TX_FIFOS_MAX + \
+				 B67_LMAC_RX_FIFOS_MAX)
+#define B67_AC_RING_AQM(fifo)	(B67_LMAC_TX_FIFOS_MAX + (fifo))
+#define B67_AC_RING_RX(fifo)	(2 * B67_LMAC_TX_FIFOS_MAX + (fifo))
+
+/* The low bits of a descriptor's address in status 0 (RX) */
+#define B67_AC_RXSTAT_CD	0x00001FFF
+
+/*
+ * Descriptor control bits 17 and 18, which the firmware sets in both the
+ * transmit and the AQM descriptor of every frame; their meaning is not known
+ */
+#define B67_AC_DCTL0_CORE	0x00060000
+
+/* An AQM descriptor: the transmit descriptor's address, low 16 bits */
+#define B67_AC_AQM0_SOFPTR	0x0000FFFF
+#define B67_AC_AQM0_NUMD	GENMASK(23, 20)	/* Transmit descriptors */
+#define B67_AC_AQM0_FIFO	GENMASK(27, 24)
+#define B67_AC_AQM1_LEN		0x00003FFF	/* The MPDU, without the FCS */
+#define B67_AC_AQM1_LONG	0x00080000	/* The TX header's long format */
+
+#define B67_AC_RX_FIFOS		0x5	/* 0 and 2 */
+#define B67_AC_RX_BUF		4096
+#define B67_AC_RX_POSTED	128
+#define B67_AC_RXHDR_LEN	48
+#define B67_AC_PLCP_LEN		6
+#define B67_AC_RXH_PHY0		4
+#define B67_AC_RXH_RSSI		10	/* A byte a core, in dBm */
+#define B67_AC_RXH_STATUS1	16
+#define B67_AC_RXH_STATUS2	18
+#define B67_AC_RXH_CHAN		22
+#define B67_AC_RX_CORES		4
+#define  B67_AC_RXS1_FCSERR	0x0001
+#define  B67_AC_RXS2_PHY_VALID	0x0100
+#define  B67_AC_PHY0_FTYPE	0x0003
+#define   B67_AC_FTYPE_OFDM	1
+#define   B67_AC_FTYPE_HT	2
+#define   B67_AC_FTYPE_VHT	3
+
+#define B67_AC_TOE_LEN		4
+#define B67_AC_TXH_LEN		124
+#define B67_AC_TOE_PASS		0x02
+#define B67_AC_FID_FIFO		0x007F
+#define B67_AC_FID_SLOT_SHIFT	7
+
+#define B67_AC_TXS_VALID	0x00000001
+#define B67_AC_TXS_ACKED	0x00008000
+
+/* MAC control, low and high */
+#define B67_AC_TXC_IACK		0x0080	/* An ACK expected */
+#define B67_AC_TXC_UNK_200	0x0200	/* In the firmware's management frames */
+#define B67_AC_TXC_STMSDU	0x4000	/* An MSDU's first */
+#define B67_AC_TXC_FIX_RATE	0x0002
+
+/* The firmware's rate block for a legacy rate at 20 MHz on its 4 cores */
+#define B67_AC_PHY0_LEGACY	0x03C5	/* OFDM, not sounding, cores 0-3 */
+#define B67_AC_PHY1_20		0x0060
+#define B67_AC_FBW_INFO		0x0003
+#define B67_AC_RTS_CTS		0x0020
+
+struct b67_ac_rate_block {
+	__le16 phy_ctl[3];
+	u8 plcp[B67_AC_PLCP_LEN];
+	__le16 fbw_info;
+	__le16 tx_rate;			/* In 500 kb/s */
+	__le16 rts_cts_ctl;
+	__le16 bfm0;
+} __packed;
+
+/*
+ * The long TX header the firmware writes after the offload header: the
+ * frame's fields, 24 bytes that are 0 in management frames (the cache
+ * info, as rev 40's), then four rate blocks
+ */
+struct b67_ac_txh {
+	__le16 tso_info;
+	__le16 mac_ctl_lo;
+	__le16 mac_ctl_hi;
+	__le16 chanspec;
+	u8 iv_offset;
+	u8 pkt_cache_len;
+	__le16 frame_len;		/* With the FCS */
+	__le16 frame_id;
+	__le16 seq;
+	__le16 tstamp;
+	__le16 tx_status;
+	u8 cache[24];
+	struct b67_ac_rate_block rate[4];
+} __packed;
+
+static_assert(sizeof(struct b67_ac_txh) == B67_AC_TXH_LEN);
+
+struct b67_ac_txq {
+	struct sk_buff *skb[B67_AC_DESCS];
+	dma_addr_t map[B67_AC_DESCS];
+	unsigned int head;		/* The next slot to post */
+	unsigned int tail;		/* The oldest without its TX status */
+};
+
+struct b67_ac_rxq {
+	struct sk_buff *skb[B67_AC_DESCS];
+	dma_addr_t map[B67_AC_DESCS];
+	unsigned int next;		/* The next slot the engine fills */
+};
+
+struct b67_ac_dma {
+	struct b67_wl *wl;
+	struct device *dev;
+	struct b67_dmadesc64 *ring[B67_AC_RINGS];
+	dma_addr_t ring_dma[B67_AC_RINGS];
+	u32 ext;			/* The PCIe address extension */
+	spinlock_t lock;		/* The transmit queues and INDQSEL */
+	struct b67_ac_txq txq[B67_AC_TX_FIFOS];
+	struct b67_ac_rxq rxq[B67_LMAC_RX_FIFOS_MAX];
+};
+
+static u64 b67_ac_bus(struct b67_ac_dma *d, dma_addr_t a)
+{
+	return a | (u64)d->ext << 32;
+}
+
+static u64 b67_ac_desc_bus(struct b67_ac_dma *d, unsigned int ring,
+			   unsigned int i)
+{
+	return b67_ac_bus(d, d->ring_dma[ring] +
+			  i * sizeof(struct b67_dmadesc64));
+}
+
+static void b67_ac_desc(struct b67_ac_dma *d, struct b67_dmadesc64 *desc,
+			unsigned int i, u32 ctl0, u32 ctl1, dma_addr_t buf)
+{
+	u64 bus = b67_ac_bus(d, buf);
+
+	if (i == B67_AC_DESCS - 1)
+		ctl0 |= B67_DMA64_DCTL0_DTABLEEND;
+	desc->address_low = cpu_to_le32(lower_32_bits(bus));
+	desc->address_high = cpu_to_le32(upper_32_bits(bus));
+	desc->control1 = cpu_to_le32(ctl1);
+	dma_wmb();
+	desc->control0 = cpu_to_le32(ctl0);
+}
+
+static int b67_ac_rx_post(struct b67_ac_dma *d, unsigned int fifo,
+			  unsigned int i, struct sk_buff *skb)
+{
+	struct b67_ac_rxq *q = &d->rxq[fifo];
+	dma_addr_t map;
+
+	map = dma_map_single(d->dev, skb->data, B67_AC_RX_BUF, DMA_FROM_DEVICE);
+	if (dma_mapping_error(d->dev, map))
+		return -ENOMEM;
+	q->skb[i] = skb;
+	q->map[i] = map;
+	b67_ac_desc(d, &d->ring[B67_AC_RING_RX(fifo)][i], i, 0, B67_AC_RX_BUF,
+		    map);
+	return 0;
+}
+
+static int b67_ac_rx_refill(struct b67_ac_dma *d, unsigned int fifo,
+			    unsigned int i)
+{
+	struct sk_buff *skb = dev_alloc_skb(B67_AC_RX_BUF);
+
+	if (!skb)
+		return -ENOMEM;
+	if (b67_ac_rx_post(d, fifo, i, skb)) {
+		dev_kfree_skb_any(skb);
+		return -ENOMEM;
+	}
+	return 0;
+}
+
+struct b67_ac_dma *b67_ac_dma_alloc(struct b67_wl *wl)
+{
+	struct b67_ac_dma *d;
+
+	d = kzalloc(sizeof(*d), GFP_KERNEL);
+	if (!d)
+		return NULL;
+	d->wl = wl;
+	d->dev = wl->core->dma_dev;
+	d->ext = bcmn_core_dma_translation(wl->core);
+	spin_lock_init(&d->lock);
+	return d;
+}
+
+void b67_ac_dma_free(struct b67_ac_dma *d)
+{
+	kfree(d);
+}
+
+static void b67_ac_rings_free(struct b67_ac_dma *d)
+{
+	unsigned int i;
+
+	for (i = 0; i < B67_AC_RINGS; i++) {
+		if (d->ring[i])
+			dma_free_coherent(d->dev, B67_AC_RING_BYTES, d->ring[i],
+					  d->ring_dma[i]);
+		d->ring[i] = NULL;
+	}
+}
+
+/*
+ * Every engine's ring, empty, and the receive FIFOs' buffers posted: their
+ * addresses for b67_lmac_up(), which programs the engines
+ */
+int b67_ac_dma_start(struct b67_ac_dma *d, struct b67_lmac_rings *rings)
+{
+	unsigned int i, f;
+	int err;
+
+	for (i = 0; i < B67_AC_RINGS; i++) {
+		d->ring[i] = dma_alloc_coherent(d->dev, B67_AC_RING_BYTES,
+						&d->ring_dma[i], GFP_KERNEL);
+		if (!d->ring[i]) {
+			b67_ac_rings_free(d);
+			return -ENOMEM;
+		}
+	}
+	memset(d->txq, 0, sizeof(d->txq));
+	memset(d->rxq, 0, sizeof(d->rxq));
+	for (i = 0; i < B67_LMAC_TX_FIFOS_MAX; i++) {
+		rings->tx[i] = b67_ac_desc_bus(d, i, 0);
+		rings->aqm[i] = b67_ac_desc_bus(d, B67_AC_RING_AQM(i), 0);
+	}
+	for (f = 0; f < B67_LMAC_RX_FIFOS_MAX; f++) {
+		unsigned int n = B67_AC_RX_FIFOS & BIT(f) ? B67_AC_RX_POSTED : 0;
+
+		for (i = 0; i < n; i++) {
+			err = b67_ac_rx_refill(d, f, i);
+			if (err) {
+				b67_ac_dma_stop(d);
+				return err;
+			}
+		}
+		rings->rx[f] = b67_ac_desc_bus(d, B67_AC_RING_RX(f), 0);
+		rings->rx_last[f] = b67_ac_desc_bus(d, B67_AC_RING_RX(f), n);
+	}
+	return 0;
+}
+
+/* After b67_lmac_stop(): the engines stopped, the buffers given back */
+void b67_ac_dma_stop(struct b67_ac_dma *d)
+{
+	unsigned int f, i;
+
+	for (f = 0; f < B67_AC_TX_FIFOS; f++) {
+		struct b67_ac_txq *q = &d->txq[f];
+
+		for (i = 0; i < B67_AC_DESCS; i++) {
+			if (!q->skb[i])
+				continue;
+			dma_unmap_single(d->dev, q->map[i], q->skb[i]->len,
+					 DMA_TO_DEVICE);
+			ieee80211_free_txskb(d->wl->hw, q->skb[i]);
+			q->skb[i] = NULL;
+		}
+	}
+	for (f = 0; f < B67_LMAC_RX_FIFOS_MAX; f++) {
+		struct b67_ac_rxq *q = &d->rxq[f];
+
+		for (i = 0; i < B67_AC_DESCS; i++) {
+			if (!q->skb[i])
+				continue;
+			dma_unmap_single(d->dev, q->map[i], B67_AC_RX_BUF,
+					 DMA_FROM_DEVICE);
+			dev_kfree_skb_any(q->skb[i]);
+			q->skb[i] = NULL;
+		}
+	}
+	b67_ac_rings_free(d);
+}
+
+/* OFDM's L-SIG: the rate's code, the length with the FCS, as b43 */
+static void b67_ac_lsig(u8 *plcp, u16 rate500k, u16 octets)
+{
+	static const u8 code[] = {
+		[12] = 0xB, [18] = 0xF, [24] = 0xA, [36] = 0xE,
+		[48] = 0x9, [72] = 0xD, [96] = 0x8, [108] = 0xC,
+	};
+	u32 v = (rate500k < ARRAY_SIZE(code) ? code[rate500k] : 0xB) |
+		(octets & 0x0FFF) << 5;
+
+	memset(plcp, 0, B67_AC_PLCP_LEN);
+	put_unaligned_le24(v, plcp);
+}
+
+/* mac80211's queue to the FIFO: VO, VI, BE, BK are FIFOs 3 to 0 */
+static unsigned int b67_ac_fifo(struct sk_buff *skb)
+{
+	return B67_AC_TX_FIFOS - 1 -
+	       min_t(u16, skb_get_queue_mapping(skb), B67_AC_TX_FIFOS - 1);
+}
+
+static void b67_ac_txh_fill(struct b67_ac_dma *d, struct sk_buff *skb,
+			    u16 frame_id)
+{
+	struct ieee80211_tx_info *info = IEEE80211_SKB_CB(skb);
+	struct ieee80211_hdr *hdr = (void *)skb->data;
+	struct ieee80211_rate *rate = ieee80211_get_tx_rate(d->wl->hw, info);
+	unsigned int mpdu = skb->len;
+	struct b67_ac_txh *h;
+	u16 macl = B67_AC_TXC_STMSDU;
+	u16 r500k = rate ? rate->bitrate / 5 : 12;
+	u8 *toe;
+
+	if (!(info->flags & IEEE80211_TX_CTL_NO_ACK))
+		macl |= B67_AC_TXC_IACK;
+	if (ieee80211_is_mgmt(hdr->frame_control))
+		macl |= B67_AC_TXC_UNK_200;
+
+	h = skb_push(skb, sizeof(*h));
+	memset(h, 0, sizeof(*h));
+	h->mac_ctl_lo = cpu_to_le16(macl);
+	h->mac_ctl_hi = cpu_to_le16(B67_AC_TXC_FIX_RATE);
+	h->chanspec = cpu_to_le16(d->wl->chanspec);
+	h->iv_offset = ieee80211_hdrlen(hdr->frame_control);
+	h->frame_len = cpu_to_le16(mpdu + FCS_LEN);
+	h->frame_id = cpu_to_le16(frame_id);
+	h->rate[0].phy_ctl[0] = cpu_to_le16(B67_AC_PHY0_LEGACY);
+	h->rate[0].phy_ctl[1] = cpu_to_le16(B67_AC_PHY1_20);
+	b67_ac_lsig(h->rate[0].plcp, r500k, mpdu + FCS_LEN);
+	h->rate[0].fbw_info = cpu_to_le16(B67_AC_FBW_INFO);
+	h->rate[0].tx_rate = cpu_to_le16(r500k);
+	h->rate[0].rts_cts_ctl = cpu_to_le16(B67_AC_RTS_CTS);
+
+	toe = skb_push(skb, B67_AC_TOE_LEN);
+	memset(toe, 0, B67_AC_TOE_LEN);
+	toe[0] = B67_AC_TOE_PASS;
+}
+
+/* The engines of @fifo to its queue's head, through INDQSEL */
+static void b67_ac_tx_kick(struct b67_ac_dma *d, unsigned int fifo)
+{
+	struct b67_wl *wl = d->wl;
+	unsigned int head = d->txq[fifo].head;
+
+	b67_write32(wl, B67_MMIO_INDQSEL, fifo);
+	b67_write32(wl, B67_MMIO_XMT + B67_DMA64_TXINDEX,
+		    lower_32_bits(b67_ac_desc_bus(d, fifo, head)));
+	b67_write32(wl, B67_MMIO_AQM + B67_DMA64_TXINDEX,
+		    lower_32_bits(b67_ac_desc_bus(d, B67_AC_RING_AQM(fifo),
+						  head)));
+}
+
+int b67_ac_dma_tx(struct b67_ac_dma *d, struct sk_buff *skb)
+{
+	unsigned int fifo = b67_ac_fifo(skb);
+	struct b67_ac_txq *q = &d->txq[fifo];
+	unsigned int mpdu = skb->len;
+	unsigned int slot;
+	dma_addr_t map;
+	u64 data;
+	int err = 0;
+
+	if (skb_headroom(skb) < B67_AC_TOE_LEN + B67_AC_TXH_LEN &&
+	    pskb_expand_head(skb, B67_AC_TOE_LEN + B67_AC_TXH_LEN, 0,
+			     GFP_ATOMIC))
+		return -ENOMEM;
+
+	spin_lock_bh(&d->lock);
+	slot = q->head;
+	if ((slot + 1) % B67_AC_DESCS == q->tail) {
+		err = -ENOSPC;
+		goto out;
+	}
+	b67_ac_txh_fill(d, skb, slot << B67_AC_FID_SLOT_SHIFT | fifo);
+	map = dma_map_single(d->dev, skb->data, skb->len, DMA_TO_DEVICE);
+	if (dma_mapping_error(d->dev, map)) {
+		skb_pull(skb, B67_AC_TOE_LEN + B67_AC_TXH_LEN);
+		err = -ENOMEM;
+		goto out;
+	}
+	q->skb[slot] = skb;
+	q->map[slot] = map;
+	data = b67_ac_desc_bus(d, fifo, slot);
+	b67_ac_desc(d, &d->ring[fifo][slot], slot,
+		    B67_DMA64_DCTL0_FRAMESTART | B67_DMA64_DCTL0_FRAMEEND |
+		    B67_AC_DCTL0_CORE, skb->len, map);
+	b67_ac_desc(d, &d->ring[B67_AC_RING_AQM(fifo)][slot], slot,
+		    B67_DMA64_DCTL0_FRAMESTART | B67_DMA64_DCTL0_FRAMEEND |
+		    B67_DMA64_DCTL0_IRQ | B67_AC_DCTL0_CORE |
+		    FIELD_PREP(B67_AC_AQM0_FIFO, fifo) |
+		    FIELD_PREP(B67_AC_AQM0_NUMD, 1) |
+		    (lower_32_bits(data) & B67_AC_AQM0_SOFPTR),
+		    B67_AC_AQM1_LONG | (mpdu & B67_AC_AQM1_LEN),
+		    map + B67_AC_TOE_LEN);
+	q->head = (slot + 1) % B67_AC_DESCS;
+	b67_ac_tx_kick(d, fifo);
+	if ((q->head + 1) % B67_AC_DESCS == q->tail)
+		ieee80211_stop_queue(d->wl->hw, skb_get_queue_mapping(skb));
+out:
+	spin_unlock_bh(&d->lock);
+	return err;
+}
+
+static void b67_ac_tx_done(struct b67_ac_dma *d, unsigned int fifo,
+			   unsigned int slot, const u32 *w)
+{
+	struct b67_ac_txq *q = &d->txq[fifo];
+	struct ieee80211_tx_info *info;
+	struct sk_buff *skb;
+	bool wake;
+
+	spin_lock_bh(&d->lock);
+	skb = q->skb[slot];
+	if (!skb) {
+		spin_unlock_bh(&d->lock);
+		dev_warn_ratelimited(&d->wl->core->dev,
+				     "TX status of an empty slot: FIFO %u slot %u\n",
+				     fifo, slot);
+		return;
+	}
+	q->skb[slot] = NULL;
+	wake = (q->head + 1) % B67_AC_DESCS == q->tail;
+	q->tail = (slot + 1) % B67_AC_DESCS;
+	spin_unlock_bh(&d->lock);
+
+	dma_unmap_single(d->dev, q->map[slot], skb->len, DMA_TO_DEVICE);
+	skb_pull(skb, B67_AC_TOE_LEN + B67_AC_TXH_LEN);
+	info = IEEE80211_SKB_CB(skb);
+	ieee80211_tx_info_clear_status(info);
+	if (info->flags & IEEE80211_TX_CTL_NO_ACK)
+		info->flags |= IEEE80211_TX_STAT_NOACK_TRANSMITTED;
+	else if (w[0] & B67_AC_TXS_ACKED)
+		info->flags |= IEEE80211_TX_STAT_ACK;
+	info->status.rates[0].count = max_t(u32, w[2] & 0xff, 1);
+	info->status.rates[1].idx = -1;
+	ieee80211_tx_status_ni(d->wl->hw, skb);
+	if (wake)
+		ieee80211_wake_queue(d->wl->hw,
+				     B67_AC_TX_FIFOS - 1 - fifo);
+}
+
+/*
+ * The TX statuses waiting: each two passes over XMITSTAT_0..3, the first
+ * word's bit 0 saying one is there, as rev 42's (b43-next's
+ * b43_txstatus_read_ac()) and as efw-full's 36 have them
+ */
+void b67_ac_dma_txstatus(struct b67_ac_dma *d)
+{
+	struct b67_wl *wl = d->wl;
+	unsigned int i, fifo;
+	u32 w[8];
+
+	for (;;) {
+		w[0] = b67_read32(wl, B67_MMIO_XMITSTAT_0);
+		if (!(w[0] & B67_AC_TXS_VALID))
+			return;
+		for (i = 1; i < 8; i++)
+			w[i] = b67_read32(wl, B67_MMIO_XMITSTAT_0 + 4 * (i % 4));
+		fifo = (w[0] >> 16) & B67_AC_FID_FIFO;
+		if (fifo >= B67_AC_TX_FIFOS)
+			continue;
+		b67_ac_tx_done(d, fifo,
+			       (w[0] >> (16 + B67_AC_FID_SLOT_SHIFT)) %
+			       B67_AC_DESCS, w);
+	}
+}
+
+/* The rate of a frame from its PLCP, by the format PHY status 0 names */
+static void b67_ac_rx_rate(const u8 *plcp, u16 phy0,
+			   struct ieee80211_rx_status *rs)
+{
+	static const s8 legacy[16] = {
+		[0xB] = 0, [0xF] = 1, [0xA] = 2, [0xE] = 3,
+		[0x9] = 4, [0xD] = 5, [0x8] = 6, [0xC] = 7,
+	};
+	u32 a1, a2;
+
+	switch (phy0 & B67_AC_PHY0_FTYPE) {
+	case B67_AC_FTYPE_HT:
+		rs->encoding = RX_ENC_HT;
+		rs->rate_idx = plcp[0] & 0x7f;
+		if (plcp[0] & 0x80)
+			rs->bw = RATE_INFO_BW_40;
+		if (plcp[3] & 0x80)
+			rs->enc_flags |= RX_ENC_FLAG_SHORT_GI;
+		break;
+	case B67_AC_FTYPE_VHT:
+		a1 = get_unaligned_le24(plcp);
+		a2 = get_unaligned_le24(plcp + 3);
+		rs->encoding = RX_ENC_VHT;
+		rs->rate_idx = min_t(u8, (a2 >> 4) & 0xf, 9);
+		rs->nss = ((a1 >> 10) & 0x7) + 1;
+		if ((a1 & 0x3) == 1)
+			rs->bw = RATE_INFO_BW_40;
+		else if ((a1 & 0x3) == 2)
+			rs->bw = RATE_INFO_BW_80;
+		if (a2 & 0x1)
+			rs->enc_flags |= RX_ENC_FLAG_SHORT_GI;
+		break;
+	default:
+		rs->rate_idx = legacy[plcp[0] & 0xf];
+		break;
+	}
+}
+
+/*
+ * The strongest core's RSSI, 2 dB under it: the firmware reports -42 dBm of
+ * a frame whose strongest core's byte says -40, whichever core it is
+ */
+static s8 b67_ac_rx_rssi(const u8 *h)
+{
+	s8 best = S8_MIN;
+	unsigned int c;
+
+	for (c = 0; c < B67_AC_RX_CORES; c++)
+		best = max_t(s8, best, (s8)h[B67_AC_RXH_RSSI + c]);
+	return best - 2;
+}
+
+static void b67_ac_rx_frame(struct b67_ac_dma *d, struct sk_buff *skb)
+{
+	struct b67_wl *wl = d->wl;
+	struct ieee80211_rx_status *rs = IEEE80211_SKB_RXCB(skb);
+	const u8 *h = skb->data;
+	u16 len = get_unaligned_le16(h);
+	u16 phy0 = get_unaligned_le16(h + B67_AC_RXH_PHY0);
+	u16 s1 = get_unaligned_le16(h + B67_AC_RXH_STATUS1);
+	u16 s2 = get_unaligned_le16(h + B67_AC_RXH_STATUS2);
+
+	if (len < B67_AC_PLCP_LEN + 10 + FCS_LEN ||
+	    B67_AC_RXHDR_LEN + len > B67_AC_RX_BUF) {
+		dev_kfree_skb_any(skb);
+		return;
+	}
+	memset(rs, 0, sizeof(*rs));
+	rs->band = NL80211_BAND_5GHZ;
+	rs->freq = ieee80211_channel_to_frequency(wl->chanspec & 0xff,
+						  NL80211_BAND_5GHZ);
+	if (s2 & B67_AC_RXS2_PHY_VALID)
+		rs->signal = b67_ac_rx_rssi(h);
+	else
+		rs->flag |= RX_FLAG_NO_SIGNAL_VAL;
+	if (s1 & B67_AC_RXS1_FCSERR)
+		rs->flag |= RX_FLAG_FAILED_FCS_CRC;
+	b67_ac_rx_rate(h + B67_AC_RXHDR_LEN, phy0, rs);
+	skb_put(skb, B67_AC_RXHDR_LEN + len);
+	skb_pull(skb, B67_AC_RXHDR_LEN + B67_AC_PLCP_LEN);
+	ieee80211_rx_ni(wl->hw, skb);
+}
+
+/*
+ * Each receive FIFO's frames up to its current descriptor; B67_AC_RX_POSTED
+ * buffers stay posted from the next one on, a frame dropped when no new
+ * buffer takes its place
+ */
+void b67_ac_dma_rx(struct b67_ac_dma *d)
+{
+	struct b67_wl *wl = d->wl;
+	unsigned int f, cur, n;
+	u16 rcv;
+
+	for (f = 0; f < B67_LMAC_RX_FIFOS_MAX; f++) {
+		struct b67_ac_rxq *q = &d->rxq[f];
+		u32 base = lower_32_bits(b67_ac_desc_bus(d, B67_AC_RING_RX(f), 0));
+
+		if (!(B67_AC_RX_FIFOS & BIT(f)))
+			continue;
+		rcv = B67_MMIO_RCV(f);
+		cur = ((b67_read32(wl, rcv + B67_DMA64_RXSTATUS) - base) &
+		       B67_AC_RXSTAT_CD) / sizeof(struct b67_dmadesc64);
+		for (n = 0; q->next != cur && n < B67_AC_DESCS; n++) {
+			unsigned int i = q->next;
+			unsigned int j = (i + B67_AC_RX_POSTED) % B67_AC_DESCS;
+			struct sk_buff *skb = q->skb[i];
+
+			dma_unmap_single(d->dev, q->map[i], B67_AC_RX_BUF,
+					 DMA_FROM_DEVICE);
+			q->skb[i] = NULL;
+			q->next = (i + 1) % B67_AC_DESCS;
+			if (!b67_ac_rx_refill(d, f, j))
+				b67_ac_rx_frame(d, skb);
+			else if (b67_ac_rx_post(d, f, j, skb))
+				dev_kfree_skb_any(skb);
+		}
+		if (n)
+			b67_write32(wl, rcv + B67_DMA64_RXINDEX,
+				    lower_32_bits(b67_ac_desc_bus(d,
+					B67_AC_RING_RX(f),
+					(q->next + B67_AC_RX_POSTED) %
+					B67_AC_DESCS)));
+	}
+}

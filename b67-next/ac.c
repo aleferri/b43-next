@@ -6,19 +6,20 @@
  * enable, the temperature, the calibration with the MAC suspended; then a
  * watchdog that reads the temperature every tenth second, as the firmware.
  *
- * Without frames: the RX status header and the TX descriptor of rev 65 are
- * not known (docs/b67-4366c0.md), so the rings stay empty, mac80211 gets a
- * monitor interface and every frame it hands over is dropped. Not seen by
- * any capture: the core's wrapper bits, as b43's AC core reset sets them,
- * and the rings in host memory.
+ * Frames go through ac_dma.c, at the legacy OFDM rates of the 5 GHz band
+ * on 20 MHz channels, to a station or a monitor interface. Not seen by any
+ * capture: the core's wrapper bits, as b43's AC core reset sets them, and
+ * the core's interrupt through the PCIe2 core of a chip whose own CPU
+ * takes it otherwise.
  */
 
-#include <linux/dma-mapping.h>
 #include <linux/etherdevice.h>
+#include <linux/interrupt.h>
 #include <linux/slab.h>
 #include <net/mac80211.h>
 
 #include "ac.h"
+#include "ac_dma.h"
 #include "b67.h"
 #include "lmac.h"
 #include "main.h"
@@ -26,23 +27,24 @@
 #include "radio_20693.h"
 #include "tables_phy_ac.h"
 
-#define B67_AC_RING_SIZE	4096	/* 256 DMA64 descriptors */
-#define B67_AC_RINGS		(2 * B67_LMAC_TX_FIFOS_MAX + \
-				 B67_LMAC_RX_FIFOS_MAX)
 #define B67_AC_WATCHDOG_MS	1000
 #define B67_AC_TEMP_TICKS	10
 #define B67_AC_PHY_TYPE		0x0b
 #define B67_AC_PHY_REV		33
+#define B67_AC_IRQS		(B67_AC_IRQ_DMA | B67_IRQ_TX_OK)
+#define B67_AC_RX_FIFO_IRQS	0x5	/* FIFOs 0 and 2 */
 
-/* The device's state of ac.c: the rings, the watchdog, the band */
+/* The device's state of ac.c: the DMA, the watchdog, the band */
 struct b67_ac_dev {
-	void *ring[B67_AC_RINGS];
-	dma_addr_t ring_dma[B67_AC_RINGS];
+	struct b67_ac_dma *dma;
 	struct b67_lmac_rings rings;
 	struct wiphy_delayed_work watchdog;
 	unsigned int ticks;
 	u32 temp[4];		/* b67_phy_ac_tempsense()'s, the last */
 	struct ieee80211_supported_band band;
+	struct ieee80211_vif *vif;	/* The station's */
+	u32 filter;		/* MACCTL's filter bits */
+	bool irq_on;
 	bool up;
 };
 
@@ -55,53 +57,6 @@ static struct ieee80211_rate b67_ac_rates[] = {
 static bool b67_ac_20mhz(u16 chanspec)
 {
 	return (chanspec & 0x3800) == 0x1000;
-}
-
-/* The bus address of @dma as the core reaches it */
-static u64 b67_ac_bus_addr(struct b67_wl *wl, dma_addr_t dma)
-{
-	return dma | (u64)bcmn_core_dma_translation(wl->core) << 32;
-}
-
-static void b67_ac_rings_free(struct b67_wl *wl)
-{
-	struct b67_ac_dev *m = wl->ac_dev;
-	unsigned int i;
-
-	for (i = 0; i < B67_AC_RINGS; i++) {
-		if (m->ring[i])
-			dma_free_coherent(wl->core->dma_dev, B67_AC_RING_SIZE,
-					  m->ring[i], m->ring_dma[i]);
-		m->ring[i] = NULL;
-	}
-}
-
-/* Empty rings: no descriptor posted, each receive ring's last at its base */
-static int b67_ac_rings_alloc(struct b67_wl *wl)
-{
-	struct b67_ac_dev *m = wl->ac_dev;
-	unsigned int i;
-
-	for (i = 0; i < B67_AC_RINGS; i++) {
-		m->ring[i] = dma_alloc_coherent(wl->core->dma_dev,
-						B67_AC_RING_SIZE,
-						&m->ring_dma[i], GFP_KERNEL);
-		if (!m->ring[i]) {
-			b67_ac_rings_free(wl);
-			return -ENOMEM;
-		}
-	}
-	for (i = 0; i < B67_LMAC_TX_FIFOS_MAX; i++) {
-		m->rings.tx[i] = b67_ac_bus_addr(wl, m->ring_dma[i]);
-		m->rings.aqm[i] = b67_ac_bus_addr(wl,
-				m->ring_dma[B67_LMAC_TX_FIFOS_MAX + i]);
-	}
-	for (i = 0; i < B67_LMAC_RX_FIFOS_MAX; i++) {
-		m->rings.rx[i] = b67_ac_bus_addr(wl,
-				m->ring_dma[2 * B67_LMAC_TX_FIFOS_MAX + i]);
-		m->rings.rx_last[i] = m->rings.rx[i];
-	}
-	return 0;
 }
 
 /* The core out of reset with the PHY's clock, as b43's AC core reset */
@@ -176,16 +131,93 @@ static int b67_ac_calibrate(struct b67_wl *wl)
 	return err;
 }
 
+static irqreturn_t b67_ac_irq(int irq, void *data)
+{
+	struct b67_wl *wl = data;
+
+	if (!READ_ONCE(wl->ac_dev->irq_on) ||
+	    !(b67_read32(wl, B67_MMIO_GEN_IRQ_REASON) & B67_AC_IRQS))
+		return IRQ_NONE;
+	b67_write32(wl, B67_MMIO_GEN_IRQ_MASK, 0);
+	return IRQ_WAKE_THREAD;
+}
+
+/*
+ * As the firmware: GEN_IRQ_REASON, then the receive FIFOs' DMA statuses
+ * that DMAINT stands for, each acknowledged, then their frames; TXS, the TX
+ * statuses
+ */
+static irqreturn_t b67_ac_irq_thread(int irq, void *data)
+{
+	struct b67_wl *wl = data;
+	struct b67_ac_dev *m = wl->ac_dev;
+	unsigned int f;
+	u32 reason, st;
+
+	reason = b67_read32(wl, B67_MMIO_GEN_IRQ_REASON) & B67_AC_IRQS;
+	if (reason & B67_AC_IRQ_DMA) {
+		for (f = 0; f < B67_LMAC_RX_FIFOS_MAX; f++) {
+			if (!(B67_AC_RX_FIFO_IRQS & BIT(f)))
+				continue;
+			st = b67_read32(wl, B67_MMIO_DMA0_REASON + 8 * f);
+			if (st)
+				b67_write32(wl, B67_MMIO_DMA0_REASON + 8 * f, st);
+		}
+	}
+	b67_write32(wl, B67_MMIO_GEN_IRQ_REASON, reason);
+	if (reason & B67_AC_IRQ_DMA)
+		b67_ac_dma_rx(m->dma);
+	if (reason & B67_IRQ_TX_OK)
+		b67_ac_dma_txstatus(m->dma);
+	if (READ_ONCE(m->irq_on))
+		b67_write32(wl, B67_MMIO_GEN_IRQ_MASK, B67_AC_IRQS);
+	return IRQ_HANDLED;
+}
+
+static int b67_ac_irq_on(struct b67_wl *wl)
+{
+	struct bcmn_device *core = wl->core;
+	int err;
+
+	err = request_threaded_irq(core->irq, b67_ac_irq, b67_ac_irq_thread,
+				   IRQF_SHARED, KBUILD_MODNAME, wl);
+	if (err)
+		return err;
+	err = bcmn_host_pci_irq_ctl(core->bus, core, true);
+	if (err) {
+		free_irq(core->irq, wl);
+		return err;
+	}
+	WRITE_ONCE(wl->ac_dev->irq_on, true);
+	b67_write32(wl, B67_MMIO_GEN_IRQ_MASK, B67_AC_IRQS);
+	return 0;
+}
+
+static void b67_ac_irq_off(struct b67_wl *wl)
+{
+	WRITE_ONCE(wl->ac_dev->irq_on, false);
+	b67_write32(wl, B67_MMIO_GEN_IRQ_MASK, 0);
+	bcmn_host_pci_irq_ctl(wl->core->bus, wl->core, false);
+	free_irq(wl->core->irq, wl);
+}
+
+static void b67_ac_filter_write(struct b67_wl *wl)
+{
+	b67_maskset32(wl, B67_MMIO_MACCTL, ~B67_MACCTL_FILTER,
+		      wl->ac_dev->filter);
+}
+
 static int b67_ac_up(struct b67_wl *wl)
 {
+	struct b67_ac_dev *m = wl->ac_dev;
 	int err;
 
 	err = b67_ac_core_up(wl);
 	if (!err)
-		err = b67_ac_rings_alloc(wl);
+		err = b67_ac_dma_start(m->dma, &m->rings);
 	if (err)
 		return err;
-	err = b67_lmac_up(wl, &wl->ac_dev->rings);
+	err = b67_lmac_up(wl, &m->rings);
 	if (err)
 		goto fail;
 	wl->ac.ucode_patch = b67_shm_read16(wl, B67_SHM_SHARED,
@@ -201,22 +233,25 @@ static int b67_ac_up(struct b67_wl *wl)
 	wl->ac.chanspec = wl->chanspec;
 	b67_lmac_enable(wl);
 	err = b67_ac_calibrate(wl);
+	if (!err)
+		err = b67_ac_irq_on(wl);
 	if (err)
 		goto fail;
-	wl->ac_dev->up = true;
-	wl->ac_dev->ticks = 0;
-	wiphy_delayed_work_queue(wl->hw->wiphy, &wl->ac_dev->watchdog,
+	b67_ac_filter_write(wl);
+	m->up = true;
+	m->ticks = 0;
+	wiphy_delayed_work_queue(wl->hw->wiphy, &m->watchdog,
 				 msecs_to_jiffies(B67_AC_WATCHDOG_MS));
 	dev_info(&wl->core->dev, "up on chanspec 0x%04x, microcode %u.%u, temperature sums %u %u %u %u\n",
 		 wl->chanspec,
 		 b67_shm_read16(wl, B67_SHM_SHARED, B67_SHM_SH_UCODEREV),
-		 wl->ac.ucode_patch, wl->ac_dev->temp[0], wl->ac_dev->temp[1],
-		 wl->ac_dev->temp[2], wl->ac_dev->temp[3]);
+		 wl->ac.ucode_patch, m->temp[0], m->temp[1],
+		 m->temp[2], m->temp[3]);
 	return 0;
 
 fail:
 	b67_lmac_stop(wl);
-	b67_ac_rings_free(wl);
+	b67_ac_dma_stop(m->dma);
 	bcmn_core_disable(wl->core, 0);
 	wl->state = 0;
 	return err;
@@ -224,14 +259,17 @@ fail:
 
 static void b67_ac_down(struct b67_wl *wl)
 {
-	if (!wl->ac_dev->up)
+	struct b67_ac_dev *m = wl->ac_dev;
+
+	if (!m->up)
 		return;
-	wl->ac_dev->up = false;
-	wiphy_delayed_work_cancel(wl->hw->wiphy, &wl->ac_dev->watchdog);
+	m->up = false;
+	wiphy_delayed_work_cancel(wl->hw->wiphy, &m->watchdog);
+	b67_ac_irq_off(wl);
 	b67_lmac_stop(wl);
+	b67_ac_dma_stop(m->dma);
 	bcmn_core_disable(wl->core, 0);
 	wl->state = 0;
-	b67_ac_rings_free(wl);
 }
 
 static void b67_ac_watchdog(struct wiphy *wiphy, struct wiphy_work *work)
@@ -273,7 +311,10 @@ static void b67_ac_op_tx(struct ieee80211_hw *hw,
 			 struct ieee80211_tx_control *control,
 			 struct sk_buff *skb)
 {
-	ieee80211_free_txskb(hw, skb);
+	struct b67_wl *wl = hw->priv;
+
+	if (!wl->ac_dev->up || b67_ac_dma_tx(wl->ac_dev->dma, skb))
+		ieee80211_free_txskb(hw, skb);
 }
 
 static int b67_ac_op_start(struct ieee80211_hw *hw)
@@ -288,15 +329,36 @@ static void b67_ac_op_stop(struct ieee80211_hw *hw, bool suspend)
 	b67_ac_down(hw->priv);
 }
 
+/* One station, its address the one the microcode acknowledges for */
 static int b67_ac_op_add_interface(struct ieee80211_hw *hw,
 				   struct ieee80211_vif *vif)
 {
-	return vif->type == NL80211_IFTYPE_MONITOR ? 0 : -EOPNOTSUPP;
+	struct b67_wl *wl = hw->priv;
+	struct b67_ac_dev *m = wl->ac_dev;
+
+	if (vif->type == NL80211_IFTYPE_MONITOR)
+		return 0;
+	if (vif->type != NL80211_IFTYPE_STATION || m->vif)
+		return -EOPNOTSUPP;
+	m->vif = vif;
+	if (m->up)
+		b67_amt_write(wl, B67_AMT_SELF, vif->addr, B67_AMT_F_SELF);
+	return 0;
 }
 
 static void b67_ac_op_remove_interface(struct ieee80211_hw *hw,
 				       struct ieee80211_vif *vif)
 {
+	struct b67_wl *wl = hw->priv;
+	struct b67_ac_dev *m = wl->ac_dev;
+
+	if (vif != m->vif)
+		return;
+	m->vif = NULL;
+	if (m->up) {
+		b67_amt_write(wl, B67_AMT_SELF, NULL, 0);
+		b67_amt_write(wl, B67_AMT_BSSID, NULL, 0);
+	}
 }
 
 static int b67_ac_op_config(struct ieee80211_hw *hw, int radio_idx,
@@ -314,11 +376,45 @@ static int b67_ac_op_config(struct ieee80211_hw *hw, int radio_idx,
 	return b67_ac_set_chanspec(wl, chan->hw_value);
 }
 
+/* The BSSID's entry of the address match table, as the firmware's */
+static void b67_ac_op_bss_info_changed(struct ieee80211_hw *hw,
+				       struct ieee80211_vif *vif,
+				       struct ieee80211_bss_conf *conf,
+				       u64 changed)
+{
+	struct b67_wl *wl = hw->priv;
+
+	if (!(changed & BSS_CHANGED_BSSID) || !wl->ac_dev->up)
+		return;
+	if (conf->bssid && !is_zero_ether_addr(conf->bssid))
+		b67_amt_write(wl, B67_AMT_BSSID, conf->bssid, B67_AMT_F_BSSID);
+	else
+		b67_amt_write(wl, B67_AMT_BSSID, NULL, 0);
+}
+
+#define B67_AC_FIFS	(FIF_FCSFAIL | FIF_CONTROL | FIF_OTHER_BSS | \
+			 FIF_BCN_PRBRESP_PROMISC | FIF_ALLMULTI)
+
 static void b67_ac_op_configure_filter(struct ieee80211_hw *hw,
 				       unsigned int changed,
 				       unsigned int *total, u64 multicast)
 {
-	*total = 0;
+	struct b67_wl *wl = hw->priv;
+	struct b67_ac_dev *m = wl->ac_dev;
+	u32 f = 0;
+
+	*total &= B67_AC_FIFS;
+	if (*total & FIF_FCSFAIL)
+		f |= B67_MACCTL_KEEP_BAD;
+	if (*total & FIF_CONTROL)
+		f |= B67_MACCTL_KEEP_CTL;
+	if (*total & FIF_OTHER_BSS)
+		f |= B67_MACCTL_PROMISC;
+	if (*total & FIF_BCN_PRBRESP_PROMISC)
+		f |= B67_MACCTL_BEACPROMISC;
+	m->filter = f;
+	if (m->up)
+		b67_ac_filter_write(wl);
 }
 
 static const struct ieee80211_ops b67_ac_ops = {
@@ -333,6 +429,7 @@ static const struct ieee80211_ops b67_ac_ops = {
 	.add_interface		= b67_ac_op_add_interface,
 	.remove_interface	= b67_ac_op_remove_interface,
 	.config			= b67_ac_op_config,
+	.bss_info_changed	= b67_ac_op_bss_info_changed,
 	.configure_filter	= b67_ac_op_configure_filter,
 };
 
@@ -387,12 +484,17 @@ int b67_ac_probe(struct bcmn_device *core, const struct b67_chip *chip)
 		err = -ENOMEM;
 		goto err_free;
 	}
+	wl->ac_dev->dma = b67_ac_dma_alloc(wl);
+	if (!wl->ac_dev->dma) {
+		err = -ENOMEM;
+		goto err_free;
+	}
 	wiphy_delayed_work_init(&wl->ac_dev->watchdog, b67_ac_watchdog);
 	err = b67_ac_band(wl);
 	if (!err)
 		err = b67_request_all_fw(wl);
 	if (err)
-		goto err_free;
+		goto err_dma;
 
 	if (is_valid_ether_addr(core->bus->sprom.il0mac))
 		ether_addr_copy(wl->addr, core->bus->sprom.il0mac);
@@ -400,17 +502,24 @@ int b67_ac_probe(struct bcmn_device *core, const struct b67_chip *chip)
 		eth_random_addr(wl->addr);
 	hw->wiphy->interface_modes = BIT(NL80211_IFTYPE_STATION) |
 				     BIT(NL80211_IFTYPE_MONITOR);
+	hw->queues = B67_AC_TX_FIFOS;
+	hw->max_rates = 1;
+	hw->max_rate_tries = 7;
+	ieee80211_hw_set(hw, RX_INCLUDES_FCS);
+	ieee80211_hw_set(hw, SIGNAL_DBM);
 	SET_IEEE80211_DEV(hw, &core->dev);
 	SET_IEEE80211_PERM_ADDR(hw, wl->addr);
 	bcmn_set_drvdata(core, hw);
 	err = ieee80211_register_hw(hw);
 	if (err)
 		goto err_fw;
-	dev_info(&core->dev, "BCM4366c0, rev 65: monitor only, without frames\n");
+	dev_info(&core->dev, "BCM4366c0, rev 65: 5 GHz, 20 MHz, legacy rates\n");
 	return 0;
 
 err_fw:
 	b67_release_all_fw(wl);
+err_dma:
+	b67_ac_dma_free(wl->ac_dev->dma);
 err_free:
 	ieee80211_free_hw(hw);
 	return err;
@@ -423,5 +532,6 @@ void b67_ac_remove(struct bcmn_device *core)
 
 	ieee80211_unregister_hw(hw);
 	b67_release_all_fw(wl);
+	b67_ac_dma_free(wl->ac_dev->dma);
 	ieee80211_free_hw(hw);
 }

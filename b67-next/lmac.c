@@ -567,9 +567,14 @@ static const u8 b67_lmac65_tx_fifos[] = {
 	0, 1, 2, 3, 4, 5, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19,
 };
 
-/* The control of each receive FIFO's engine: FIFO 0 also bit 9 */
+/*
+ * The control of each receive FIFO's engine: a 48-byte RX header. The
+ * firmware also sets bit 9 in FIFO 0's, splitting each frame between a
+ * buffer of its own memory and one of the host's (SPLITRX_MODE_2); the host
+ * that drives the core has its buffers whole.
+ */
 static const u32 b67_lmac65_rx_ctl[] = {
-	0x076c0a61, 0x076c0861, 0x076c0861,
+	0x076c0861, 0x076c0861, 0x076c0861,
 };
 
 const struct b67_lmac_rev b67_lmac_rev65 = {
