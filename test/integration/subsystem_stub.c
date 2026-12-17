@@ -113,6 +113,14 @@ struct ieee80211_hw *ieee80211_alloc_hw_nm(size_t priv_data_len,
 	return hw;
 }
 
+/* There is a single hw, and its wiphy is allocated apart from it. */
+struct ieee80211_hw *wiphy_to_ieee80211_hw(struct wiphy *wiphy)
+{
+	extern struct ieee80211_hw *b43_test_hw;
+
+	return b43_test_hw && b43_test_hw->wiphy == wiphy ? b43_test_hw : NULL;
+}
+
 void ieee80211_free_hw(struct ieee80211_hw *hw)
 {
 	if (hw)
