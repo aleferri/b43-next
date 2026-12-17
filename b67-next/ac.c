@@ -560,7 +560,8 @@ static int b67_ac_op_set_key(struct ieee80211_hw *hw, enum set_key_cmd cmd,
 	struct b67_wl *wl = hw->priv;
 
 	if (cmd == SET_KEY)
-		return wl->ac_dev->up ? b67_ac_key_set(wl, sta, key) : -EOPNOTSUPP;
+		return wl->ac_dev->up ? b67_ac_key_set(wl, vif, sta, key) :
+					-EOPNOTSUPP;
 	if (wl->ac_dev->up)
 		b67_ac_key_clear(wl, key);
 	return 0;
