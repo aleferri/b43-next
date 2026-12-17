@@ -36,6 +36,8 @@
 #define B67_PHY_AC_TBL_GATE			0x19e
 #define  B67_PHY_AC_TBL_GATE_BIT0		0x0001	/* Of an RF sequence, of a switch */
 #define  B67_PHY_AC_TBL_GATE_LOCK		0x0002
+#define B67_PHY_AC_SUBBAND			0x30f
+#define  B67_PHY_AC_SUBBAND_PRIMARY		0xc000	/* As B67_CHANSPEC_SB */
 #define B67_PHY_AC_CCA_OFF			0x339	/* 0: off, 0x0fff: on */
 #define B67_PHY_AC_RFSEQ_MODE			0x400
 #define  B67_PHY_AC_RFSEQ_MODE_CORES		0x0001	/* RF core override */

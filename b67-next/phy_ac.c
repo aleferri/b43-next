@@ -68,6 +68,7 @@ struct b67_phy_ac_tune {
 	const struct b67_radio_20693_bw *rbw;
 	unsigned int freq;	/* The centre, MHz */
 	unsigned int mhz;
+	u16 chanspec;	/* The row's, or of another primary channel */
 	bool sw;	/* a channel switch: no init went before */
 	bool changed;	/* another chanspec than the last one programmed */
 	/* The VCO calibration's results, for the shared memory */
@@ -433,7 +434,7 @@ static void b67_phy_ac_chanspec_begin(struct b67_wl *wl,
 {
 	if (t->sw)
 		b67_shm_write16(wl, B67_SHM_SHARED, B67_SHM_SH_CHAN,
-				t->c->chanspec);
+				t->chanspec);
 	b67_shm_write16(wl, B67_SHM_SHARED, 0x0024, 0xffff);
 	b67_phy_read(wl, B67_PHY_AC_CORECAP);
 	if (!t->sw)
@@ -965,6 +966,7 @@ static void b67_phy_ac_1636_setup(struct b67_wl *wl,
 static void b67_phy_ac_chan_regs(struct b67_wl *wl,
 				 const struct b67_phy_ac_tune *t)
 {
+	const unsigned int sb = FIELD_GET(B67_CHANSPEC_SB, t->chanspec);
 	u16 co;
 
 	b67_phy_ac_mac_check(wl);
@@ -1006,8 +1008,9 @@ static void b67_phy_ac_chan_regs(struct b67_wl *wl,
 	b67_phy_ac_tbl_unlock(wl);
 	b67_phy_ac_sfo_setup(wl, t->freq);
 	if (t->mhz != 80)
-		b67_phy_rmw(wl, 0x0164, 0x0010, 0x0000);
-	b67_phy_rewrite(wl, 0x030f);
+		b67_phy_rmw(wl, 0x0164, 0x0010, sb ? 0x0010 : 0x0000);
+	b67_phy_rmw(wl, B67_PHY_AC_SUBBAND, B67_PHY_AC_SUBBAND_PRIMARY,
+		    FIELD_PREP(B67_PHY_AC_SUBBAND_PRIMARY, sb));
 	for_each_core(co) {
 		b67_phy_write(wl, 0x1660 + co, 0x01ff);
 		b67_phy_write(wl, 0x1661 + co, 0x01ff);
@@ -2490,12 +2493,14 @@ static int b67_phy_ac_tune(struct b67_wl *wl, struct b67_phy_ac_tune *t)
 	return wl->ac.timeouts == timeouts ? 0 : -ETIMEDOUT;
 }
 
+/* The row of @chanspec, whose primary channel is the lowest one in a row */
 static const struct b67_phy_ac_chan *b67_phy_ac_find(u16 chanspec)
 {
 	unsigned int i;
 
 	for (i = 0; i < b67_phy_ac_n_chans; i++)
-		if (b67_phy_ac_chans[i].chanspec == chanspec)
+		if (b67_phy_ac_chans[i].chanspec ==
+		    (chanspec & ~B67_CHANSPEC_SB))
 			return &b67_phy_ac_chans[i];
 	return NULL;
 }
@@ -2505,10 +2510,11 @@ static int b67_phy_ac_program(struct b67_wl *wl, u16 chanspec, bool sw)
 	struct b67_phy_ac_tune t = {
 		.c = b67_phy_ac_find(chanspec),
 		.bw = &b67_phy_ac_bws[b67_chanspec_bw(chanspec)],
-		.rc = b67_radio_20693_find(chanspec),
+		.rc = b67_radio_20693_find(chanspec & ~B67_CHANSPEC_SB),
 		.rbw = b67_radio_20693_bw(chanspec),
 		.freq = b67_phy_ac_freq(chanspec),
 		.mhz = 20 << b67_chanspec_bw(chanspec),
+		.chanspec = chanspec,
 		.sw = sw,
 		.changed = chanspec != wl->ac.chanspec,
 	};
