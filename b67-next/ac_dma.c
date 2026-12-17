@@ -576,6 +576,31 @@ static void b67_ac_rx_frame(struct b67_ac_dma *d, struct sk_buff *skb)
 	ieee80211_rx_ni(wl->hw, skb);
 }
 
+static unsigned int b67_ac_rx_cur(struct b67_ac_dma *d, unsigned int f)
+{
+	u32 base = lower_32_bits(b67_ac_desc_bus(d, B67_AC_RING_RX(f), 0));
+
+	return ((b67_read32(d->wl, B67_MMIO_RCV(f) + B67_DMA64_RXSTATUS) - base) &
+		B67_AC_RXSTAT_CD) / sizeof(struct b67_dmadesc64);
+}
+
+/* Frames received and not taken, or sent without their TX status yet */
+bool b67_ac_dma_pending(struct b67_ac_dma *d)
+{
+	bool tx = false;
+	unsigned int f;
+
+	for (f = 0; f < B67_LMAC_RX_FIFOS_MAX; f++)
+		if (B67_AC_RX_FIFOS & BIT(f) &&
+		    b67_ac_rx_cur(d, f) != d->rxq[f].next)
+			return true;
+	spin_lock_bh(&d->lock);
+	for (f = 0; f < B67_AC_TX_FIFOS; f++)
+		tx |= d->txq[f].head != d->txq[f].tail;
+	spin_unlock_bh(&d->lock);
+	return tx;
+}
+
 /*
  * Each receive FIFO's frames up to its current descriptor; B67_AC_RX_POSTED
  * buffers stay posted from the next one on, a frame dropped when no new
@@ -589,13 +614,11 @@ void b67_ac_dma_rx(struct b67_ac_dma *d)
 
 	for (f = 0; f < B67_LMAC_RX_FIFOS_MAX; f++) {
 		struct b67_ac_rxq *q = &d->rxq[f];
-		u32 base = lower_32_bits(b67_ac_desc_bus(d, B67_AC_RING_RX(f), 0));
 
 		if (!(B67_AC_RX_FIFOS & BIT(f)))
 			continue;
 		rcv = B67_MMIO_RCV(f);
-		cur = ((b67_read32(wl, rcv + B67_DMA64_RXSTATUS) - base) &
-		       B67_AC_RXSTAT_CD) / sizeof(struct b67_dmadesc64);
+		cur = b67_ac_rx_cur(d, f);
 		for (n = 0; q->next != cur && n < B67_AC_DESCS; n++) {
 			unsigned int i = q->next;
 			unsigned int j = (i + B67_AC_RX_POSTED) % B67_AC_DESCS;

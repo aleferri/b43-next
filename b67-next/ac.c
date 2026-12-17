@@ -44,6 +44,9 @@ struct b67_ac_dev {
 	struct ieee80211_supported_band band;
 	struct ieee80211_vif *vif;	/* The station's */
 	u32 filter;		/* MACCTL's filter bits */
+	struct mutex service;	/* The rings, by the IRQ or the watchdog */
+	unsigned int irqs;	/* The IRQ thread's runs */
+	unsigned int irqs_seen;	/* Of them, at the watchdog's last tick */
 	bool irq_on;
 	bool up;
 };
@@ -165,10 +168,13 @@ static irqreturn_t b67_ac_irq_thread(int irq, void *data)
 		}
 	}
 	b67_write32(wl, B67_MMIO_GEN_IRQ_REASON, reason);
+	mutex_lock(&m->service);
+	WRITE_ONCE(m->irqs, m->irqs + 1);
 	if (reason & B67_AC_IRQ_DMA)
 		b67_ac_dma_rx(m->dma);
 	if (reason & B67_IRQ_TX_OK)
 		b67_ac_dma_txstatus(m->dma);
+	mutex_unlock(&m->service);
 	if (READ_ONCE(m->irq_on))
 		b67_write32(wl, B67_MMIO_GEN_IRQ_MASK, B67_AC_IRQS);
 	return IRQ_HANDLED;
@@ -272,6 +278,27 @@ static void b67_ac_down(struct b67_wl *wl)
 	wl->state = 0;
 }
 
+/*
+ * A workaround while the core's interrupt is not known to reach the host
+ * (docs/b67-4366c0.md): frames waiting a whole tick without an IRQ are
+ * taken here, once a second, with a warning. Not a mode to run in.
+ */
+static void b67_ac_irq_missed(struct b67_wl *wl)
+{
+	struct b67_ac_dev *m = wl->ac_dev;
+	unsigned int irqs = READ_ONCE(m->irqs);
+
+	if (irqs == m->irqs_seen && b67_ac_dma_pending(m->dma)) {
+		dev_warn_once(&wl->core->dev,
+			      "frames waiting without an interrupt, taken by the watchdog\n");
+		mutex_lock(&m->service);
+		b67_ac_dma_rx(m->dma);
+		b67_ac_dma_txstatus(m->dma);
+		mutex_unlock(&m->service);
+	}
+	m->irqs_seen = irqs;
+}
+
 static void b67_ac_watchdog(struct wiphy *wiphy, struct wiphy_work *work)
 {
 	struct b67_ac_dev *m = container_of(work, struct b67_ac_dev,
@@ -283,6 +310,7 @@ static void b67_ac_watchdog(struct wiphy *wiphy, struct wiphy_work *work)
 		return;
 	if (++m->ticks % B67_AC_TEMP_TICKS == 0)
 		b67_ac_tempsense(wl);
+	b67_ac_irq_missed(wl);
 	wiphy_delayed_work_queue(wiphy, &m->watchdog,
 				 msecs_to_jiffies(B67_AC_WATCHDOG_MS));
 }
@@ -490,6 +518,7 @@ int b67_ac_probe(struct bcmn_device *core, const struct b67_chip *chip)
 		goto err_free;
 	}
 	wiphy_delayed_work_init(&wl->ac_dev->watchdog, b67_ac_watchdog);
+	mutex_init(&wl->ac_dev->service);
 	err = b67_ac_band(wl);
 	if (!err)
 		err = b67_request_all_fw(wl);
