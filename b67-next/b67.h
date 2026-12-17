@@ -1486,6 +1486,7 @@ struct b67_wl {
 	const struct b67_chip *chip;
 	/* The entries whose frames the RX status reports decrypted with a key */
 	DECLARE_BITMAP(rx_keys, B67_RX_KEYS);
+	unsigned int rx_key_last;	/* ac_key.c: the slot last taken */
 	/*
 	 * Of each of those, set before its bit: the algorithm of its key word
 	 * (B67_KEYW_ALGO), and the length of the MIC that its frames keep

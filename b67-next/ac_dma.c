@@ -29,6 +29,7 @@
 #include "dma.h"
 #include "lmac.h"
 #include "rx.h"
+#include "txrec.h"
 
 #define B67_AC_DESCS		256	/* 4 KiB, inside an 8 KiB boundary */
 #define B67_AC_RING_BYTES	(B67_AC_DESCS * sizeof(struct b67_dmadesc64))
@@ -68,6 +69,9 @@
 #define B67_AC_RX_CORES		4
 #define  B67_AC_RXS1_FCSERR	0x0001
 #define  B67_AC_RXS1_PAD	0x0004	/* Two bytes before the PLCP */
+#define  B67_AC_RXS1_DEC	0x0008	/* Decrypted, or tried to */
+#define  B67_AC_RXS1_DECERR	0x0010
+#define  B67_AC_RXS1_KEY	0x07E0	/* The key's entry */
 #define  B67_AC_PHY0_RSSI	0x0020	/* The RSSI bytes are valid */
 #define  B67_AC_PHY0_FTYPE	0x0003
 #define   B67_AC_FTYPE_OFDM	1
@@ -105,8 +109,8 @@ struct b67_ac_rate_block {
 
 /*
  * The long TX header the firmware writes after the offload header: the
- * frame's fields, 24 bytes that are 0 in management frames (the cache
- * info, as rev 40's), then four rate blocks
+ * frame's fields, 24 bytes of cache info as rev 40's, of which b67 has the
+ * cipher and the key, then four rate blocks
  */
 struct b67_ac_txh {
 	__le16 tso_info;
@@ -120,7 +124,9 @@ struct b67_ac_txh {
 	__le16 seq;
 	__le16 tstamp;
 	__le16 tx_status;
-	u8 cache[24];
+	u8 cipher;			/* In bits 7:4, as in a key word */
+	u8 key;				/* Its entry */
+	u8 cache[22];
 	struct b67_ac_rate_block rate[4];
 } __packed;
 
@@ -335,6 +341,7 @@ static void b67_ac_txh_fill(struct b67_ac_dma *d, struct sk_buff *skb,
 	struct ieee80211_tx_info *info = IEEE80211_SKB_CB(skb);
 	struct ieee80211_hdr *hdr = (void *)skb->data;
 	struct ieee80211_rate *rate = ieee80211_get_tx_rate(d->wl->hw, info);
+	const struct ieee80211_key_conf *key = info->control.hw_key;
 	unsigned int mpdu = skb->len;
 	struct b67_ac_txh *h;
 	u16 macl = B67_AC_TXC_STMSDU;
@@ -355,6 +362,10 @@ static void b67_ac_txh_fill(struct b67_ac_dma *d, struct sk_buff *skb,
 	h->iv_offset = ieee80211_hdrlen(hdr->frame_control);
 	h->frame_len = cpu_to_le16(mpdu + FCS_LEN);
 	h->frame_id = cpu_to_le16(frame_id);
+	if (key) {
+		h->cipher = B67_KEYW_ALGO_CCMP << 4;
+		h->key = key->hw_key_idx;
+	}
 	h->rate[0].phy_ctl[0] = cpu_to_le16(B67_AC_PHY0_LEGACY);
 	h->rate[0].phy_ctl[1] = cpu_to_le16(power);
 	b67_ac_lsig(h->rate[0].plcp, r500k, mpdu + FCS_LEN);
@@ -591,6 +602,10 @@ static void b67_ac_rx_frame(struct b67_ac_dma *d, struct sk_buff *skb)
 		rs->flag |= RX_FLAG_NO_SIGNAL_VAL;
 	if (s1 & B67_AC_RXS1_FCSERR)
 		rs->flag |= RX_FLAG_FAILED_FCS_CRC;
+	/* mac80211 checks the packet number, and decrypts all other frames */
+	if ((s1 & (B67_AC_RXS1_DEC | B67_AC_RXS1_DECERR)) == B67_AC_RXS1_DEC &&
+	    test_bit(FIELD_GET(B67_AC_RXS1_KEY, s1), wl->rx_keys))
+		rs->flag |= RX_FLAG_DECRYPTED;
 	b67_ac_rx_rate(h + B67_AC_RXHDR_LEN + pad, phy0, rs);
 	skb_put(skb, B67_AC_RXHDR_LEN + len);
 	skb_pull(skb, B67_AC_RXHDR_LEN + pad + B67_AC_PLCP_LEN);

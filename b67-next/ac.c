@@ -7,10 +7,10 @@
  * watchdog that reads the temperature every tenth second, as the firmware.
  *
  * Frames go through ac_dma.c, at the legacy OFDM rates of the 5 GHz band
- * on 20 MHz channels, to a station, an access point without encryption or a
- * monitor interface. Not seen by any capture: the core's wrapper bits, as
- * b43's AC core reset sets them, and the core's interrupt through the PCIe2
- * core of a chip whose own CPU takes it otherwise.
+ * on 20 MHz channels, to a station, an access point or a monitor interface.
+ * Not seen by any capture: the core's wrapper bits, as b43's AC core reset
+ * sets them, and the core's interrupt through the PCIe2 core of a chip whose
+ * own CPU takes it otherwise.
  */
 
 #include <linux/etherdevice.h>
@@ -22,6 +22,7 @@
 #include "ac.h"
 #include "ac_beacon.h"
 #include "ac_dma.h"
+#include "ac_key.h"
 #include "b67.h"
 #include "lmac.h"
 #include "main.h"
@@ -551,6 +552,20 @@ static int b67_ac_op_set_tim(struct ieee80211_hw *hw,
 	return 0;
 }
 
+static int b67_ac_op_set_key(struct ieee80211_hw *hw, enum set_key_cmd cmd,
+			     struct ieee80211_vif *vif,
+			     struct ieee80211_sta *sta,
+			     struct ieee80211_key_conf *key)
+{
+	struct b67_wl *wl = hw->priv;
+
+	if (cmd == SET_KEY)
+		return wl->ac_dev->up ? b67_ac_key_set(wl, sta, key) : -EOPNOTSUPP;
+	if (wl->ac_dev->up)
+		b67_ac_key_clear(wl, key);
+	return 0;
+}
+
 /* Of a station, the BSSID's entry of the address match table */
 static void b67_ac_op_bss_info_changed(struct ieee80211_hw *hw,
 				       struct ieee80211_vif *vif,
@@ -614,6 +629,7 @@ static const struct ieee80211_ops b67_ac_ops = {
 	.configure_filter	= b67_ac_op_configure_filter,
 	.conf_tx		= b67_ac_op_conf_tx,
 	.set_tim		= b67_ac_op_set_tim,
+	.set_key		= b67_ac_op_set_key,
 };
 
 /* The 20 MHz channels of b67_phy_ac_chans[] */
@@ -708,6 +724,8 @@ int b67_ac_probe(struct bcmn_device *core, const struct b67_chip *chip)
 	hw->max_rate_tries = 7;
 	ieee80211_hw_set(hw, RX_INCLUDES_FCS);
 	ieee80211_hw_set(hw, SIGNAL_DBM);
+	wiphy_ext_feature_set(hw->wiphy,
+			      NL80211_EXT_FEATURE_CAN_REPLACE_PTK0);
 	SET_IEEE80211_DEV(hw, &core->dev);
 	SET_IEEE80211_PERM_ADDR(hw, wl->addr);
 	bcmn_set_drvdata(core, hw);
