@@ -732,24 +732,21 @@ static void b67_ac_tx_kick(struct b67_ac_dma *d, unsigned int fifo)
 }
 
 /* A frame, of the @group FIFO or of its access category's */
-/* A frame, of the @group FIFO or of its access category's, to @sta or not */
-int b67_ac_dma_tx(struct b67_ac_dma *d, struct ieee80211_sta *sta,
-		  struct sk_buff *skb, bool group)
+/* With the lock. After an error the frame stays the caller's */
+static int __b67_ac_dma_tx(struct b67_ac_dma *d, struct ieee80211_sta *sta,
+			   struct sk_buff *skb, unsigned int fifo)
 {
 	struct ieee80211_tx_info *info = IEEE80211_SKB_CB(skb);
-	unsigned int fifo = group ? B67_AC_TX_GROUP : b67_ac_fifo(skb);
 	struct b67_ac_txq *q = &d->txq[fifo];
 	unsigned int mpdu = skb->len;
-	unsigned int slot;
+	unsigned int slot = q->head;
 	dma_addr_t map;
 	bool epoch;
 	u8 win = 0;
 	u64 data;
-	int err = 0;
 
-	/* An injected frame can ask for any */
-	if (!b67_ac_tx_rate_ok(&info->control.rates[0]))
-		return -EINVAL;
+	if ((slot + 1) % B67_AC_DESCS == q->tail)
+		return -ENOSPC;
 	if (info->flags & IEEE80211_TX_CTL_AMPDU && sta) {
 		const struct b67_ac_sta *s = (const void *)sta->drv_priv;
 
@@ -757,24 +754,12 @@ int b67_ac_dma_tx(struct b67_ac_dma *d, struct ieee80211_sta *sta,
 	}
 	if (!win)
 		info->flags &= ~IEEE80211_TX_CTL_AMPDU;
-	if (skb_headroom(skb) < B67_AC_TOE_LEN + B67_AC_TXH_LEN &&
-	    pskb_expand_head(skb, B67_AC_TOE_LEN + B67_AC_TXH_LEN, 0,
-			     GFP_ATOMIC))
-		return -ENOMEM;
-
-	spin_lock_bh(&d->lock);
-	slot = q->head;
-	if ((slot + 1) % B67_AC_DESCS == q->tail) {
-		err = -ENOSPC;
-		goto out;
-	}
 	epoch = b67_ac_tx_epoch(&q->run, skb, win);
 	b67_ac_txh_fill(d, sta, skb, slot << B67_AC_FID_SLOT_SHIFT | fifo, win);
 	map = dma_map_single(d->dev, skb->data, skb->len, DMA_TO_DEVICE);
 	if (dma_mapping_error(d->dev, map)) {
 		skb_pull(skb, B67_AC_TOE_LEN + B67_AC_TXH_LEN);
-		err = -ENOMEM;
-		goto out;
+		return -ENOMEM;
 	}
 	q->skb[slot] = skb;
 	q->map[slot] = map;
@@ -793,9 +778,28 @@ int b67_ac_dma_tx(struct b67_ac_dma *d, struct ieee80211_sta *sta,
 		    map + B67_AC_TOE_LEN);
 	q->head = (slot + 1) % B67_AC_DESCS;
 	b67_ac_tx_kick(d, fifo);
-	if (!group && b67_ac_txq_len(q) >= B67_AC_TX_INFLIGHT)
+	return 0;
+}
+
+/* A frame, of the @group FIFO or of its access category's, to @sta or not */
+int b67_ac_dma_tx(struct b67_ac_dma *d, struct ieee80211_sta *sta,
+		  struct sk_buff *skb, bool group)
+{
+	unsigned int fifo = group ? B67_AC_TX_GROUP : b67_ac_fifo(skb);
+	int err;
+
+	/* An injected frame can ask for any */
+	if (!b67_ac_tx_rate_ok(&IEEE80211_SKB_CB(skb)->control.rates[0]))
+		return -EINVAL;
+	if (skb_headroom(skb) < B67_AC_TOE_LEN + B67_AC_TXH_LEN &&
+	    pskb_expand_head(skb, B67_AC_TOE_LEN + B67_AC_TXH_LEN, 0,
+			     GFP_ATOMIC))
+		return -ENOMEM;
+
+	spin_lock_bh(&d->lock);
+	err = __b67_ac_dma_tx(d, sta, skb, fifo);
+	if (!group && b67_ac_txq_len(&d->txq[fifo]) >= B67_AC_TX_INFLIGHT)
 		ieee80211_stop_queue(d->wl->hw, skb_get_queue_mapping(skb));
-out:
 	spin_unlock_bh(&d->lock);
 	return err;
 }
@@ -879,6 +883,31 @@ static bool b67_ac_txs_mpdu_acked(const u32 *w, struct sk_buff *skb)
 }
 
 /*
+ * The lost MPDUs of an A-MPDU in @fifo again, once, before new frames. With
+ * no more in flight than the block ack window, the ones before them in the
+ * FIFO do not move the station's window past them.
+ */
+static void b67_ac_tx_ampdu_retry(struct b67_ac_dma *d,
+				  struct ieee80211_sta *sta, unsigned int fifo,
+				  struct sk_buff_head *done, const u32 *w)
+{
+	struct ieee80211_hdr *hdr;
+	struct sk_buff *skb, *tmp;
+
+	spin_lock_bh(&d->lock);
+	skb_queue_walk_safe(done, skb, tmp) {
+		hdr = (void *)skb->data;
+		if (b67_ac_txs_mpdu_acked(w, skb) ||
+		    ieee80211_has_retry(hdr->frame_control))
+			continue;
+		hdr->frame_control |= cpu_to_le16(IEEE80211_FCTL_RETRY);
+		if (!__b67_ac_dma_tx(d, sta, skb, fifo))
+			__skb_unlink(skb, done);
+	}
+	spin_unlock_bh(&d->lock);
+}
+
+/*
  * The frames of an A-MPDU. After the last one that is lost mac80211 sends a
  * block ack request, so that the station does not wait for it.
  */
@@ -940,7 +969,6 @@ static void b67_ac_tx_done(struct b67_ac_dma *d, unsigned int fifo,
 	}
 	while (q->tail != q->head && !q->skb[q->tail])
 		q->tail = (q->tail + 1) % B67_AC_DESCS;
-	wake &= b67_ac_txq_len(q) < B67_AC_TX_INFLIGHT;
 	spin_unlock_bh(&d->lock);
 
 	skb = skb_peek(&done);
@@ -956,8 +984,10 @@ static void b67_ac_tx_done(struct b67_ac_dma *d, unsigned int fifo,
 	if (ampdu) {
 		sta = ieee80211_find_sta(info->control.vif,
 					 ((struct ieee80211_hdr *)skb->data)->addr1);
-		if (sta)
+		if (sta) {
 			b67_ac_tx_ampdu_rates(d->wl, sta, skb, w);
+			b67_ac_tx_ampdu_retry(d, sta, fifo, &done, w);
+		}
 		b67_ac_tx_ampdu_report(&done, w);
 	} else {
 		b67_ac_tx_report(skb, w);
@@ -965,6 +995,9 @@ static void b67_ac_tx_done(struct b67_ac_dma *d, unsigned int fifo,
 	while ((skb = __skb_dequeue(&done)))
 		ieee80211_tx_status_ni(d->wl->hw, skb);
 	rcu_read_unlock();
+	spin_lock_bh(&d->lock);
+	wake &= b67_ac_txq_len(q) < B67_AC_TX_INFLIGHT;
+	spin_unlock_bh(&d->lock);
 	if (wake)
 		ieee80211_wake_queue(d->wl->hw,
 				     B67_AC_TX_FIFOS - 1 - fifo);
