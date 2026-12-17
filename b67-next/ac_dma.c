@@ -119,6 +119,10 @@
 #define B67_AC_TXP2_NSS		GENMASK(6, 4)	/* Streams - 1 */
 #define B67_AC_FBW_INFO		0x0003
 #define B67_AC_RTS_CTS		0x0020
+/* RTS/CTS control: an RTS before the frame, at an OFDM rate, as b43's AC */
+#define  B67_AC_RTS_OFDM	0x0001
+#define  B67_AC_RTS_USE_RTS	0x0004
+#define  B67_AC_RTS_RATE	GENMASK(11, 8)	/* L-SIG's code of its rate */
 
 struct b67_ac_rate_block {
 	__le16 phy_ctl[3];
@@ -344,15 +348,22 @@ void b67_ac_dma_stop(struct b67_ac_dma *d)
 	b67_ac_rings_free(d);
 }
 
-/* OFDM's L-SIG: the rate's code, the length with the FCS, as b43 */
-static void b67_ac_lsig(u8 *plcp, u16 rate500k, u16 octets)
+/* The code of an OFDM rate in L-SIG, as b43 */
+static u8 b67_ac_lsig_rate(u16 rate500k)
 {
 	static const u8 code[] = {
 		[12] = 0xB, [18] = 0xF, [24] = 0xA, [36] = 0xE,
 		[48] = 0x9, [72] = 0xD, [96] = 0x8, [108] = 0xC,
 	};
-	u32 v = (rate500k < ARRAY_SIZE(code) ? code[rate500k] : 0xB) |
-		(octets & 0x0FFF) << 5;
+
+	return rate500k < ARRAY_SIZE(code) && code[rate500k] ?
+	       code[rate500k] : 0xB;
+}
+
+/* OFDM's L-SIG: the rate's code, the length with the FCS */
+static void b67_ac_lsig(u8 *plcp, u16 rate500k, u16 octets)
+{
+	u32 v = b67_ac_lsig_rate(rate500k) | (octets & 0x0FFF) << 5;
 
 	memset(plcp, 0, B67_AC_PLCP_LEN);
 	put_unaligned_le24(v, plcp);
@@ -474,8 +485,8 @@ static void b67_ac_rate_vht(struct b67_wl *wl, struct b67_ac_rate_block *r,
 }
 
 /*
- * The rate of the ACK after a frame at @r: the highest basic rate not above
- * the legacy rate of the same modulation
+ * The rate of the ACK after a frame at @r, and of the RTS before it: the
+ * highest basic rate not above the legacy rate of the same modulation
  */
 static struct ieee80211_rate *
 b67_ac_tx_basic_rate(struct b67_wl *wl, const struct ieee80211_tx_info *info,
@@ -494,6 +505,14 @@ b67_ac_tx_basic_rate(struct b67_wl *wl, const struct ieee80211_tx_info *info,
 	return &wl->hw->wiphy->bands[info->band]->bitrates[basic ? __fls(basic) : 0];
 }
 
+/* An RTS before the frame, at @rts */
+static __le16 b67_ac_rts_ctl(const struct ieee80211_rate *rts)
+{
+	return cpu_to_le16(B67_AC_RTS_OFDM | B67_AC_RTS_USE_RTS |
+			   FIELD_PREP(B67_AC_RTS_RATE,
+				      b67_ac_lsig_rate(rts->bitrate / 5)));
+}
+
 /*
  * The microcode tries the rates in order, and mac80211's count of each is not
  * its: it goes on to the next one after the tries of B67_SHM_SH_SFFBLIM and
@@ -506,6 +525,7 @@ static void b67_ac_txh_rates(struct b67_wl *wl, struct b67_ac_txh *h,
 	const bool ldpc = info->flags & IEEE80211_TX_CTL_LDPC;
 	struct ieee80211_tx_rate *rates = info->control.rates;
 	const bool vht = rates[0].flags & IEEE80211_TX_RC_VHT_MCS;
+	const struct ieee80211_rate *rts;
 	unsigned int i, bw;
 
 	for (i = 0; i < B67_AC_TX_RATES_MAX && b67_ac_tx_rate_ok(&rates[i]); i++) {
@@ -527,6 +547,12 @@ static void b67_ac_txh_rates(struct b67_wl *wl, struct b67_ac_txh *h,
 		r->phy_ctl[1] |= cpu_to_le16(FIELD_GET(B67_CHANSPEC_SB,
 						       wl->chanspec) >> bw);
 		r->fbw_info = cpu_to_le16(B67_AC_FBW_INFO);
+		/* mac80211 has its threshold in use_rts alone for an MCS */
+		if (info->control.use_rts ||
+		    rates[i].flags & IEEE80211_TX_RC_USE_RTS_CTS) {
+			rts = b67_ac_tx_basic_rate(wl, info, &rates[i]);
+			r->rts_cts_ctl = b67_ac_rts_ctl(rts);
+		}
 	}
 	/* Inference: it marks the last block. On each, most MPDUs are lost */
 	if (i)
