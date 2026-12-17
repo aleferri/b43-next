@@ -15,6 +15,7 @@
 
 #include <linux/etherdevice.h>
 #include <linux/interrupt.h>
+#include <linux/of_net.h>
 #include <linux/slab.h>
 #include <net/mac80211.h>
 
@@ -63,14 +64,27 @@ static bool b67_ac_20mhz(u16 chanspec)
 }
 
 /* The core out of reset with the PHY's clock, as b43's AC core reset */
+/*
+ * The core out of reset with the PHY's clock, as b43's AC core reset. Before
+ * it the chip's memory: with that core in reset, the receive DMA takes its
+ * descriptors but never writes a frame.
+ */
 static int b67_ac_core_up(struct b67_wl *wl)
 {
 	struct bcmn_device *core = wl->core;
+	struct bcmn_device *mem = bcmn_find_core(core->bus, BCMN_CORE_SYS_MEM);
 	const u32 bw = b67_phy_ax_ioctl_bw(wl->chanspec);
 	u16 rev, id;
 	u32 tmp;
 	int err;
 
+	if (!mem)
+		return -ENODEV;
+	if (!bcmn_core_is_enabled(mem)) {
+		err = bcmn_core_enable(mem, 0);
+		if (err)
+			return err;
+	}
 	err = bcmn_core_reset(core, B67_BCMA_IOCTL_PHY_CLKEN, 0);
 	if (err)
 		return err;
@@ -493,6 +507,16 @@ static int b67_ac_band(struct b67_wl *wl)
 	return 0;
 }
 
+/* As b43_get_mac_address(): of the core's node or of its PCI device's */
+static int b67_ac_of_addr(struct bcmn_device *core, u8 *addr)
+{
+	int err = of_get_mac_address(core->dev.of_node, addr);
+
+	if (err == -ENODEV)
+		err = of_get_mac_address(core->bus->dev->of_node, addr);
+	return err;
+}
+
 int b67_ac_probe(struct bcmn_device *core, const struct b67_chip *chip)
 {
 	struct ieee80211_hw *hw;
@@ -519,16 +543,19 @@ int b67_ac_probe(struct bcmn_device *core, const struct b67_chip *chip)
 	}
 	wiphy_delayed_work_init(&wl->ac_dev->watchdog, b67_ac_watchdog);
 	mutex_init(&wl->ac_dev->service);
+	err = b67_ac_of_addr(core, wl->addr);
+	if (err == -EPROBE_DEFER)
+		goto err_dma;
+	if (err && is_valid_ether_addr(core->bus->sprom.il0mac))
+		ether_addr_copy(wl->addr, core->bus->sprom.il0mac);
+	else if (err)
+		eth_random_addr(wl->addr);
 	err = b67_ac_band(wl);
 	if (!err)
 		err = b67_request_all_fw(wl);
 	if (err)
 		goto err_dma;
 
-	if (is_valid_ether_addr(core->bus->sprom.il0mac))
-		ether_addr_copy(wl->addr, core->bus->sprom.il0mac);
-	else
-		eth_random_addr(wl->addr);
 	hw->wiphy->interface_modes = BIT(NL80211_IFTYPE_STATION) |
 				     BIT(NL80211_IFTYPE_MONITOR);
 	hw->queues = B67_AC_TX_FIFOS;

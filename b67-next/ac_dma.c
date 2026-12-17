@@ -12,8 +12,8 @@
  * the FIFO under it, as the firmware numbers them.
  *
  * A frame in fills one buffer of FIFO 0 (data) or FIFO 2 (management), the
- * firmware's classification: 48 bytes of RX header, the PLCP's 6 bytes, the
- * MPDU and its FCS. The firmware splits FIFO 0's buffers between its own
+ * firmware's classification: 48 bytes of RX header, two of padding in some
+ * frames, the PLCP's 6 bytes, the MPDU and its FCS. The firmware splits FIFO 0's buffers between its own
  * memory and the host's; here they are whole, in the host's.
  */
 
@@ -57,15 +57,16 @@
 #define B67_AC_RX_BUF		4096
 #define B67_AC_RX_POSTED	128
 #define B67_AC_RXHDR_LEN	48
+#define B67_AC_RX_PAD		2
 #define B67_AC_PLCP_LEN		6
 #define B67_AC_RXH_PHY0		4
-#define B67_AC_RXH_RSSI		10	/* A byte a core, in dBm */
+#define B67_AC_RXH_RSSI		9	/* A byte a core, in dBm */
 #define B67_AC_RXH_STATUS1	16
-#define B67_AC_RXH_STATUS2	18
 #define B67_AC_RXH_CHAN		22
 #define B67_AC_RX_CORES		4
 #define  B67_AC_RXS1_FCSERR	0x0001
-#define  B67_AC_RXS2_PHY_VALID	0x0100
+#define  B67_AC_RXS1_PAD	0x0004	/* Two bytes before the PLCP */
+#define  B67_AC_PHY0_RSSI	0x0020	/* The RSSI bytes are valid */
 #define  B67_AC_PHY0_FTYPE	0x0003
 #define   B67_AC_FTYPE_OFDM	1
 #define   B67_AC_FTYPE_HT	2
@@ -537,11 +538,16 @@ static void b67_ac_rx_rate(const u8 *plcp, u16 phy0,
  */
 static s8 b67_ac_rx_rssi(const u8 *h)
 {
-	s8 best = S8_MIN;
+	s8 best = S8_MIN + 2;
 	unsigned int c;
+	s8 rssi;
 
-	for (c = 0; c < B67_AC_RX_CORES; c++)
-		best = max_t(s8, best, (s8)h[B67_AC_RXH_RSSI + c]);
+	for (c = 0; c < B67_AC_RX_CORES; c++) {
+		rssi = h[B67_AC_RXH_RSSI + c];
+		/* Rarely over 100: inference, a value under -128 */
+		if (rssi <= 0)
+			best = max(best, rssi);
+	}
 	return best - 2;
 }
 
@@ -553,9 +559,9 @@ static void b67_ac_rx_frame(struct b67_ac_dma *d, struct sk_buff *skb)
 	u16 len = get_unaligned_le16(h);
 	u16 phy0 = get_unaligned_le16(h + B67_AC_RXH_PHY0);
 	u16 s1 = get_unaligned_le16(h + B67_AC_RXH_STATUS1);
-	u16 s2 = get_unaligned_le16(h + B67_AC_RXH_STATUS2);
+	unsigned int pad = s1 & B67_AC_RXS1_PAD ? B67_AC_RX_PAD : 0;
 
-	if (len < B67_AC_PLCP_LEN + 10 + FCS_LEN ||
+	if (len < pad + B67_AC_PLCP_LEN + 10 + FCS_LEN ||
 	    B67_AC_RXHDR_LEN + len > B67_AC_RX_BUF) {
 		dev_kfree_skb_any(skb);
 		return;
@@ -564,15 +570,15 @@ static void b67_ac_rx_frame(struct b67_ac_dma *d, struct sk_buff *skb)
 	rs->band = NL80211_BAND_5GHZ;
 	rs->freq = ieee80211_channel_to_frequency(wl->chanspec & 0xff,
 						  NL80211_BAND_5GHZ);
-	if (s2 & B67_AC_RXS2_PHY_VALID)
+	if (phy0 & B67_AC_PHY0_RSSI)
 		rs->signal = b67_ac_rx_rssi(h);
 	else
 		rs->flag |= RX_FLAG_NO_SIGNAL_VAL;
 	if (s1 & B67_AC_RXS1_FCSERR)
 		rs->flag |= RX_FLAG_FAILED_FCS_CRC;
-	b67_ac_rx_rate(h + B67_AC_RXHDR_LEN, phy0, rs);
+	b67_ac_rx_rate(h + B67_AC_RXHDR_LEN + pad, phy0, rs);
 	skb_put(skb, B67_AC_RXHDR_LEN + len);
-	skb_pull(skb, B67_AC_RXHDR_LEN + B67_AC_PLCP_LEN);
+	skb_pull(skb, B67_AC_RXHDR_LEN + pad + B67_AC_PLCP_LEN);
 	ieee80211_rx_ni(wl->hw, skb);
 }
 
