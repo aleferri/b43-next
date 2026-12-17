@@ -379,6 +379,23 @@ void bcmn_unregister_cores(struct bcmn_bus *bus)
 	}
 }
 
+/*
+ * The CPU of a FullMAC chip on PCI, the BCM43664's CA7: halted with its
+ * clock on, as dhd and brcmfmac hold it while they load its firmware, so
+ * that no firmware of its own drives the 802.11 core with the driver
+ */
+static void bcmn_halt_cpu(struct bcmn_bus *bus)
+{
+	struct bcmn_device *cpu;
+
+	if (bus->hosttype != BCMN_HOSTTYPE_PCI)
+		return;
+	cpu = bcmn_find_core(bus, BCMN_CORE_ARM_CA7) ?:
+	      bcmn_find_core(bus, BCMN_CORE_ARM_CR4);
+	if (cpu)
+		bcmn_core_enable(cpu, BCMN_IOCTL_ARM_CPUHALT);
+}
+
 int bcmn_bus_register(struct bcmn_bus *bus)
 {
 	int err;
@@ -397,6 +414,8 @@ int bcmn_bus_register(struct bcmn_bus *bus)
 		bus->drv_cc.core = core;
 		bcmn_core_chipcommon_early_init(&bus->drv_cc);
 	}
+
+	bcmn_halt_cpu(bus);
 
 	/* Early init PCIE core */
 	core = bcmn_find_core(bus, BCMN_CORE_PCIE);
