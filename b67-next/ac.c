@@ -31,6 +31,7 @@
 #define B67_AC_WATCHDOG_MS	1000
 #define B67_AC_TEMP_TICKS	10
 #define B67_AC_POWER_MAX	17	/* dBm, not tested above */
+#define B67_AC_RNG		0x65a	/* Where rev 130 has B67_MMIO_RNG */
 /* The firmware's. With 0 the microcode drops half of the frames as too old */
 #define B67_AC_AGING_THRSH	800
 #define B67_AC_PHY_TYPE		0x0b
@@ -438,6 +439,27 @@ static int b67_ac_op_config(struct ieee80211_hw *hw, int radio_idx,
 	return 0;
 }
 
+static int b67_ac_op_conf_tx(struct ieee80211_hw *hw,
+			     struct ieee80211_vif *vif, unsigned int link_id,
+			     u16 ac,
+			     const struct ieee80211_tx_queue_params *params)
+{
+	static const u16 shm[IEEE80211_NUM_ACS] = {
+		[IEEE80211_AC_VO] = B67_QOS_VOICE,
+		[IEEE80211_AC_VI] = B67_QOS_VIDEO,
+		[IEEE80211_AC_BE] = B67_QOS_BESTEFFORT,
+		[IEEE80211_AC_BK] = B67_QOS_BACKGROUND,
+	};
+	struct b67_wl *wl = hw->priv;
+	int err = b67_lmac_suspend(wl);
+
+	if (err)
+		return err;
+	b67_qos_ac_upload(wl, params, shm[ac], B67_AC_RNG);
+	b67_lmac_resume(wl);
+	return 0;
+}
+
 /* The BSSID's entry of the address match table, as the firmware's */
 static void b67_ac_op_bss_info_changed(struct ieee80211_hw *hw,
 				       struct ieee80211_vif *vif,
@@ -493,6 +515,7 @@ static const struct ieee80211_ops b67_ac_ops = {
 	.config			= b67_ac_op_config,
 	.bss_info_changed	= b67_ac_op_bss_info_changed,
 	.configure_filter	= b67_ac_op_configure_filter,
+	.conf_tx		= b67_ac_op_conf_tx,
 };
 
 /* The 20 MHz channels of b67_phy_ac_chans[] */

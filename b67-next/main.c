@@ -10381,18 +10381,18 @@ static const struct {
 
 /*
  * The B67_NR_QOSPARAMS words of an AC's EDCF parameters at @shm_offset, in
- * order: the backoff slots are the RNG's bits within CWmin, and the status
- * word is read and written back with B67_QOSPARAM_STATUS_UPDATED set
+ * order: the backoff slots are the bits of the RNG at @rng within CWmin, and
+ * the status word is read and written back with B67_QOSPARAM_STATUS_UPDATED set
  */
-static void b67_qos_ac_upload(struct b67_wl *wl,
-			      const struct ieee80211_tx_queue_params *p,
-			      u16 shm_offset)
+void b67_qos_ac_upload(struct b67_wl *wl,
+		       const struct ieee80211_tx_queue_params *p,
+		       u16 shm_offset, u16 rng)
 {
 	u16 params[B67_NR_QOSPARAMS] = {};
 	u16 bslots, offset, status;
 	unsigned int i;
 
-	bslots = b67_read16(wl, B67_MMIO_RNG) & p->cw_min;
+	bslots = b67_read16(wl, rng) & p->cw_min;
 	params[B67_QOSPARAM_TXOP] = p->txop * 32;
 	params[B67_QOSPARAM_CWMIN] = p->cw_min;
 	params[B67_QOSPARAM_CWMAX] = p->cw_max;
@@ -10432,8 +10432,8 @@ static void b67_qos_upload(struct b67_wl *wl, u8 acs)
 		p = wl->qos_given & BIT(ac) ? &wl->qos[ac] :
 					      &b67_qos_params[i].p;
 		if (b67_tx_enabled())
-			b67_qos_ac_upload(wl, p,
-					  b67_qos_params[i].shm_offset);
+			b67_qos_ac_upload(wl, p, b67_qos_params[i].shm_offset,
+					  B67_MMIO_RNG);
 		/* After each AC's, with TX or without: the TX cores' mask */
 		b67_shm_txcores(wl);
 	}
