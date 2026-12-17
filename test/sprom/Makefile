@@ -41,7 +41,7 @@ nvram_backend.o: nvram_backend.c nvram_backend.h data_load.h
 # tree, with the SPOFF/SPEX macros and the rxgains helper it uses.
 extract_r11_gen.c: $(REPO)/bcma-next/sprom.c
 	awk '/^#define SPOFF\(/ { p = 1 } /^static s8 sprom_extract_antgain\(/ { p = 0 } \
-	     /^static void bcmn_sprom_(unpack_rxgains|extract_r11)\(/ { p = 2 } \
+	     /^static void bcmn_sprom_(unpack_rxgains|extract_r11|extract_r1[13]_paths)\(/ { p = 2 } \
 	     p { print } p == 2 && /^\}/ { p = 0; print "" }' $< > $@
 
 %.o: %.c
@@ -75,7 +75,7 @@ data_load.o:   data_load.c   data_load.h   kernel_shim.h
 synth_srom.o:  synth_srom.c  synth_srom.h  data_load.h kernel_shim.h
 test.o:        test.c        data_load.h   ssbn_sprom.h ssbn_sprom_gen.h synth_srom.h
 
-.PHONY: check check-bcm4360usb check-d6220 check-agcombo check-nvram clean
+.PHONY: check check-bcm4360usb check-d6220 check-agcombo check-rtv1907 check-nvram clean
 check: test
 	./test $(TRACES)/dsl3580l/wl1_srom_raw.txt $(TRACES)/dsl3580l/wl1_nvram.txt
 
@@ -101,6 +101,15 @@ check-d6220: test
 check-agcombo: test
 	./test --synth $(TRACES)/vd625-agcombo/wl1_nvram.txt
 
+# Rev 13: the Askey RTV1907's SROM maps, decoded with the stock firmware's
+# tables (srom13_layout.txt, from srom_layout.py)
+check-rtv1907: test
+	set -e; for m in $(TRACES)/bcm43664-rev4/askey-rtv1907/srom/*_map.bin; do \
+		echo "== $$m"; \
+		python3 decode_r13.py srom13_layout.txt $$m r13.nvram r13.srom; \
+		./test r13.srom r13.nvram; \
+	done
+
 # The NVRAM path on every rev 11 dump in the repository.
 check-nvram: test_nvram
 	set -e; for b in dsl3580l d6220 vd625-agcombo tg789vac-v2; do \
@@ -111,4 +120,4 @@ check-nvram: test_nvram
 clean:
 	rm -f $(OBJS) $(NVRAM_OBJS) ssbn_sprom_gen.h extract_r11_gen.c test test_nvram \
 	      extract_r8.o decode_r8.o extract_r8_gen.c decode_r8 \
-	      decode_r9.o decode_r9 decode_r10.o decode_r10
+	      decode_r9.o decode_r9 decode_r10.o decode_r10 r13.nvram r13.srom

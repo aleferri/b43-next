@@ -1,9 +1,12 @@
 # SPDX-License-Identifier: GPL-2.0
 #
 # The sources of b67-next/, the driver of the 802.11ax cores of Broadcom's BCA
-# SoCs, the ax family of Kbuild.
+# SoCs, the ax family of Kbuild, and of the BCM4366c0's AC-PHY.
 
-b67n-src	:= main.c beacon.c xmit.c rx.c txrec.c rc.c plcp.c m2m.c \
+b67n-src	:= main.c fw.c beacon.c xmit.c rx.c txrec.c rc.c plcp.c m2m.c \
 		   debugfs.c phy_common.c phy_ax.c phy_ax_cal.c radio_20704.c \
 		   tables_phy_ax.c tables_phy_ax_cal.c qmath.c radar.c \
 		   phy_ax_watch.c bfgap.c
+
+# The BCM4366c0's AC-PHY and MAC, with the ac family (CONFIG_B43_NEXT_PHY_AC)
+b67n-ac		:= phy_ac.c tables_phy_ac.c phy_ac_cal.c mac_ac.c ac.c

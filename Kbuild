@@ -188,3 +188,6 @@ b43-next-$(CONFIG_B43_NEXT_CALSTAT) += $(call b43n-obj,$(b43n-calstat))
 
 include $(src)/b67-next/files.mk
 b43-next-$(CONFIG_B43_NEXT_PHY_AX) += $(addprefix b67-next/,$(b67n-src:.c=.o))
+ifeq ($(CONFIG_B43_NEXT_PHY_AX)$(CONFIG_B43_NEXT_PHY_AC),yy)
+b43-next-y += $(addprefix b67-next/,$(b67n-ac:.c=.o))
+endif
