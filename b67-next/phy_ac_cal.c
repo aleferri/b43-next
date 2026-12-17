@@ -2005,7 +2005,7 @@ void b67_phy_ac_tempsense(struct b67_wl *wl, u32 *sum)
 	u16 sel, start;
 	unsigned int i, step;
 
-	B67_REQUIRE(wl, B67_STATE_RUNNING, 0);
+	B67_REQUIRE(wl, B67_STATE_RUNNING, B67_STATE_MAC_EN);
 	for (i = 0; i < ARRAY_SIZE(regs); i++)
 		regs[i] = b67_phy_read(wl, b67_phy_ac_temp_regs[i]);
 	b67_phy_ac_temp_setup(wl);
@@ -2053,4 +2053,5 @@ void b67_phy_ac_tempsense(struct b67_wl *wl, u32 *sum)
 	b67_phy_write(wl, B67_PHY_AC_AUX_SEL, sel);
 	b67_phy_write(wl, B67_PHY_AC_AUX_START, start);
 	b67_phy_rewrite(wl, 0x040f);
+	b67_phy_clear(wl, B67_PHY_AC_TBL_GATE, B67_PHY_AC_TBL_GATE_LOCK);
 }

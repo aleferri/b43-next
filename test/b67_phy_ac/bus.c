@@ -112,7 +112,7 @@ int h_temp(u16 chanspec)
 {
 	u32 sum[4];
 
-	h_wl->state = H_RUNNING | B67_STATE_MAC_EN;
+	h_wl->state = H_RUNNING;
 	h_wl->chanspec = chanspec;
 	h_wl->ac.chanspec = chanspec;
 	b67_phy_ac_tempsense(h_wl, sum);

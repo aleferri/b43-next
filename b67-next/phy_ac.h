@@ -118,12 +118,14 @@ struct b67_phy_ac {
 	u16 txgain_index;
 	/* Each RF core's TSSI with nothing transmitted, of the last init */
 	u16 idle_tssi[B67_PHY_AC_CORES];
+	/* The microcode's patch level: some shared memory words move with it */
+	u16 ucode_patch;
 };
 
 /*
  * The entry points check the core's state (lmac.h, B67_REQUIRE()) in the
- * firmware's order: the init, a switch and a calibration with the MAC
- * suspended, the temperature with it enabled or not
+ * firmware's order: the init, a switch, a calibration and the temperature
+ * with the MAC suspended
  */
 int b67_phy_ac_init_chanspec(struct b67_wl *wl, u16 chanspec);
 int b67_phy_ac_switch_chanspec(struct b67_wl *wl, u16 chanspec);

@@ -149,13 +149,26 @@ static int b67_ac_core_up(struct b67_wl *wl)
 	return 0;
 }
 
+/* With the MAC suspended, as the firmware does */
+static int b67_ac_tempsense(struct b67_wl *wl)
+{
+	int err = b67_lmac_suspend(wl);
+
+	if (err)
+		return err;
+	b67_phy_ac_tempsense(wl, wl->ac_dev->temp);
+	b67_lmac_resume(wl);
+	return 0;
+}
+
 /* The temperature, then a calibration with the MAC suspended */
 static int b67_ac_calibrate(struct b67_wl *wl)
 {
 	int err;
 
-	b67_phy_ac_tempsense(wl, wl->ac_dev->temp);
-	err = b67_lmac_suspend(wl);
+	err = b67_ac_tempsense(wl);
+	if (!err)
+		err = b67_lmac_suspend(wl);
 	if (err)
 		return err;
 	err = b67_phy_ac_calibrate(wl);
@@ -173,8 +186,16 @@ static int b67_ac_up(struct b67_wl *wl)
 	if (err)
 		return err;
 	err = b67_lmac_up(wl, &wl->ac_dev->rings);
-	if (!err)
-		err = b67_phy_ac_init_chanspec(wl, wl->chanspec);
+	if (err)
+		goto fail;
+	wl->ac.ucode_patch = b67_shm_read16(wl, B67_SHM_SHARED,
+					    B67_SHM_SH_UCODEPATCH);
+	/*
+	 * As b67_coreinit(). Without it the RF cores leave the receive state
+	 * at a table access after a tone.
+	 */
+	b67_ioctl_maskset(wl->core, ~0, B67_BCMA_IOCTL_MACPHYCLKEN);
+	err = b67_phy_ac_init_chanspec(wl, wl->chanspec);
 	if (err)
 		goto fail;
 	wl->ac.chanspec = wl->chanspec;
@@ -186,8 +207,10 @@ static int b67_ac_up(struct b67_wl *wl)
 	wl->ac_dev->ticks = 0;
 	wiphy_delayed_work_queue(wl->hw->wiphy, &wl->ac_dev->watchdog,
 				 msecs_to_jiffies(B67_AC_WATCHDOG_MS));
-	dev_info(&wl->core->dev, "up on chanspec 0x%04x, temperature sums %u %u %u %u\n",
-		 wl->chanspec, wl->ac_dev->temp[0], wl->ac_dev->temp[1],
+	dev_info(&wl->core->dev, "up on chanspec 0x%04x, microcode %u.%u, temperature sums %u %u %u %u\n",
+		 wl->chanspec,
+		 b67_shm_read16(wl, B67_SHM_SHARED, B67_SHM_SH_UCODEREV),
+		 wl->ac.ucode_patch, wl->ac_dev->temp[0], wl->ac_dev->temp[1],
 		 wl->ac_dev->temp[2], wl->ac_dev->temp[3]);
 	return 0;
 
@@ -221,7 +244,7 @@ static void b67_ac_watchdog(struct wiphy *wiphy, struct wiphy_work *work)
 	if (!m->up)
 		return;
 	if (++m->ticks % B67_AC_TEMP_TICKS == 0)
-		b67_phy_ac_tempsense(wl, m->temp);
+		b67_ac_tempsense(wl);
 	wiphy_delayed_work_queue(wiphy, &m->watchdog,
 				 msecs_to_jiffies(B67_AC_WATCHDOG_MS));
 }
