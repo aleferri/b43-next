@@ -63,10 +63,12 @@
 #define B67_AC_RXHDR_LEN	48
 #define B67_AC_RX_PAD		2
 #define B67_AC_PLCP_LEN		6
-#define B67_AC_RXH_PHY0		4
+#define B67_AC_RXH_PIECE	2	/* Not 0: not the last piece of an A-MSDU */
+#define B67_AC_RXH_PHY0		4	/* In a piece, B67_AC_RXPC_* */
 #define B67_AC_RXH_SUBBANDS	7	/* Of 20 MHz from the lowest, with a signal */
 #define B67_AC_RXH_RSSI		9	/* A byte a core, in dBm */
 #define B67_AC_RXH_STATUS1	16
+#define B67_AC_RXH_STATUS2	18
 #define B67_AC_RXH_TIME		20	/* The low half of the TSF */
 #define B67_AC_RXH_CHAN		22	/* The microcode's, shared memory 0xa0 */
 #define B67_AC_RX_CORES		4
@@ -75,6 +77,9 @@
 #define  B67_AC_RXS1_DEC	0x0008	/* Decrypted, or tried to */
 #define  B67_AC_RXS1_DECERR	0x0010
 #define  B67_AC_RXS1_KEY	0x07E0	/* The key's entry */
+#define  B67_AC_RXS2_AMSDU	0x0001	/* The last piece of an A-MSDU */
+#define  B67_AC_RXPC_FIRST	0x0002
+#define  B67_AC_RXPC_NUM	0xff00
 #define  B67_AC_PHY0_RSSI	0x0020	/* The RSSI and subband bytes are valid */
 #define  B67_AC_PHY0_FTYPE	0x0003
 #define   B67_AC_FTYPE_OFDM	1
@@ -150,6 +155,8 @@ struct b67_ac_rxq {
 	u8 plcp[B67_AC_PLCP_LEN];
 	u16 time;
 	bool plcp_ok;
+	struct sk_buff *amsdu;		/* Its first pieces, or none */
+	u8 pieces;
 };
 
 struct b67_ac_dma {
@@ -309,6 +316,8 @@ void b67_ac_dma_stop(struct b67_ac_dma *d)
 	for (f = 0; f < B67_LMAC_RX_FIFOS_MAX; f++) {
 		struct b67_ac_rxq *q = &d->rxq[f];
 
+		dev_kfree_skb_any(q->amsdu);
+		q->amsdu = NULL;
 		for (i = 0; i < B67_AC_DESCS; i++) {
 			if (!q->skb[i])
 				continue;
@@ -633,15 +642,13 @@ static void b67_ac_rx_frame(struct b67_ac_dma *d, struct b67_ac_rxq *q,
 	struct b67_wl *wl = d->wl;
 	struct ieee80211_rx_status *rs = IEEE80211_SKB_RXCB(skb);
 	const u8 *h = skb->data;
-	u16 len = get_unaligned_le16(h);
+	unsigned int len = skb->len - B67_AC_RXHDR_LEN;
 	u16 phy0 = get_unaligned_le16(h + B67_AC_RXH_PHY0);
 	u16 s1 = get_unaligned_le16(h + B67_AC_RXH_STATUS1);
 	unsigned int pad = s1 & B67_AC_RXS1_PAD ? B67_AC_RX_PAD : 0;
 	const u8 *plcp;
 
-	/* A short header, without a chanspec: an A-MSDU's piece */
 	if (len < pad + B67_AC_PLCP_LEN + 10 + FCS_LEN ||
-	    B67_AC_RXHDR_LEN + len > B67_AC_RX_BUF ||
 	    !get_unaligned_le16(h + B67_AC_RXH_CHAN)) {
 		dev_kfree_skb_any(skb);
 		return;
@@ -667,9 +674,71 @@ static void b67_ac_rx_frame(struct b67_ac_dma *d, struct b67_ac_rxq *q,
 		rs->nss = 1;
 	}
 	rs->freq = b67_ac_rx_freq(h, phy0, rs);
-	skb_put(skb, B67_AC_RXHDR_LEN + len);
 	skb_pull(skb, B67_AC_RXHDR_LEN + pad + B67_AC_PLCP_LEN);
 	ieee80211_rx_ni(wl->hw, skb);
+}
+
+/*
+ * The core takes an A-MSDU apart, as b43's AC cores: each subframe comes as a
+ * piece with an RX header and a pad. The first one has the PLCP header and the
+ * MPDU's header too, the last one the MIC, the FCS and the only full RX header.
+ * Returns the whole MPDU under that header, or NULL without it.
+ */
+static struct sk_buff *b67_ac_rx_piece(struct b67_ac_rxq *q,
+				       struct sk_buff *skb)
+{
+	const u16 info = get_unaligned_le16(skb->data + B67_AC_RXH_PHY0);
+	const bool last = !skb->data[B67_AC_RXH_PIECE];
+	struct sk_buff *head = q->amsdu;
+	int need;
+
+	if (!last && info & B67_AC_RXPC_FIRST) {
+		dev_kfree_skb_any(head);
+		q->amsdu = skb;
+		q->pieces = 1;
+		return NULL;
+	}
+	q->amsdu = NULL;
+	if (!head || skb->len < B67_AC_RXHDR_LEN + B67_AC_RX_PAD ||
+	    (!last && FIELD_GET(B67_AC_RXPC_NUM, info) != q->pieces))
+		goto drop;
+	if (last)
+		memcpy(head->data, skb->data, B67_AC_RXHDR_LEN);
+	skb_pull(skb, B67_AC_RXHDR_LEN + B67_AC_RX_PAD);
+	need = skb->len - skb_tailroom(head);
+	if (need > 0 && pskb_expand_head(head, 0, need, GFP_ATOMIC))
+		goto drop;
+	skb_put_data(head, skb->data, skb->len);
+	dev_kfree_skb_any(skb);
+	if (last)
+		return head;
+	q->amsdu = head;
+	q->pieces++;
+	return NULL;
+
+drop:
+	dev_kfree_skb_any(head);
+	dev_kfree_skb_any(skb);
+	return NULL;
+}
+
+/* A buffer the engine filled: its frame, or a piece of one */
+static void b67_ac_rx_take(struct b67_ac_dma *d, struct b67_ac_rxq *q,
+			   struct sk_buff *skb)
+{
+	const u8 *h = skb->data;
+	unsigned int len = get_unaligned_le16(h);
+
+	if (B67_AC_RXHDR_LEN + len > B67_AC_RX_BUF) {
+		dev_kfree_skb_any(skb);
+		return;
+	}
+	skb_put(skb, B67_AC_RXHDR_LEN + len);
+	if (h[B67_AC_RXH_PIECE] ||
+	    get_unaligned_le16(h + B67_AC_RXH_STATUS2) & B67_AC_RXS2_AMSDU)
+		skb = b67_ac_rx_piece(q, skb);
+	if (skb)
+		b67_ac_rx_frame(d, q, skb);
 }
 
 static unsigned int b67_ac_rx_cur(struct b67_ac_dma *d, unsigned int f)
@@ -725,7 +794,7 @@ void b67_ac_dma_rx(struct b67_ac_dma *d)
 			q->skb[i] = NULL;
 			q->next = (i + 1) % B67_AC_DESCS;
 			if (!b67_ac_rx_refill(d, f, j))
-				b67_ac_rx_frame(d, q, skb);
+				b67_ac_rx_take(d, q, skb);
 			else if (b67_ac_rx_post(d, f, j, skb))
 				dev_kfree_skb_any(skb);
 		}
