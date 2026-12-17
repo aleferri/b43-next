@@ -833,7 +833,11 @@ int b67_ac_probe(struct bcmn_device *core, const struct b67_chip *chip)
 	ieee80211_hw_set(hw, MFP_CAPABLE);
 	ieee80211_hw_set(hw, AMPDU_AGGREGATION);
 	ieee80211_hw_set(hw, SUPPORTS_AMSDU_IN_AMPDU);
+	ieee80211_hw_set(hw, SUPPORT_FAST_XMIT);
+	ieee80211_hw_set(hw, TX_AMSDU);
 	hw->sta_data_size = sizeof(struct b67_ac_sta);
+	/* More than two MSDUs in an A-MSDU are not tested */
+	hw->max_tx_fragments = 2;
 	wiphy_ext_feature_set(hw->wiphy,
 			      NL80211_EXT_FEATURE_CAN_REPLACE_PTK0);
 	SET_IEEE80211_DEV(hw, &core->dev);
