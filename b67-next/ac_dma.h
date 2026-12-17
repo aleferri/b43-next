@@ -16,6 +16,8 @@ struct sk_buff;
 #define B67_AC_TX_FIFOS		4
 /* Then that of the group frames after a beacon */
 #define B67_AC_TX_GROUP		4
+/* The rate blocks of a TX header */
+#define B67_AC_TX_RATES_MAX	4
 
 struct b67_ac_dma *b67_ac_dma_alloc(struct b67_wl *wl);
 void b67_ac_dma_free(struct b67_ac_dma *d);

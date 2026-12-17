@@ -7,11 +7,11 @@
  * first channel where the driver may transmit; then a watchdog that reads
  * the temperature every tenth second, as the firmware.
  *
- * Frames go through ac_dma.c, at the legacy OFDM rates of the 5 GHz band
- * on 20 MHz channels, to a station, an access point or a monitor interface.
- * Not seen by any capture: the core's wrapper bits, as b43's AC core reset
- * sets them, and the core's interrupt through the PCIe2 core of a chip whose
- * own CPU takes it otherwise.
+ * Frames go through ac_dma.c, at the legacy, HT and VHT rates of the 5 GHz
+ * band on 20 MHz channels, to a station, an access point or a monitor
+ * interface. Not seen by any capture: the core's wrapper bits, as b43's AC
+ * core reset sets them, and the core's interrupt through the PCIe2 core of a
+ * chip whose own CPU takes it otherwise.
  */
 
 #include <linux/etherdevice.h>
@@ -568,6 +568,14 @@ static void b67_ac_ap_changed(struct b67_wl *wl, struct ieee80211_vif *vif,
 	}
 }
 
+/* No aggregation yet. mac80211 asks for it at an HT station and warns without */
+static int b67_ac_op_ampdu_action(struct ieee80211_hw *hw,
+				  struct ieee80211_vif *vif,
+				  struct ieee80211_ampdu_params *params)
+{
+	return -EOPNOTSUPP;
+}
+
 /* In any context. The TIM of the next beacon */
 static int b67_ac_op_set_tim(struct ieee80211_hw *hw,
 			     struct ieee80211_sta *sta, bool set)
@@ -657,7 +665,28 @@ static const struct ieee80211_ops b67_ac_ops = {
 	.conf_tx		= b67_ac_op_conf_tx,
 	.set_tim		= b67_ac_op_set_tim,
 	.set_key		= b67_ac_op_set_key,
+	.ampdu_action		= b67_ac_op_ampdu_action,
 };
+
+/* HT and VHT of four streams, both ways */
+static void b67_ac_band_caps(struct ieee80211_supported_band *band)
+{
+	struct ieee80211_sta_vht_cap *vht = &band->vht_cap;
+	struct ieee80211_sta_ht_cap *ht = &band->ht_cap;
+
+	ht->ht_supported = true;
+	ht->cap = IEEE80211_HT_CAP_LDPC_CODING |
+		  WLAN_HT_CAP_SM_PS_DISABLED << IEEE80211_HT_CAP_SM_PS_SHIFT |
+		  IEEE80211_HT_CAP_SGI_20;
+	memset(ht->mcs.rx_mask, 0xff, B67_PHY_AC_CORES);
+	ht->mcs.tx_params = IEEE80211_HT_MCS_TX_DEFINED;
+
+	vht->vht_supported = true;
+	vht->cap = IEEE80211_VHT_CAP_RXLDPC;
+	/* MCS 0 to 9 of streams 1 to 4; 3: none */
+	vht->vht_mcs.rx_mcs_map = cpu_to_le16(0xffaa);
+	vht->vht_mcs.tx_mcs_map = vht->vht_mcs.rx_mcs_map;
+}
 
 /* The 20 MHz channels of b67_phy_ac_chans[] */
 static int b67_ac_band(struct b67_wl *wl)
@@ -680,6 +709,8 @@ static int b67_ac_band(struct b67_wl *wl)
 							NL80211_BAND_5GHZ);
 		ch[n].hw_value = cs;
 		ch[n].max_power = B67_AC_POWER_MAX;
+		ch[n].flags = IEEE80211_CHAN_NO_HT40 | IEEE80211_CHAN_NO_80MHZ |
+			      IEEE80211_CHAN_NO_160MHZ;
 		n++;
 	}
 	band->band = NL80211_BAND_5GHZ;
@@ -687,6 +718,7 @@ static int b67_ac_band(struct b67_wl *wl)
 	band->n_channels = n;
 	band->bitrates = b67_ac_rates;
 	band->n_bitrates = ARRAY_SIZE(b67_ac_rates);
+	b67_ac_band_caps(band);
 	wl->hw->wiphy->bands[NL80211_BAND_5GHZ] = band;
 	return 0;
 }
@@ -747,7 +779,7 @@ int b67_ac_probe(struct bcmn_device *core, const struct b67_chip *chip)
 				     BIT(NL80211_IFTYPE_AP) |
 				     BIT(NL80211_IFTYPE_MONITOR);
 	hw->queues = B67_AC_TX_FIFOS;
-	hw->max_rates = 1;
+	hw->max_rates = B67_AC_TX_RATES_MAX;
 	hw->max_rate_tries = 7;
 	ieee80211_hw_set(hw, RX_INCLUDES_FCS);
 	ieee80211_hw_set(hw, SIGNAL_DBM);
@@ -760,7 +792,7 @@ int b67_ac_probe(struct bcmn_device *core, const struct b67_chip *chip)
 	err = ieee80211_register_hw(hw);
 	if (err)
 		goto err_fw;
-	dev_info(&core->dev, "BCM4366c0, rev 65: 5 GHz, 20 MHz, legacy rates\n");
+	dev_info(&core->dev, "BCM4366c0, rev 65: 5 GHz, 20 MHz\n");
 	return 0;
 
 err_fw:

@@ -88,6 +88,8 @@
 
 #define B67_AC_TOE_LEN		4
 #define B67_AC_TXH_LEN		124
+#define B67_AC_SIFS		16	/* us, of 5 GHz */
+#define B67_AC_ACK_LEN		14	/* With the FCS */
 #define B67_AC_TOE_PASS		0x02
 #define B67_AC_FID_FIFO		0x007F
 #define B67_AC_FID_SLOT_SHIFT	7
@@ -100,9 +102,21 @@
 #define B67_AC_TXC_UNK_200	0x0200	/* In the firmware's management frames */
 #define B67_AC_TXC_STMSDU	0x4000	/* An MSDU's first */
 #define B67_AC_TXC_FIX_RATE	0x0002
+#define B67_AC_TXC_SVHT		0x0004	/* A VHT frame: an A-MPDU of one */
 
-/* The firmware's rate block for a legacy rate at 20 MHz on its 4 cores */
-#define B67_AC_PHY0_LEGACY	0x03C5	/* OFDM, not sounding, cores 0-3 */
+/*
+ * PHY TX control word 0 of a rate block, as b43's AC cores but with four RF
+ * cores. The firmware's for a legacy rate at 20 MHz is 0x03c5.
+ */
+#define B67_AC_TXP0_OFDM	0x0001
+#define B67_AC_TXP0_HT		0x0002
+#define B67_AC_TXP0_VHT		0x0003
+#define B67_AC_TXP0_NOT_SOUNDING	0x0004
+#define B67_AC_TXP0_CORES	0x03C0
+#define B67_AC_TXP0_BW		GENMASK(15, 14)	/* 0 20 MHz, 1 40, 2 80 */
+/* Word 2 of a VHT rate; of an HT one the MCS */
+#define B67_AC_TXP2_MCS		GENMASK(3, 0)
+#define B67_AC_TXP2_NSS		GENMASK(6, 4)	/* Streams - 1 */
 #define B67_AC_FBW_INFO		0x0003
 #define B67_AC_RTS_CTS		0x0020
 
@@ -135,7 +149,7 @@ struct b67_ac_txh {
 	u8 cipher;			/* In bits 7:4, as in a key word */
 	u8 key;				/* Its entry */
 	u8 cache[22];
-	struct b67_ac_rate_block rate[4];
+	struct b67_ac_rate_block rate[B67_AC_TX_RATES_MAX];
 } __packed;
 
 static_assert(sizeof(struct b67_ac_txh) == B67_AC_TXH_LEN);
@@ -351,29 +365,225 @@ static unsigned int b67_ac_fifo(struct sk_buff *skb)
 	       min_t(u16, skb_get_queue_mapping(skb), B67_AC_TX_FIFOS - 1);
 }
 
+static bool b67_ac_tx_rate_ok(const struct ieee80211_tx_rate *r)
+{
+	if (r->idx < 0)
+		return false;
+	if (r->flags & IEEE80211_TX_RC_VHT_MCS)
+		return ieee80211_rate_get_vht_mcs(r) < B67_PHY_AC_MCS &&
+		       ieee80211_rate_get_vht_nss(r) <= B67_PHY_AC_CORES;
+	if (r->flags & IEEE80211_TX_RC_MCS)
+		return r->idx < 8 * B67_PHY_AC_CORES;
+	return r->idx < B67_PHY_AC_OFDM_RATES;
+}
+
+/* The width of a frame at @r, 0 20 MHz, 1 40, 2 80, in the channel's */
+static unsigned int b67_ac_tx_rate_bw(const struct b67_wl *wl,
+				      const struct ieee80211_tx_rate *r)
+{
+	unsigned int bw = 0;
+
+	if (r->flags & IEEE80211_TX_RC_80_MHZ_WIDTH)
+		bw = 2;
+	else if (r->flags & IEEE80211_TX_RC_40_MHZ_WIDTH)
+		bw = 1;
+	return min(bw, b67_chanspec_bw(wl->chanspec));
+}
+
+static const u8 b67_ac_rate_bws[B67_PHY_AC_BWS] = {
+	RATE_INFO_BW_20, RATE_INFO_BW_40, RATE_INFO_BW_80,
+};
+
+/* Of 6 Mbit/s to 54, @idx from 0 on */
+static void b67_ac_rate_legacy(struct b67_wl *wl, struct b67_ac_rate_block *r,
+			       unsigned int idx, unsigned int len)
+{
+	const u16 r500k =
+		wl->hw->wiphy->bands[NL80211_BAND_5GHZ]->bitrates[idx].bitrate / 5;
+
+	r->phy_ctl[0] = cpu_to_le16(B67_AC_TXP0_OFDM);
+	r->phy_ctl[1] = cpu_to_le16(wl->ac.rate_po[idx]);
+	b67_ac_lsig(r->plcp, r500k, len);
+	r->tx_rate = cpu_to_le16(r500k);
+}
+
+/* The PLCP header is the HT-SIG without its CRC and tail */
+static void b67_ac_rate_ht(struct b67_wl *wl, struct b67_ac_rate_block *r,
+			   const struct ieee80211_tx_rate *rate, bool ldpc,
+			   unsigned int len)
+{
+	const unsigned int bw = b67_ac_tx_rate_bw(wl, rate);
+	struct rate_info ri = {
+		.flags = RATE_INFO_FLAGS_MCS,
+		.mcs = rate->idx,
+		.bw = b67_ac_rate_bws[bw],
+	};
+	u64 sig = B67_HT_SMOOTHING | B67_HT_NOT_SOUNDING | B67_HT_RESERVED |
+		  FIELD_PREP(B67_HT_MCS, rate->idx) |
+		  FIELD_PREP(B67_HT_LENGTH, len);
+
+	if (bw)
+		sig |= B67_HT_BW_40;
+	if (ldpc)
+		sig |= B67_HT_LDPC;
+	if (rate->flags & IEEE80211_TX_RC_SHORT_GI) {
+		sig |= B67_HT_SHORT_GI;
+		ri.flags |= RATE_INFO_FLAGS_SHORT_GI;
+	}
+	r->phy_ctl[0] = cpu_to_le16(B67_AC_TXP0_HT |
+				    FIELD_PREP(B67_AC_TXP0_BW, bw));
+	r->phy_ctl[1] = cpu_to_le16(wl->ac.mcs_po[bw][rate->idx % 8]);
+	r->phy_ctl[2] = cpu_to_le16(rate->idx);
+	put_unaligned_le32(lower_32_bits(sig), r->plcp);
+	put_unaligned_le16(upper_32_bits(sig), r->plcp + 4);
+	r->tx_rate = cpu_to_le16(cfg80211_calculate_bitrate(&ri) / 5);
+}
+
+/* VHT-SIG-A of a PPDU of an AP, group 63, also without its CRC and tail */
+static void b67_ac_rate_vht(struct b67_wl *wl, struct b67_ac_rate_block *r,
+			    const struct ieee80211_tx_rate *rate, bool ldpc)
+{
+	const unsigned int bw = b67_ac_tx_rate_bw(wl, rate);
+	const unsigned int mcs = ieee80211_rate_get_vht_mcs(rate);
+	const unsigned int nss = ieee80211_rate_get_vht_nss(rate);
+	struct rate_info ri = {
+		.flags = RATE_INFO_FLAGS_VHT_MCS,
+		.mcs = mcs,
+		.nss = nss,
+		.bw = b67_ac_rate_bws[bw],
+	};
+	u64 sig = B67_VHT_RESERVED1 | B67_VHT_RESERVED2 | B67_VHT_RESERVED3 |
+		  FIELD_PREP(B67_VHT_BW, bw) | FIELD_PREP(B67_VHT_GROUP, 63) |
+		  FIELD_PREP(B67_VHT_NSTS, nss - 1) |
+		  FIELD_PREP(B67_VHT_MCS, mcs);
+
+	if (ldpc)
+		sig |= B67_VHT_LDPC;
+	if (rate->flags & IEEE80211_TX_RC_SHORT_GI) {
+		sig |= B67_VHT_SHORT_GI;
+		ri.flags |= RATE_INFO_FLAGS_SHORT_GI;
+	}
+	r->phy_ctl[0] = cpu_to_le16(B67_AC_TXP0_VHT |
+				    FIELD_PREP(B67_AC_TXP0_BW, bw));
+	r->phy_ctl[1] = cpu_to_le16(wl->ac.mcs_po[bw][mcs]);
+	r->phy_ctl[2] = cpu_to_le16(FIELD_PREP(B67_AC_TXP2_MCS, mcs) |
+				    FIELD_PREP(B67_AC_TXP2_NSS, nss - 1));
+	put_unaligned_le32(lower_32_bits(sig), r->plcp);
+	put_unaligned_le16(upper_32_bits(sig), r->plcp + 4);
+	r->tx_rate = cpu_to_le16(cfg80211_calculate_bitrate(&ri) / 5);
+}
+
+/*
+ * The rate of the ACK after a frame at @r: the highest basic rate not above
+ * the legacy rate of the same modulation
+ */
+static struct ieee80211_rate *
+b67_ac_tx_basic_rate(struct b67_wl *wl, const struct ieee80211_tx_info *info,
+		     const struct ieee80211_tx_rate *r)
+{
+	static const u8 legacy[B67_PHY_AC_MCS] = { 0, 2, 3, 4, 5, 6, 7, 7, 7, 7 };
+	const struct ieee80211_vif *vif = info->control.vif;
+	unsigned int idx = r->idx;
+	unsigned long basic;
+
+	if (r->flags & IEEE80211_TX_RC_VHT_MCS)
+		idx = legacy[ieee80211_rate_get_vht_mcs(r)];
+	else if (r->flags & IEEE80211_TX_RC_MCS)
+		idx = legacy[r->idx % 8];
+	basic = vif ? vif->bss_conf.basic_rates & GENMASK(idx, 0) : 0;
+	return &wl->hw->wiphy->bands[info->band]->bitrates[basic ? __fls(basic) : 0];
+}
+
+/*
+ * The microcode tries the rates in order, and mac80211's count of each is not
+ * its: it goes on to the next one after the tries of B67_SHM_SH_SFFBLIM and
+ * _LFFBLIM, up to the limits in B67_SHM_SC_SRLIMIT and _LRLIMIT. Those after
+ * one that it does not take are cut from the frame, for its status.
+ */
+static void b67_ac_txh_rates(struct b67_wl *wl, struct b67_ac_txh *h,
+			     struct ieee80211_tx_info *info, unsigned int len)
+{
+	const bool ldpc = info->flags & IEEE80211_TX_CTL_LDPC;
+	struct ieee80211_tx_rate *rates = info->control.rates;
+	const bool vht = rates[0].flags & IEEE80211_TX_RC_VHT_MCS;
+	unsigned int i, bw;
+
+	for (i = 0; i < B67_AC_TX_RATES_MAX && b67_ac_tx_rate_ok(&rates[i]); i++) {
+		struct b67_ac_rate_block *r = &h->rate[i];
+
+		/* SVHT is of all the rates */
+		if (vht && !(rates[i].flags & IEEE80211_TX_RC_VHT_MCS))
+			break;
+		if (vht)
+			b67_ac_rate_vht(wl, r, &rates[i], ldpc);
+		else if (rates[i].flags & IEEE80211_TX_RC_MCS)
+			b67_ac_rate_ht(wl, r, &rates[i], ldpc, len);
+		else
+			b67_ac_rate_legacy(wl, r, rates[i].idx, len);
+		r->phy_ctl[0] |= cpu_to_le16(B67_AC_TXP0_NOT_SOUNDING |
+					     B67_AC_TXP0_CORES);
+		/* The primary channel in the frame's width, as b43's AC cores */
+		bw = FIELD_GET(B67_AC_TXP0_BW, le16_to_cpu(r->phy_ctl[0]));
+		r->phy_ctl[1] |= cpu_to_le16(FIELD_GET(B67_CHANSPEC_SB,
+						       wl->chanspec) >> bw);
+		r->fbw_info = cpu_to_le16(B67_AC_FBW_INFO);
+	}
+	/* Inference: it marks the last block. On each, most MPDUs are lost */
+	if (i)
+		h->rate[i - 1].rts_cts_ctl |= cpu_to_le16(B67_AC_RTS_CTS);
+	if (i < IEEE80211_TX_MAX_RATES)
+		rates[i].idx = -1;
+	/* All the tries at the one rate: without it, 3 */
+	if (i == 1)
+		h->mac_ctl_hi |= cpu_to_le16(B67_AC_TXC_FIX_RATE);
+	/* The frame as an A-MPDU of one, as VHT has no others */
+	if (vht)
+		h->mac_ctl_hi |= cpu_to_le16(B67_AC_TXC_SVHT);
+}
+
+/*
+ * The Duration field of a frame at an MCS, which mac80211 leaves 0: of the
+ * ACK after the last rate, as the chip's own firmware has it
+ */
+static void b67_ac_tx_duration(struct b67_wl *wl, struct sk_buff *skb)
+{
+	struct ieee80211_tx_info *info = IEEE80211_SKB_CB(skb);
+	const struct ieee80211_tx_rate *r = info->control.rates;
+	struct ieee80211_hdr *hdr = (void *)skb->data;
+	__le16 us;
+
+	while (r < &info->control.rates[IEEE80211_TX_MAX_RATES - 1] &&
+	       r[1].idx >= 0)
+		r++;
+	if (!(r->flags & (IEEE80211_TX_RC_MCS | IEEE80211_TX_RC_VHT_MCS)))
+		return;
+	us = ieee80211_generic_frame_duration(wl->hw, info->control.vif,
+					      info->band, B67_AC_ACK_LEN,
+					      b67_ac_tx_basic_rate(wl, info, r));
+	hdr->duration_id = cpu_to_le16(B67_AC_SIFS + le16_to_cpu(us));
+}
+
 static void b67_ac_txh_fill(struct b67_ac_dma *d, struct sk_buff *skb,
 			    u16 frame_id)
 {
 	struct ieee80211_tx_info *info = IEEE80211_SKB_CB(skb);
 	struct ieee80211_hdr *hdr = (void *)skb->data;
-	struct ieee80211_rate *rate = ieee80211_get_tx_rate(d->wl->hw, info);
 	const struct ieee80211_key_conf *key = info->control.hw_key;
 	unsigned int mpdu = skb->len;
 	struct b67_ac_txh *h;
 	u16 macl = B67_AC_TXC_STMSDU;
-	u16 r500k = rate ? rate->bitrate / 5 : 12;
-	u16 power = rate ? d->wl->ac.rate_po[info->control.rates[0].idx] : 0;
 	u8 *toe;
 
-	if (!(info->flags & IEEE80211_TX_CTL_NO_ACK))
+	if (!(info->flags & IEEE80211_TX_CTL_NO_ACK)) {
 		macl |= B67_AC_TXC_IACK;
+		b67_ac_tx_duration(d->wl, skb);
+	}
 	if (ieee80211_is_mgmt(hdr->frame_control))
 		macl |= B67_AC_TXC_UNK_200;
 
 	h = skb_push(skb, sizeof(*h));
 	memset(h, 0, sizeof(*h));
 	h->mac_ctl_lo = cpu_to_le16(macl);
-	h->mac_ctl_hi = cpu_to_le16(B67_AC_TXC_FIX_RATE);
 	h->chanspec = cpu_to_le16(d->wl->chanspec);
 	h->iv_offset = ieee80211_hdrlen(hdr->frame_control);
 	h->frame_len = cpu_to_le16(mpdu + FCS_LEN);
@@ -382,12 +592,7 @@ static void b67_ac_txh_fill(struct b67_ac_dma *d, struct sk_buff *skb,
 		h->cipher = B67_KEYW_ALGO_CCMP << 4;
 		h->key = key->hw_key_idx;
 	}
-	h->rate[0].phy_ctl[0] = cpu_to_le16(B67_AC_PHY0_LEGACY);
-	h->rate[0].phy_ctl[1] = cpu_to_le16(power);
-	b67_ac_lsig(h->rate[0].plcp, r500k, mpdu + FCS_LEN);
-	h->rate[0].fbw_info = cpu_to_le16(B67_AC_FBW_INFO);
-	h->rate[0].tx_rate = cpu_to_le16(r500k);
-	h->rate[0].rts_cts_ctl = cpu_to_le16(B67_AC_RTS_CTS);
+	b67_ac_txh_rates(d->wl, h, info, mpdu + FCS_LEN);
 
 	toe = skb_push(skb, B67_AC_TOE_LEN);
 	memset(toe, 0, B67_AC_TOE_LEN);
@@ -419,6 +624,9 @@ int b67_ac_dma_tx(struct b67_ac_dma *d, struct sk_buff *skb, bool group)
 	u64 data;
 	int err = 0;
 
+	/* An injected frame can ask for any */
+	if (!b67_ac_tx_rate_ok(&IEEE80211_SKB_CB(skb)->control.rates[0]))
+		return -EINVAL;
 	if (skb_headroom(skb) < B67_AC_TOE_LEN + B67_AC_TXH_LEN &&
 	    pskb_expand_head(skb, B67_AC_TOE_LEN + B67_AC_TXH_LEN, 0,
 			     GFP_ATOMIC))
@@ -471,6 +679,22 @@ bool b67_ac_dma_group_empty(struct b67_ac_dma *d)
 	return empty;
 }
 
+/*
+ * The tries at each rate block, a byte each in words 2 and 3. Of a frame with
+ * one block the second count is not of tries (b67_txs_read()).
+ */
+static void b67_ac_tx_tries(struct ieee80211_tx_info *info, const u32 *w)
+{
+	struct ieee80211_tx_rate *rates = info->status.rates;
+	unsigned int i;
+
+	for (i = 0; i < B67_AC_TX_RATES_MAX && rates[i].idx >= 0; i++)
+		rates[i].count = w[2 + i / 2] >> 16 * (i % 2) & 0xff;
+	rates[0].count = max_t(u8, rates[0].count, 1);
+	for (; i < IEEE80211_TX_MAX_RATES; i++)
+		rates[i].idx = -1;
+}
+
 static void b67_ac_tx_done(struct b67_ac_dma *d, unsigned int fifo,
 			   unsigned int slot, const u32 *w)
 {
@@ -502,8 +726,7 @@ static void b67_ac_tx_done(struct b67_ac_dma *d, unsigned int fifo,
 		info->flags |= IEEE80211_TX_STAT_NOACK_TRANSMITTED;
 	else if (w[0] & B67_AC_TXS_ACKED)
 		info->flags |= IEEE80211_TX_STAT_ACK;
-	info->status.rates[0].count = max_t(u32, w[2] & 0xff, 1);
-	info->status.rates[1].idx = -1;
+	b67_ac_tx_tries(info, w);
 	ieee80211_tx_status_ni(d->wl->hw, skb);
 	if (wake)
 		ieee80211_wake_queue(d->wl->hw,
