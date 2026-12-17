@@ -10,4 +10,4 @@ b67n-src	:= main.c fw.c beacon.c xmit.c rx.c txrec.c rc.c plcp.c m2m.c \
 
 # The BCM4366c0's AC-PHY and MAC, with the ac family (CONFIG_B43_NEXT_PHY_AC)
 b67n-ac		:= phy_ac.c tables_phy_ac.c phy_ac_cal.c radio_20693.c lmac.c ac.c \
-		   ac_dma.c
+		   ac_dma.c ac_beacon.c

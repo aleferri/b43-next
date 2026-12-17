@@ -788,8 +788,8 @@ out:
  * They are little-endian: the MAC is never big-endian, as neither b67 nor the
  * stock driver sets B67_MACCTL_BE. @len is at least 4.
  */
-static void b67_tpl_write(struct b67_wl *wl, u16 offset, const u8 *buf,
-			  unsigned int len)
+void b67_tpl_write(struct b67_wl *wl, u16 offset, const u8 *buf,
+		   unsigned int len)
 {
 	unsigned int i;
 
