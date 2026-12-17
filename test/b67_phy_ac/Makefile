@@ -99,10 +99,10 @@ MACUPS := $(if $(B67_FW_DIR),macup-36:macup:d024:d024:$(CAPTURE):1739f:18425)
 MACENS := macen-36:macen:d024:d024:$(CAPTURE):258ea:258f8
 
 # The temperature's: the first after an up, one of the watchdog's
-TEMPS := temp-36:temp:d024:d024:$(CAPTURE):dd7f7:ddfb1 \
-	temp-40:temp:d028:d028:$(SWEEP)/01-ch40-bw20:3f85c:40016 \
-	temp-100-80:temp:e06a:e06a:$(SWEEP)/10-ch100-bw80:2515a8:251d62 \
-	temp-56:temp:d038:d038:$(DFS)/01-ch56-bw20:a0359:a0b13
+TEMPS := temp-36:temp:d024:d024:$(CAPTURE):dd7f7:ddfb4 \
+	temp-40:temp:d028:d028:$(SWEEP)/01-ch40-bw20:3f85c:40019 \
+	temp-100-80:temp:e06a:e06a:$(SWEEP)/10-ch100-bw80:2515a8:251d65 \
+	temp-56:temp:d038:d038:$(DFS)/01-ch56-bw20:a0359:a0b16
 
 # A segment: name, mode, chanspec, the one programmed before, capture, first
 # and last seq. An ap is the init of an up as an AP (capture_efw_ap.sh), from
