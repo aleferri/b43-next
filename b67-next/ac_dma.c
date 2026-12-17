@@ -63,16 +63,17 @@
 #define B67_AC_RX_PAD		2
 #define B67_AC_PLCP_LEN		6
 #define B67_AC_RXH_PHY0		4
+#define B67_AC_RXH_SUBBANDS	7	/* Of 20 MHz from the lowest, with a signal */
 #define B67_AC_RXH_RSSI		9	/* A byte a core, in dBm */
 #define B67_AC_RXH_STATUS1	16
-#define B67_AC_RXH_CHAN		22
+#define B67_AC_RXH_CHAN		22	/* The microcode's, shared memory 0xa0 */
 #define B67_AC_RX_CORES		4
 #define  B67_AC_RXS1_FCSERR	0x0001
 #define  B67_AC_RXS1_PAD	0x0004	/* Two bytes before the PLCP */
 #define  B67_AC_RXS1_DEC	0x0008	/* Decrypted, or tried to */
 #define  B67_AC_RXS1_DECERR	0x0010
 #define  B67_AC_RXS1_KEY	0x07E0	/* The key's entry */
-#define  B67_AC_PHY0_RSSI	0x0020	/* The RSSI bytes are valid */
+#define  B67_AC_PHY0_RSSI	0x0020	/* The RSSI and subband bytes are valid */
 #define  B67_AC_PHY0_FTYPE	0x0003
 #define   B67_AC_FTYPE_OFDM	1
 #define   B67_AC_FTYPE_HT	2
@@ -577,6 +578,27 @@ static s8 b67_ac_rx_rssi(const u8 *h)
 	return best - 2;
 }
 
+/*
+ * The channel of a frame: the primary one, or where a 20 MHz frame was
+ * received. On a wider chanspec those of all its 20 MHz channels come in.
+ */
+static int b67_ac_rx_freq(const u8 *h, u16 phy0,
+			  const struct ieee80211_rx_status *rs)
+{
+	const u16 chanspec = get_unaligned_le16(h + B67_AC_RXH_CHAN);
+	unsigned int sb = FIELD_GET(B67_CHANSPEC_SB, chanspec);
+	unsigned int width = 20 << b67_chanspec_bw(chanspec);
+	unsigned long subbands;
+
+	subbands = h[B67_AC_RXH_SUBBANDS] & GENMASK(width / 20 - 1, 0);
+	if (width > 20 && rs->bw == RATE_INFO_BW_20 &&
+	    phy0 & B67_AC_PHY0_RSSI && subbands && !(subbands & BIT(sb)))
+		sb = __ffs(subbands);
+	return ieee80211_channel_to_frequency(chanspec & B67_CHANSPEC_CHAN,
+					      NL80211_BAND_5GHZ) -
+	       (width - 20) / 2 + 20 * sb;
+}
+
 static void b67_ac_rx_frame(struct b67_ac_dma *d, struct sk_buff *skb)
 {
 	struct b67_wl *wl = d->wl;
@@ -587,15 +609,15 @@ static void b67_ac_rx_frame(struct b67_ac_dma *d, struct sk_buff *skb)
 	u16 s1 = get_unaligned_le16(h + B67_AC_RXH_STATUS1);
 	unsigned int pad = s1 & B67_AC_RXS1_PAD ? B67_AC_RX_PAD : 0;
 
+	/* A short header, without a chanspec: an A-MSDU's piece */
 	if (len < pad + B67_AC_PLCP_LEN + 10 + FCS_LEN ||
-	    B67_AC_RXHDR_LEN + len > B67_AC_RX_BUF) {
+	    B67_AC_RXHDR_LEN + len > B67_AC_RX_BUF ||
+	    !get_unaligned_le16(h + B67_AC_RXH_CHAN)) {
 		dev_kfree_skb_any(skb);
 		return;
 	}
 	memset(rs, 0, sizeof(*rs));
 	rs->band = NL80211_BAND_5GHZ;
-	rs->freq = ieee80211_channel_to_frequency(wl->chanspec & 0xff,
-						  NL80211_BAND_5GHZ);
 	if (phy0 & B67_AC_PHY0_RSSI)
 		rs->signal = b67_ac_rx_rssi(h);
 	else
@@ -607,6 +629,7 @@ static void b67_ac_rx_frame(struct b67_ac_dma *d, struct sk_buff *skb)
 	    test_bit(FIELD_GET(B67_AC_RXS1_KEY, s1), wl->rx_keys))
 		rs->flag |= RX_FLAG_DECRYPTED;
 	b67_ac_rx_rate(h + B67_AC_RXHDR_LEN + pad, phy0, rs);
+	rs->freq = b67_ac_rx_freq(h, phy0, rs);
 	skb_put(skb, B67_AC_RXHDR_LEN + len);
 	skb_pull(skb, B67_AC_RXHDR_LEN + pad + B67_AC_PLCP_LEN);
 	ieee80211_rx_ni(wl->hw, skb);
