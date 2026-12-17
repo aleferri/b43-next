@@ -3,8 +3,9 @@
  * The BCM4366c0 (802.11 core rev 65, AC-PHY rev 33) on b67: its probe, up
  * and down, in the firmware's order: the core's reset, the microcode and
  * the MAC's init (lmac.c), the PHY's init on the chanspec, the MAC's
- * enable, the temperature, the calibration with the MAC suspended; then a
- * watchdog that reads the temperature every tenth second, as the firmware.
+ * enable, the temperature; the calibration with the MAC suspended, on the
+ * first channel where the driver may transmit; then a watchdog that reads
+ * the temperature every tenth second, as the firmware.
  *
  * Frames go through ac_dma.c, at the legacy OFDM rates of the 5 GHz band
  * on 20 MHz channels, to a station, an access point or a monitor interface.
@@ -62,6 +63,7 @@ struct b67_ac_dev {
 	unsigned int irqs;	/* The IRQ thread's runs */
 	unsigned int irqs_seen;	/* Of them, at the watchdog's last tick */
 	bool irq_on;
+	bool cal_due;		/* No calibration since the PHY's init */
 	bool up;
 };
 
@@ -146,17 +148,15 @@ static int b67_ac_tempsense(struct b67_wl *wl)
 	return 0;
 }
 
-/* The temperature, then a calibration with the MAC suspended */
+/* With the MAC suspended */
 static int b67_ac_calibrate(struct b67_wl *wl)
 {
-	int err;
+	int err = b67_lmac_suspend(wl);
 
-	err = b67_ac_tempsense(wl);
-	if (!err)
-		err = b67_lmac_suspend(wl);
 	if (err)
 		return err;
 	err = b67_phy_ac_calibrate(wl);
+	wl->ac_dev->cal_due = err;
 	b67_lmac_resume(wl);
 	return err;
 }
@@ -272,7 +272,9 @@ static int b67_ac_up(struct b67_wl *wl)
 	b67_shm_write16(wl, B67_SHM_SHARED, B67_SHM_SH_AGING_THRSH,
 			B67_AC_AGING_THRSH);
 	b67_lmac_enable(wl);
-	err = b67_ac_calibrate(wl);
+	/* The calibration comes with the channel: b67_ac_config_chan() */
+	m->cal_due = true;
+	err = b67_ac_tempsense(wl);
 	if (!err)
 		err = b67_ac_irq_on(wl);
 	if (err)
@@ -399,8 +401,10 @@ static int b67_ac_set_chanspec(struct b67_wl *wl, u16 chanspec)
 		return err;
 	wl->chanspec = chanspec;
 	err = b67_phy_ac_switch_chanspec(wl, chanspec);
-	if (err == -EOPNOTSUPP)
+	if (err == -EOPNOTSUPP) {
 		err = b67_phy_ac_init_chanspec(wl, chanspec);
+		wl->ac_dev->cal_due = true;
+	}
 	if (!err) {
 		wl->ac.chanspec = chanspec;
 		b67_phy_ac_set_power(wl, wl->hw->conf.power_level);
@@ -486,16 +490,38 @@ static void b67_ac_op_remove_interface(struct ieee80211_hw *hw,
 	}
 }
 
+/*
+ * There is no radar detection: a calibration, which makes tones, only on a
+ * channel where the driver may transmit, after the PHY's init
+ */
+static int b67_ac_config_chan(struct b67_wl *wl,
+			      const struct cfg80211_chan_def *def)
+{
+	const bool tx_ok = !(def->chan->flags & (IEEE80211_CHAN_DISABLED |
+						 IEEE80211_CHAN_NO_IR |
+						 IEEE80211_CHAN_RADAR));
+	struct b67_ac_dev *m = wl->ac_dev;
+	u16 chanspec = def->chan->hw_value;
+	int err = 0;
+
+	if (m->up && chanspec != wl->chanspec)
+		err = b67_ac_set_chanspec(wl, chanspec);
+	wl->chanspec = chanspec;
+	if (!err && m->up && m->cal_due && tx_ok)
+		err = b67_ac_calibrate(wl);
+	return err;
+}
+
 static int b67_ac_op_config(struct ieee80211_hw *hw, int radio_idx,
 			    u32 changed)
 {
 	struct b67_wl *wl = hw->priv;
-	struct ieee80211_channel *chan = hw->conf.chandef.chan;
+	int err;
 
-	if (changed & IEEE80211_CONF_CHANGE_CHANNEL && chan) {
-		if (wl->ac_dev->up && chan->hw_value != wl->chanspec)
-			return b67_ac_set_chanspec(wl, chan->hw_value);
-		wl->chanspec = chan->hw_value;
+	if (changed & IEEE80211_CONF_CHANGE_CHANNEL && hw->conf.chandef.chan) {
+		err = b67_ac_config_chan(wl, &hw->conf.chandef);
+		if (err)
+			return err;
 	}
 	if (changed & IEEE80211_CONF_CHANGE_POWER && wl->ac_dev->up)
 		return b67_ac_set_power(wl);
