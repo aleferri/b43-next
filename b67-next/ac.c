@@ -250,6 +250,8 @@ static int b67_ac_up(struct b67_wl *wl)
 	 * at a table access after a tone.
 	 */
 	b67_ioctl_maskset(wl->core, ~0, B67_BCMA_IOCTL_MACPHYCLKEN);
+	/* As a switch. The microcode refuses frames for another chanspec */
+	b67_shm_write16(wl, B67_SHM_SHARED, B67_SHM_SH_CHAN, wl->chanspec);
 	err = b67_phy_ac_init_chanspec(wl, wl->chanspec);
 	if (err)
 		goto fail;
