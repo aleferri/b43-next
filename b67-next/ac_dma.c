@@ -28,6 +28,7 @@
 #include "b67.h"
 #include "dma.h"
 #include "lmac.h"
+#include "plcp.h"
 #include "rx.h"
 #include "txrec.h"
 
@@ -66,6 +67,7 @@
 #define B67_AC_RXH_SUBBANDS	7	/* Of 20 MHz from the lowest, with a signal */
 #define B67_AC_RXH_RSSI		9	/* A byte a core, in dBm */
 #define B67_AC_RXH_STATUS1	16
+#define B67_AC_RXH_TIME		20	/* The low half of the TSF */
 #define B67_AC_RXH_CHAN		22	/* The microcode's, shared memory 0xa0 */
 #define B67_AC_RX_CORES		4
 #define  B67_AC_RXS1_FCSERR	0x0001
@@ -144,6 +146,10 @@ struct b67_ac_rxq {
 	struct sk_buff *skb[B67_AC_DESCS];
 	dma_addr_t map[B67_AC_DESCS];
 	unsigned int next;		/* The next slot the engine fills */
+	/* Of the last PLCP header with a rate, for the rest of its A-MPDU */
+	u8 plcp[B67_AC_PLCP_LEN];
+	u16 time;
+	bool plcp_ok;
 };
 
 struct b67_ac_dma {
@@ -521,6 +527,28 @@ void b67_ac_dma_txstatus(struct b67_ac_dma *d)
 	}
 }
 
+/*
+ * The PLCP header of a frame. Of an A-MPDU only the first MPDU has one, and
+ * all have the same time: the others take that one's. False if none is known.
+ */
+static bool b67_ac_rx_plcp(struct b67_ac_rxq *q, const u8 *h, const u8 **plcp,
+			   u16 phy0)
+{
+	const u16 time = get_unaligned_le16(h + B67_AC_RXH_TIME);
+	const unsigned int ftype = phy0 & B67_AC_PHY0_FTYPE;
+
+	if ((ftype != B67_AC_FTYPE_HT && ftype != B67_AC_FTYPE_VHT) ||
+	    b67_plcp_sig_ok(get_unaligned_le32(*plcp) |
+			    (u64)get_unaligned_le16(*plcp + 4) << 32)) {
+		memcpy(q->plcp, *plcp, B67_AC_PLCP_LEN);
+		q->time = time;
+		q->plcp_ok = true;
+		return true;
+	}
+	*plcp = q->plcp;
+	return q->plcp_ok && q->time == time;
+}
+
 /* The rate of a frame from its PLCP, by the format PHY status 0 names */
 static void b67_ac_rx_rate(const u8 *plcp, u16 phy0,
 			   struct ieee80211_rx_status *rs)
@@ -599,7 +627,8 @@ static int b67_ac_rx_freq(const u8 *h, u16 phy0,
 	       (width - 20) / 2 + 20 * sb;
 }
 
-static void b67_ac_rx_frame(struct b67_ac_dma *d, struct sk_buff *skb)
+static void b67_ac_rx_frame(struct b67_ac_dma *d, struct b67_ac_rxq *q,
+			    struct sk_buff *skb)
 {
 	struct b67_wl *wl = d->wl;
 	struct ieee80211_rx_status *rs = IEEE80211_SKB_RXCB(skb);
@@ -608,6 +637,7 @@ static void b67_ac_rx_frame(struct b67_ac_dma *d, struct sk_buff *skb)
 	u16 phy0 = get_unaligned_le16(h + B67_AC_RXH_PHY0);
 	u16 s1 = get_unaligned_le16(h + B67_AC_RXH_STATUS1);
 	unsigned int pad = s1 & B67_AC_RXS1_PAD ? B67_AC_RX_PAD : 0;
+	const u8 *plcp;
 
 	/* A short header, without a chanspec: an A-MSDU's piece */
 	if (len < pad + B67_AC_PLCP_LEN + 10 + FCS_LEN ||
@@ -628,7 +658,14 @@ static void b67_ac_rx_frame(struct b67_ac_dma *d, struct sk_buff *skb)
 	if ((s1 & (B67_AC_RXS1_DEC | B67_AC_RXS1_DECERR)) == B67_AC_RXS1_DEC &&
 	    test_bit(FIELD_GET(B67_AC_RXS1_KEY, s1), wl->rx_keys))
 		rs->flag |= RX_FLAG_DECRYPTED;
-	b67_ac_rx_rate(h + B67_AC_RXHDR_LEN + pad, phy0, rs);
+	plcp = h + B67_AC_RXHDR_LEN + pad;
+	if (b67_ac_rx_plcp(q, h, &plcp, phy0)) {
+		b67_ac_rx_rate(plcp, phy0, rs);
+	} else {
+		/* As b67_plcp_parse(): mac80211 shows no rate */
+		rs->encoding = RX_ENC_HE;
+		rs->nss = 1;
+	}
 	rs->freq = b67_ac_rx_freq(h, phy0, rs);
 	skb_put(skb, B67_AC_RXHDR_LEN + len);
 	skb_pull(skb, B67_AC_RXHDR_LEN + pad + B67_AC_PLCP_LEN);
@@ -688,7 +725,7 @@ void b67_ac_dma_rx(struct b67_ac_dma *d)
 			q->skb[i] = NULL;
 			q->next = (i + 1) % B67_AC_DESCS;
 			if (!b67_ac_rx_refill(d, f, j))
-				b67_ac_rx_frame(d, skb);
+				b67_ac_rx_frame(d, q, skb);
 			else if (b67_ac_rx_post(d, f, j, skb))
 				dev_kfree_skb_any(skb);
 		}

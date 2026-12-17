@@ -142,6 +142,7 @@ static inline unsigned int b67_rtap_len(const struct ieee80211_rx_status *st)
 	return len;
 }
 
+bool b67_plcp_sig_ok(u64 sig);
 bool b67_plcp_he_tb_trig(struct ieee80211_rx_status *status,
 			 struct ieee80211_radiotap_he *he, u64 ci, u32 ui,
 			 bool exact);
