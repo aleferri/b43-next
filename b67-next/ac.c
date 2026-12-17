@@ -449,7 +449,7 @@ static void b67_ac_op_bss_info_changed(struct ieee80211_hw *hw,
 	if (!(changed & BSS_CHANGED_BSSID) || !wl->ac_dev->up)
 		return;
 	if (conf->bssid && !is_zero_ether_addr(conf->bssid))
-		b67_amt_write(wl, B67_AMT_BSSID, conf->bssid, B67_AMT_F_BSSID);
+		b67_amt_write(wl, B67_AMT_BSSID, conf->bssid, B67_AMT_F_BSSID_STA);
 	else
 		b67_amt_write(wl, B67_AMT_BSSID, NULL, 0);
 }
