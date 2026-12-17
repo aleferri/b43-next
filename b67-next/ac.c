@@ -498,6 +498,16 @@ static void b67_ac_ap_changed(struct b67_wl *wl, struct ieee80211_vif *vif,
 	}
 }
 
+/* In any context. The TIM of the next beacon */
+static int b67_ac_op_set_tim(struct ieee80211_hw *hw,
+			     struct ieee80211_sta *sta, bool set)
+{
+	struct b67_wl *wl = hw->priv;
+
+	wiphy_delayed_work_queue(hw->wiphy, &wl->ac_dev->beacon, 0);
+	return 0;
+}
+
 /* Of a station, the BSSID's entry of the address match table */
 static void b67_ac_op_bss_info_changed(struct ieee80211_hw *hw,
 				       struct ieee80211_vif *vif,
@@ -560,6 +570,7 @@ static const struct ieee80211_ops b67_ac_ops = {
 	.bss_info_changed	= b67_ac_op_bss_info_changed,
 	.configure_filter	= b67_ac_op_configure_filter,
 	.conf_tx		= b67_ac_op_conf_tx,
+	.set_tim		= b67_ac_op_set_tim,
 };
 
 /* The 20 MHz channels of b67_phy_ac_chans[] */
