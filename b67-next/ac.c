@@ -33,6 +33,8 @@
 
 #define B67_AC_WATCHDOG_MS	1000
 #define B67_AC_TEMP_TICKS	10
+#define B67_AC_TXERR_TICKS	5	/* In a row with PHY TX errors */
+#define B67_AC_IRQ_PHY_TXERR	0x00000800	/* As b43's */
 #define B67_AC_BEACON_MS	10	/* Until a template is free */
 #define B67_AC_POWER_MAX	17	/* dBm, not tested above */
 #define B67_AC_RNG		0x65a	/* Where rev 130 has B67_MMIO_RNG */
@@ -51,6 +53,7 @@ struct b67_ac_dev {
 	struct b67_lmac_rings rings;
 	struct wiphy_delayed_work watchdog;
 	unsigned int ticks;
+	unsigned int txerr_ticks;
 	u32 temp[4];		/* b67_phy_ac_tempsense()'s, the last */
 	struct ieee80211_supported_band band;
 	struct ieee80211_vif *vif;	/* The station's or the AP's */
@@ -282,6 +285,9 @@ static int b67_ac_up(struct b67_wl *wl)
 	b67_ac_filter_write(wl);
 	m->up = true;
 	m->ticks = 0;
+	m->txerr_ticks = 0;
+	/* Those that a full FIFO stopped before a down or a hang */
+	ieee80211_wake_queues(wl->hw);
 	wiphy_delayed_work_queue(wl->hw->wiphy, &m->watchdog,
 				 msecs_to_jiffies(B67_AC_WATCHDOG_MS));
 	dev_info(&wl->core->dev, "up on chanspec 0x%04x, microcode %u.%u, temperature sums %u %u %u %u\n",
@@ -315,6 +321,8 @@ static void b67_ac_down(struct b67_wl *wl)
 	b67_ac_dma_stop(m->dma);
 	bcmn_core_disable(wl->core, 0);
 	wl->state = 0;
+	/* The reset clears the key table; a restart sets mac80211's keys again */
+	bitmap_zero(wl->rx_keys, B67_RX_KEYS);
 }
 
 /*
@@ -338,6 +346,27 @@ static void b67_ac_irq_missed(struct b67_wl *wl)
 	m->irqs_seen = irqs;
 }
 
+/*
+ * Whether only a new up helps: the main PSM's watchdog (as on rev 130), PHY
+ * TX errors that do not end, or an operation that failed and left the MAC
+ * suspended or the PHY's state faulted
+ */
+static bool b67_ac_hung(struct b67_wl *wl)
+{
+	const u32 reason = b67_read32(wl, B67_MMIO_GEN_IRQ_REASON);
+	struct b67_ac_dev *m = wl->ac_dev;
+
+	b67_write32(wl, B67_MMIO_GEN_IRQ_REASON, B67_AC_IRQ_PHY_TXERR);
+	if (reason & B67_AC_IRQ_PHY_TXERR)
+		m->txerr_ticks++;
+	else
+		m->txerr_ticks = 0;
+	return reason & B67_IRQ_TIMER0 ||
+	       m->txerr_ticks >= B67_AC_TXERR_TICKS ||
+	       !(wl->state & B67_STATE_MAC_EN) ||
+	       wl->state & B67_STATE_FAULTED;
+}
+
 static void b67_ac_watchdog(struct wiphy *wiphy, struct wiphy_work *work)
 {
 	struct b67_ac_dev *m = container_of(work, struct b67_ac_dev,
@@ -350,6 +379,15 @@ static void b67_ac_watchdog(struct wiphy *wiphy, struct wiphy_work *work)
 	if (++m->ticks % B67_AC_TEMP_TICKS == 0)
 		b67_ac_tempsense(wl);
 	b67_ac_irq_missed(wl);
+	if (b67_ac_hung(wl)) {
+		dev_err(&wl->core->dev, "restart: interrupt reason 0x%08x, state 0x%04x, PHY TX errors for %u s\n",
+			b67_read32(wl, B67_MMIO_GEN_IRQ_REASON), wl->state,
+			m->txerr_ticks);
+		/* mac80211's start comes after this work, with the rest of it */
+		ieee80211_restart_hw(hw);
+		b67_ac_down(wl);
+		return;
+	}
 	wiphy_delayed_work_queue(wiphy, &m->watchdog,
 				 msecs_to_jiffies(B67_AC_WATCHDOG_MS));
 }
@@ -473,8 +511,9 @@ static int b67_ac_op_add_interface(struct ieee80211_hw *hw,
 
 	if (vif->type == NL80211_IFTYPE_MONITOR)
 		return 0;
+	/* A restart adds the same one again */
 	if ((vif->type != NL80211_IFTYPE_STATION &&
-	     vif->type != NL80211_IFTYPE_AP) || m->vif)
+	     vif->type != NL80211_IFTYPE_AP) || (m->vif && m->vif != vif))
 		return -EOPNOTSUPP;
 	m->vif = vif;
 	if (m->up)
