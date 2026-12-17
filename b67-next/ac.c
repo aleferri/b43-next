@@ -30,6 +30,7 @@
 
 #define B67_AC_WATCHDOG_MS	1000
 #define B67_AC_TEMP_TICKS	10
+#define B67_AC_POWER_MAX	17	/* dBm, not tested above */
 #define B67_AC_PHY_TYPE		0x0b
 #define B67_AC_PHY_REV		33
 #define B67_AC_IRQS		(B67_AC_IRQ_DMA | B67_IRQ_TX_OK)
@@ -251,6 +252,7 @@ static int b67_ac_up(struct b67_wl *wl)
 	if (err)
 		goto fail;
 	wl->ac.chanspec = wl->chanspec;
+	b67_phy_ac_set_power(wl, wl->hw->conf.power_level);
 	b67_lmac_enable(wl);
 	err = b67_ac_calibrate(wl);
 	if (!err)
@@ -334,8 +336,6 @@ static int b67_ac_set_chanspec(struct b67_wl *wl, u16 chanspec)
 {
 	int err;
 
-	if (chanspec == wl->chanspec)
-		return 0;
 	err = b67_lmac_suspend(wl);
 	if (err)
 		return err;
@@ -343,10 +343,23 @@ static int b67_ac_set_chanspec(struct b67_wl *wl, u16 chanspec)
 	err = b67_phy_ac_switch_chanspec(wl, chanspec);
 	if (err == -EOPNOTSUPP)
 		err = b67_phy_ac_init_chanspec(wl, chanspec);
-	if (!err)
+	if (!err) {
 		wl->ac.chanspec = chanspec;
+		b67_phy_ac_set_power(wl, wl->hw->conf.power_level);
+	}
 	b67_lmac_resume(wl);
 	return err;
+}
+
+static int b67_ac_set_power(struct b67_wl *wl)
+{
+	int err = b67_lmac_suspend(wl);
+
+	if (err)
+		return err;
+	b67_phy_ac_set_power(wl, wl->hw->conf.power_level);
+	b67_lmac_resume(wl);
+	return 0;
 }
 
 static void b67_ac_op_tx(struct ieee80211_hw *hw,
@@ -409,13 +422,14 @@ static int b67_ac_op_config(struct ieee80211_hw *hw, int radio_idx,
 	struct b67_wl *wl = hw->priv;
 	struct ieee80211_channel *chan = hw->conf.chandef.chan;
 
-	if (!(changed & IEEE80211_CONF_CHANGE_CHANNEL) || !chan)
-		return 0;
-	if (!wl->ac_dev->up) {
+	if (changed & IEEE80211_CONF_CHANGE_CHANNEL && chan) {
+		if (wl->ac_dev->up && chan->hw_value != wl->chanspec)
+			return b67_ac_set_chanspec(wl, chan->hw_value);
 		wl->chanspec = chan->hw_value;
-		return 0;
 	}
-	return b67_ac_set_chanspec(wl, chan->hw_value);
+	if (changed & IEEE80211_CONF_CHANGE_POWER && wl->ac_dev->up)
+		return b67_ac_set_power(wl);
+	return 0;
 }
 
 /* The BSSID's entry of the address match table, as the firmware's */
@@ -495,7 +509,7 @@ static int b67_ac_band(struct b67_wl *wl)
 		ch[n].center_freq = ieee80211_channel_to_frequency(cs & 0xff,
 							NL80211_BAND_5GHZ);
 		ch[n].hw_value = cs;
-		ch[n].max_power = 20;
+		ch[n].max_power = B67_AC_POWER_MAX;
 		n++;
 	}
 	band->band = NL80211_BAND_5GHZ;
