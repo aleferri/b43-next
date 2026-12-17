@@ -7,10 +7,10 @@
  * watchdog that reads the temperature every tenth second, as the firmware.
  *
  * Frames go through ac_dma.c, at the legacy OFDM rates of the 5 GHz band
- * on 20 MHz channels, to a station or a monitor interface. Not seen by any
- * capture: the core's wrapper bits, as b43's AC core reset sets them, and
- * the core's interrupt through the PCIe2 core of a chip whose own CPU
- * takes it otherwise.
+ * on 20 MHz channels, to a station, an access point without encryption or a
+ * monitor interface. Not seen by any capture: the core's wrapper bits, as
+ * b43's AC core reset sets them, and the core's interrupt through the PCIe2
+ * core of a chip whose own CPU takes it otherwise.
  */
 
 #include <linux/etherdevice.h>
@@ -20,6 +20,7 @@
 #include <net/mac80211.h>
 
 #include "ac.h"
+#include "ac_beacon.h"
 #include "ac_dma.h"
 #include "b67.h"
 #include "lmac.h"
@@ -30,6 +31,7 @@
 
 #define B67_AC_WATCHDOG_MS	1000
 #define B67_AC_TEMP_TICKS	10
+#define B67_AC_BEACON_MS	10	/* Until a template is free */
 #define B67_AC_POWER_MAX	17	/* dBm, not tested above */
 #define B67_AC_RNG		0x65a	/* Where rev 130 has B67_MMIO_RNG */
 /* The firmware's. With 0 the microcode drops half of the frames as too old */
@@ -47,7 +49,9 @@ struct b67_ac_dev {
 	unsigned int ticks;
 	u32 temp[4];		/* b67_phy_ac_tempsense()'s, the last */
 	struct ieee80211_supported_band band;
-	struct ieee80211_vif *vif;	/* The station's */
+	struct ieee80211_vif *vif;	/* The station's or the AP's */
+	struct ieee80211_vif *ap;	/* With its beacon on */
+	struct wiphy_delayed_work beacon;
 	u32 filter;		/* MACCTL's filter bits */
 	struct mutex service;	/* The rings, by the IRQ or the watchdog */
 	unsigned int irqs;	/* The IRQ thread's runs */
@@ -294,6 +298,7 @@ static void b67_ac_down(struct b67_wl *wl)
 		return;
 	m->up = false;
 	wiphy_delayed_work_cancel(wl->hw->wiphy, &m->watchdog);
+	wiphy_delayed_work_cancel(wl->hw->wiphy, &m->beacon);
 	b67_ac_irq_off(wl);
 	b67_lmac_stop(wl);
 	b67_ac_dma_stop(m->dma);
@@ -336,6 +341,17 @@ static void b67_ac_watchdog(struct wiphy *wiphy, struct wiphy_work *work)
 	b67_ac_irq_missed(wl);
 	wiphy_delayed_work_queue(wiphy, &m->watchdog,
 				 msecs_to_jiffies(B67_AC_WATCHDOG_MS));
+}
+
+static void b67_ac_beacon_work(struct wiphy *wiphy, struct wiphy_work *work)
+{
+	struct b67_ac_dev *m = container_of(work, struct b67_ac_dev,
+					    beacon.work);
+	struct ieee80211_hw *hw = wiphy_to_ieee80211_hw(wiphy);
+
+	if (m->up && m->ap && !b67_ac_beacon_update(hw->priv, m->ap))
+		wiphy_delayed_work_queue(wiphy, &m->beacon,
+					 msecs_to_jiffies(B67_AC_BEACON_MS));
 }
 
 /* A chanspec change: a switch where the PHY has one, an init otherwise */
@@ -391,7 +407,10 @@ static void b67_ac_op_stop(struct ieee80211_hw *hw, bool suspend)
 	b67_ac_down(hw->priv);
 }
 
-/* One station, its address the one the microcode acknowledges for */
+/*
+ * One station or access point, its address the one the microcode
+ * acknowledges for
+ */
 static int b67_ac_op_add_interface(struct ieee80211_hw *hw,
 				   struct ieee80211_vif *vif)
 {
@@ -400,7 +419,8 @@ static int b67_ac_op_add_interface(struct ieee80211_hw *hw,
 
 	if (vif->type == NL80211_IFTYPE_MONITOR)
 		return 0;
-	if (vif->type != NL80211_IFTYPE_STATION || m->vif)
+	if ((vif->type != NL80211_IFTYPE_STATION &&
+	     vif->type != NL80211_IFTYPE_AP) || m->vif)
 		return -EOPNOTSUPP;
 	m->vif = vif;
 	if (m->up)
@@ -460,7 +480,25 @@ static int b67_ac_op_conf_tx(struct ieee80211_hw *hw,
 	return 0;
 }
 
-/* The BSSID's entry of the address match table, as the firmware's */
+static void b67_ac_ap_changed(struct b67_wl *wl, struct ieee80211_vif *vif,
+			      struct ieee80211_bss_conf *conf, u64 changed)
+{
+	struct b67_ac_dev *m = wl->ac_dev;
+
+	if (changed & BSS_CHANGED_BEACON_ENABLED) {
+		m->ap = conf->enable_beacon ? vif : NULL;
+		if (m->ap) {
+			b67_ac_beacon_work(wl->hw->wiphy, &m->beacon.work);
+			b67_ac_bss_start(wl, conf);
+		} else {
+			b67_ac_bss_stop(wl);
+		}
+	} else if (changed & BSS_CHANGED_BEACON) {
+		b67_ac_beacon_work(wl->hw->wiphy, &m->beacon.work);
+	}
+}
+
+/* Of a station, the BSSID's entry of the address match table */
 static void b67_ac_op_bss_info_changed(struct ieee80211_hw *hw,
 				       struct ieee80211_vif *vif,
 				       struct ieee80211_bss_conf *conf,
@@ -468,7 +506,13 @@ static void b67_ac_op_bss_info_changed(struct ieee80211_hw *hw,
 {
 	struct b67_wl *wl = hw->priv;
 
-	if (!(changed & BSS_CHANGED_BSSID) || !wl->ac_dev->up)
+	if (!wl->ac_dev->up)
+		return;
+	if (vif->type == NL80211_IFTYPE_AP) {
+		b67_ac_ap_changed(wl, vif, conf, changed);
+		return;
+	}
+	if (!(changed & BSS_CHANGED_BSSID))
 		return;
 	if (conf->bssid && !is_zero_ether_addr(conf->bssid))
 		b67_amt_write(wl, B67_AMT_BSSID, conf->bssid, B67_AMT_F_BSSID_STA);
@@ -585,6 +629,7 @@ int b67_ac_probe(struct bcmn_device *core, const struct b67_chip *chip)
 		goto err_free;
 	}
 	wiphy_delayed_work_init(&wl->ac_dev->watchdog, b67_ac_watchdog);
+	wiphy_delayed_work_init(&wl->ac_dev->beacon, b67_ac_beacon_work);
 	mutex_init(&wl->ac_dev->service);
 	err = b67_ac_of_addr(core, wl->addr);
 	if (err == -EPROBE_DEFER)
@@ -600,6 +645,7 @@ int b67_ac_probe(struct bcmn_device *core, const struct b67_chip *chip)
 		goto err_dma;
 
 	hw->wiphy->interface_modes = BIT(NL80211_IFTYPE_STATION) |
+				     BIT(NL80211_IFTYPE_AP) |
 				     BIT(NL80211_IFTYPE_MONITOR);
 	hw->queues = B67_AC_TX_FIFOS;
 	hw->max_rates = 1;

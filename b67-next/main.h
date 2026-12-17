@@ -31,6 +31,8 @@ u16 b67_shm_read16(struct b67_wl *wl, u16 routing, u16 offset);
 void b67_shm_write32(struct b67_wl *wl, u16 routing, u16 offset, u32 value);
 void b67_shm_write16(struct b67_wl *wl, u16 routing, u16 offset, u16 value);
 
+void b67_tpl_write(struct b67_wl *wl, u16 offset, const u8 *buf,
+		   unsigned int len);
 void b67_amt_write(struct b67_wl *wl, u16 index, const u8 *addr, u16 flags);
 
 void b67_update_basic_rates(struct b67_wl *wl,
