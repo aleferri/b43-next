@@ -2108,8 +2108,8 @@ static void b67_phy_ac_chanspec_restore(struct b67_wl *wl,
 #define B67_PHY_AC_OFDM(code)	(B67_SHM_SH_OFDMDIRECT + 2 * (code))
 #define B67_PHY_AC_CCK(code)	(B67_SHM_SH_CCKDIRECT + 2 * (code))
 
-/* Unknown words of a legacy rate's block */
-#define B67_PHY_AC_RATE_UNK_0E	0x0e
+/* Words of a legacy rate's block: its power under the target, an unknown one */
+#define B67_PHY_AC_RATE_PO	0x0e
 #define B67_PHY_AC_RATE_UNK_12	0x12
 
 /*
@@ -2307,7 +2307,7 @@ static void b67_phy_ac_txpwrctrl_setup(struct b67_wl *wl,
 	b67_shm_write16(wl, B67_SHM_SHARED, 0x0098, 0x03c5);
 	for (i = 0; i < ARRAY_SIZE(words); i++)
 		b67_phy_ac_rate_word(wl, words[i][0],
-				     B67_PHY_AC_RATE_UNK_0E, words[i][1]);
+				     B67_PHY_AC_RATE_PO, words[i][1]);
 	b67_phy_ac_tbl_lock(wl);
 	b67_phy_rmw(wl, 0x0072, 0x0001, 0x0001);
 	b67_phy_rmw(wl, B67_PHY_AC_TPC, 0x8000, 0x0000);
@@ -2549,4 +2549,47 @@ int b67_phy_ac_switch_chanspec(struct b67_wl *wl, u16 chanspec)
 	    b67_chanspec_bw(wl->ac.chanspec))
 		return -EOPNOTSUPP;
 	return b67_phy_ac_tuned(wl, b67_phy_ac_program(wl, chanspec, true));
+}
+
+/*
+ * The TX power, @dbm of all RF cores together, 6 dB over each one's. The
+ * chanspec's row has the target of the fastest rate and each rate's offset
+ * under it: a rate gets the row's power or @dbm, whichever is lower. As the
+ * firmware, which writes the target and the offsets again for a new limit
+ * (read on a BCM43465 at 2 to 12 dBm, where its target was four times the
+ * dBm of one core). With the MAC suspended.
+ */
+void b67_phy_ac_set_power(struct b67_wl *wl, int dbm)
+{
+	/* 6 to 54 Mbit/s, as b67_phy_ac_shm_rates() */
+	static const u16 direct[B67_PHY_AC_OFDM_RATES] = {
+		B67_PHY_AC_OFDM(0x0b), B67_PHY_AC_OFDM(0x0f),
+		B67_PHY_AC_OFDM(0x0a), B67_PHY_AC_OFDM(0x0e),
+		B67_PHY_AC_OFDM(0x09), B67_PHY_AC_OFDM(0x0d),
+		B67_PHY_AC_OFDM(0x08), B67_PHY_AC_OFDM(0x0c),
+	};
+	const struct b67_phy_ac_chan *c = b67_phy_ac_find(wl->ac.chanspec);
+	const u16 po[B67_PHY_AC_OFDM_RATES] = {
+		c->shm_056e, c->shm_056e, c->shm_056e, c->shm_056e,
+		c->shm_05c6, c->shm_05dc, c->shm_05f2, c->shm_0608,
+	};
+	int power[B67_PHY_AC_OFDM_RATES], target = 0;
+	unsigned int i;
+	u16 co;
+
+	B67_REQUIRE(wl, B67_STATE_RUNNING, B67_STATE_MAC_EN);
+	for (i = 0; i < ARRAY_SIZE(power); i++) {
+		/* In 0.25 dB; an offset is in 0.5 dB from bit 3 on */
+		power[i] = min(c->phy_0646 - (po[i] >> 2), (dbm - 6) * 4);
+		power[i] = max(power[i], B67_PHY_AC_TPC_TARGET_MIN);
+		target = max(target, power[i]);
+	}
+	for_each_core(co)
+		b67_phy_rmw(wl, B67_PHY_AC_TPC_TARGET + co,
+			    B67_PHY_AC_TPC_TARGET_POWER, target);
+	for (i = 0; i < ARRAY_SIZE(power); i++) {
+		wl->ac.rate_po[i] = (target - power[i]) / 2 << 3;
+		b67_phy_ac_rate_word(wl, direct[i], B67_PHY_AC_RATE_PO,
+				     wl->ac.rate_po[i]);
+	}
 }

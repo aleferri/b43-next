@@ -89,7 +89,6 @@
 
 /* The firmware's rate block for a legacy rate at 20 MHz on its 4 cores */
 #define B67_AC_PHY0_LEGACY	0x03C5	/* OFDM, not sounding, cores 0-3 */
-#define B67_AC_PHY1_20		0x0060
 #define B67_AC_FBW_INFO		0x0003
 #define B67_AC_RTS_CTS		0x0020
 
@@ -338,6 +337,7 @@ static void b67_ac_txh_fill(struct b67_ac_dma *d, struct sk_buff *skb,
 	struct b67_ac_txh *h;
 	u16 macl = B67_AC_TXC_STMSDU;
 	u16 r500k = rate ? rate->bitrate / 5 : 12;
+	u16 power = rate ? d->wl->ac.rate_po[info->control.rates[0].idx] : 0;
 	u8 *toe;
 
 	if (!(info->flags & IEEE80211_TX_CTL_NO_ACK))
@@ -354,7 +354,7 @@ static void b67_ac_txh_fill(struct b67_ac_dma *d, struct sk_buff *skb,
 	h->frame_len = cpu_to_le16(mpdu + FCS_LEN);
 	h->frame_id = cpu_to_le16(frame_id);
 	h->rate[0].phy_ctl[0] = cpu_to_le16(B67_AC_PHY0_LEGACY);
-	h->rate[0].phy_ctl[1] = cpu_to_le16(B67_AC_PHY1_20);
+	h->rate[0].phy_ctl[1] = cpu_to_le16(power);
 	b67_ac_lsig(h->rate[0].plcp, r500k, mpdu + FCS_LEN);
 	h->rate[0].fbw_info = cpu_to_le16(B67_AC_FBW_INFO);
 	h->rate[0].tx_rate = cpu_to_le16(r500k);

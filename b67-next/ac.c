@@ -30,6 +30,10 @@
 
 #define B67_AC_WATCHDOG_MS	1000
 #define B67_AC_TEMP_TICKS	10
+#define B67_AC_POWER_MAX	17	/* dBm, not tested above */
+#define B67_AC_RNG		0x65a	/* Where rev 130 has B67_MMIO_RNG */
+/* The firmware's. With 0 the microcode drops half of the frames as too old */
+#define B67_AC_AGING_THRSH	800
 #define B67_AC_PHY_TYPE		0x0b
 #define B67_AC_PHY_REV		33
 #define B67_AC_IRQS		(B67_AC_IRQ_DMA | B67_IRQ_TX_OK)
@@ -247,10 +251,15 @@ static int b67_ac_up(struct b67_wl *wl)
 	 * at a table access after a tone.
 	 */
 	b67_ioctl_maskset(wl->core, ~0, B67_BCMA_IOCTL_MACPHYCLKEN);
+	/* As a switch. The microcode refuses frames for another chanspec */
+	b67_shm_write16(wl, B67_SHM_SHARED, B67_SHM_SH_CHAN, wl->chanspec);
 	err = b67_phy_ac_init_chanspec(wl, wl->chanspec);
 	if (err)
 		goto fail;
 	wl->ac.chanspec = wl->chanspec;
+	b67_phy_ac_set_power(wl, wl->hw->conf.power_level);
+	b67_shm_write16(wl, B67_SHM_SHARED, B67_SHM_SH_AGING_THRSH,
+			B67_AC_AGING_THRSH);
 	b67_lmac_enable(wl);
 	err = b67_ac_calibrate(wl);
 	if (!err)
@@ -334,8 +343,6 @@ static int b67_ac_set_chanspec(struct b67_wl *wl, u16 chanspec)
 {
 	int err;
 
-	if (chanspec == wl->chanspec)
-		return 0;
 	err = b67_lmac_suspend(wl);
 	if (err)
 		return err;
@@ -343,10 +350,23 @@ static int b67_ac_set_chanspec(struct b67_wl *wl, u16 chanspec)
 	err = b67_phy_ac_switch_chanspec(wl, chanspec);
 	if (err == -EOPNOTSUPP)
 		err = b67_phy_ac_init_chanspec(wl, chanspec);
-	if (!err)
+	if (!err) {
 		wl->ac.chanspec = chanspec;
+		b67_phy_ac_set_power(wl, wl->hw->conf.power_level);
+	}
 	b67_lmac_resume(wl);
 	return err;
+}
+
+static int b67_ac_set_power(struct b67_wl *wl)
+{
+	int err = b67_lmac_suspend(wl);
+
+	if (err)
+		return err;
+	b67_phy_ac_set_power(wl, wl->hw->conf.power_level);
+	b67_lmac_resume(wl);
+	return 0;
 }
 
 static void b67_ac_op_tx(struct ieee80211_hw *hw,
@@ -409,13 +429,35 @@ static int b67_ac_op_config(struct ieee80211_hw *hw, int radio_idx,
 	struct b67_wl *wl = hw->priv;
 	struct ieee80211_channel *chan = hw->conf.chandef.chan;
 
-	if (!(changed & IEEE80211_CONF_CHANGE_CHANNEL) || !chan)
-		return 0;
-	if (!wl->ac_dev->up) {
+	if (changed & IEEE80211_CONF_CHANGE_CHANNEL && chan) {
+		if (wl->ac_dev->up && chan->hw_value != wl->chanspec)
+			return b67_ac_set_chanspec(wl, chan->hw_value);
 		wl->chanspec = chan->hw_value;
-		return 0;
 	}
-	return b67_ac_set_chanspec(wl, chan->hw_value);
+	if (changed & IEEE80211_CONF_CHANGE_POWER && wl->ac_dev->up)
+		return b67_ac_set_power(wl);
+	return 0;
+}
+
+static int b67_ac_op_conf_tx(struct ieee80211_hw *hw,
+			     struct ieee80211_vif *vif, unsigned int link_id,
+			     u16 ac,
+			     const struct ieee80211_tx_queue_params *params)
+{
+	static const u16 shm[IEEE80211_NUM_ACS] = {
+		[IEEE80211_AC_VO] = B67_QOS_VOICE,
+		[IEEE80211_AC_VI] = B67_QOS_VIDEO,
+		[IEEE80211_AC_BE] = B67_QOS_BESTEFFORT,
+		[IEEE80211_AC_BK] = B67_QOS_BACKGROUND,
+	};
+	struct b67_wl *wl = hw->priv;
+	int err = b67_lmac_suspend(wl);
+
+	if (err)
+		return err;
+	b67_qos_ac_upload(wl, params, shm[ac], B67_AC_RNG);
+	b67_lmac_resume(wl);
+	return 0;
 }
 
 /* The BSSID's entry of the address match table, as the firmware's */
@@ -429,7 +471,7 @@ static void b67_ac_op_bss_info_changed(struct ieee80211_hw *hw,
 	if (!(changed & BSS_CHANGED_BSSID) || !wl->ac_dev->up)
 		return;
 	if (conf->bssid && !is_zero_ether_addr(conf->bssid))
-		b67_amt_write(wl, B67_AMT_BSSID, conf->bssid, B67_AMT_F_BSSID);
+		b67_amt_write(wl, B67_AMT_BSSID, conf->bssid, B67_AMT_F_BSSID_STA);
 	else
 		b67_amt_write(wl, B67_AMT_BSSID, NULL, 0);
 }
@@ -473,6 +515,7 @@ static const struct ieee80211_ops b67_ac_ops = {
 	.config			= b67_ac_op_config,
 	.bss_info_changed	= b67_ac_op_bss_info_changed,
 	.configure_filter	= b67_ac_op_configure_filter,
+	.conf_tx		= b67_ac_op_conf_tx,
 };
 
 /* The 20 MHz channels of b67_phy_ac_chans[] */
@@ -495,7 +538,7 @@ static int b67_ac_band(struct b67_wl *wl)
 		ch[n].center_freq = ieee80211_channel_to_frequency(cs & 0xff,
 							NL80211_BAND_5GHZ);
 		ch[n].hw_value = cs;
-		ch[n].max_power = 20;
+		ch[n].max_power = B67_AC_POWER_MAX;
 		n++;
 	}
 	band->band = NL80211_BAND_5GHZ;

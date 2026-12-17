@@ -110,6 +110,9 @@ int b67_mac_suspend(struct b67_wl *wl);
 void b67_mac_resume(struct b67_wl *wl);
 void b67_tx_mgd(struct b67_wl *wl, struct sk_buff *skb);
 void b67_irq_set(struct b67_wl *wl, u32 mask, bool on);
+void b67_qos_ac_upload(struct b67_wl *wl,
+		       const struct ieee80211_tx_queue_params *p,
+		       u16 shm_offset, u16 rng);
 int b67_conf_tx(struct b67_wl *wl, u16 ac,
 		const struct ieee80211_tx_queue_params *params);
 

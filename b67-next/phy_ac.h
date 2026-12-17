@@ -60,6 +60,8 @@
 #define  B67_PHY_AC_TPC_START_INDEX		0x007f
 #define  B67_PHY_AC_TPC_START_INIT		0x0032	/* The index of an init */
 #define B67_PHY_AC_TPC_TARGET			0x646
+#define  B67_PHY_AC_TPC_TARGET_POWER		0x007f	/* In 0.25 dBm */
+#define  B67_PHY_AC_TPC_TARGET_MIN		0x0008	/* The firmware's lowest */
 #define B67_PHY_AC_CLIP				0x6d4	/* Of core 0, as b43's */
 #define  B67_PHY_AC_CLIP_OFF			0x4000
 
@@ -83,6 +85,7 @@
 #define B67_PHY_AC_CORE_STRIDE			0x200
 #define B67_PHY_AC_ALL_CORES			0x4000	/* Of a write, for every core */
 #define B67_PHY_AC_CORES			4
+#define B67_PHY_AC_OFDM_RATES			8
 
 /*
  * The 802.11 core rev 65's register of the PHY's clock on the MAC's side,
@@ -120,6 +123,11 @@ struct b67_phy_ac {
 	u16 idle_tssi[B67_PHY_AC_CORES];
 	/* The microcode's patch level: some shared memory words move with it */
 	u16 ucode_patch;
+	/*
+	 * Of each OFDM rate, from 6 Mbit/s on: its power under the target, as
+	 * PHY TX control word 1 has it (b43's B43_TXH_AC_PHY1_TXPWR_OFFSET)
+	 */
+	u16 rate_po[B67_PHY_AC_OFDM_RATES];
 };
 
 /*
@@ -129,6 +137,7 @@ struct b67_phy_ac {
  */
 int b67_phy_ac_init_chanspec(struct b67_wl *wl, u16 chanspec);
 int b67_phy_ac_switch_chanspec(struct b67_wl *wl, u16 chanspec);
+void b67_phy_ac_set_power(struct b67_wl *wl, int dbm);
 
 /*
  * phy_ac.c's, for phy_ac_cal.c and radio_20693.c: a poll of a PHY or radio
