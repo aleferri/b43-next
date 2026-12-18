@@ -9,9 +9,9 @@
  * the accesses of the chip's own firmware one by one, in its order
  * (b43-next-traces bcm43664-rev4/askey-rtv1907: traces/efw-full, a scan at
  * 20 MHz, and the ups of traces/efw-sweep and efw-sweep-dfs20). The init on
- * 2.4 GHz, of 1, 6 and 11 at 20 MHz and 1+, 6- and 11- at 40, follows the
- * ups of trace A of the AP-344's own firmware 10.28.2, where they differ
- * by the band; its rows are in tables_phy_ac_2g.c.
+ * 2.4 GHz, of 1 to 11 at 20 MHz and the centres 3 to 9 at 40, follows the
+ * ups of traces A and D of the AP-344's own firmware 10.28.2, where they
+ * differ by the band; their rows are in tables_phy_ac_2g.c.
  *
  * The sequence is the firmware's, op for op, against its captures
  * (test/b67_phy_ac). Its phases are named after b43's AC-PHY rev 1 and the
@@ -2858,8 +2858,8 @@ static const struct b67_phy_ac_chan *b67_phy_ac_find(u16 chanspec)
 }
 
 /*
- * The 2.4 GHz row of @chanspec: trace A has rows of 1, 6 and 11, and of 3,
- * 4 and 9 at 40 MHz only
+ * The 2.4 GHz row of @chanspec: traces A and D have rows of 1 to 11, and of
+ * the centres 3 to 9 at 40 MHz. Both sidebands of a centre have one row.
  */
 static const struct b67_ac_chan_2g *b67_phy_ac_find_2g(u16 chanspec)
 {

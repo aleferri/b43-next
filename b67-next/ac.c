@@ -108,7 +108,7 @@ static struct ieee80211_rate b67_ac_rates_2g[] = {
 static ushort modparam_ac_chanspec[2];
 module_param_array_named(ac_chanspec, modparam_ac_chanspec, ushort, NULL,
 			 0444);
-MODULE_PARM_DESC(ac_chanspec, "BCM4366c0: the first chanspec of each bus, and with it its band: 0x1001, 0x1006 or 0x100b for 2.4 GHz (default 0xd024, 36/20)");
+MODULE_PARM_DESC(ac_chanspec, "BCM4366c0: the first chanspec of each bus, and with it its band: 0x1001 to 0x100b for 2.4 GHz (default 0xd024, 36/20)");
 
 static bool modparam_ac_txbf = true;
 module_param_named(ac_txbf, modparam_ac_txbf, bool, 0444);
@@ -887,9 +887,8 @@ static u32 b67_ac_chan_flags(unsigned int chan)
 }
 
 /*
- * Channels 1 to 11 of 2.4 GHz. The PHY has rows of 1, 6 and 11, and at 40
- * MHz of 1+, 6- and 11-: b67_ac_config_chan() refuses the others, which are
- * here for their second channels. cfg80211 sets the HT40 flags of 2.4 GHz.
+ * Channels 1 to 11 of 2.4 GHz, at 20 and 40 MHz: the PHY has rows of all.
+ * cfg80211 sets the HT40 flags of 2.4 GHz.
  */
 static int b67_ac_band_2g(struct b67_wl *wl)
 {
