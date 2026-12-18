@@ -64,6 +64,8 @@
 #define B67_PHY_AC_TPC_TARGET			0x646
 #define  B67_PHY_AC_TPC_TARGET_POWER		0x007f	/* In 0.25 dBm */
 #define  B67_PHY_AC_TPC_TARGET_MIN		0x0008	/* The firmware's lowest */
+/* The firmware's highest on 2.4 GHz with all four cores (trace D) */
+#define  B67_PHY_AC_TPC_TARGET_MAX_2G		0x0020
 #define B67_PHY_AC_CLIP				0x6d4	/* Of core 0, as b43's */
 #define  B67_PHY_AC_CLIP_OFF			0x4000
 

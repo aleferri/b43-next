@@ -39,6 +39,7 @@
 #define B67_AC_IRQ_PHY_TXERR	0x00000800	/* As b43's */
 #define B67_AC_BEACON_MS	10	/* Until a template is free */
 #define B67_AC_POWER_MAX	17	/* dBm, not tested above */
+#define B67_AC_POWER_MAX_2G	14	/* B67_PHY_AC_TPC_TARGET_MAX_2G */
 #define B67_AC_RNG		0x65a	/* Where rev 130 has B67_MMIO_RNG */
 /* The firmware's. With 0 the microcode drops half of the frames as too old */
 #define B67_AC_AGING_THRSH	800
@@ -904,7 +905,7 @@ static int b67_ac_band_2g(struct b67_wl *wl)
 		ch[i].center_freq = ieee80211_channel_to_frequency(i + 1,
 							NL80211_BAND_2GHZ);
 		ch[i].hw_value = 0x1000 | (i + 1);
-		ch[i].max_power = B67_AC_POWER_MAX;
+		ch[i].max_power = B67_AC_POWER_MAX_2G;
 	}
 	band->band = NL80211_BAND_2GHZ;
 	band->channels = ch;
