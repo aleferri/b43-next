@@ -554,7 +554,7 @@ static int b67_ac_op_add_interface(struct ieee80211_hw *hw,
 
 	if (vif->type == NL80211_IFTYPE_MONITOR)
 		return 0;
-	/* 2.4 GHz only receives yet: no TX power control, no calibration */
+	/* 2.4 GHz only receives yet: no TX power control */
 	if (m->band.band == NL80211_BAND_2GHZ)
 		return -EOPNOTSUPP;
 	/* A restart adds the same one again */
@@ -589,11 +589,9 @@ static void b67_ac_op_remove_interface(struct ieee80211_hw *hw,
 static int b67_ac_config_chan(struct b67_wl *wl,
 			      const struct cfg80211_chan_def *def)
 {
-	/* No calibration of 2.4 GHz yet */
 	const bool tx_ok = !(def->chan->flags & (IEEE80211_CHAN_DISABLED |
 						 IEEE80211_CHAN_NO_IR |
-						 IEEE80211_CHAN_RADAR)) &&
-			   def->chan->band == NL80211_BAND_5GHZ;
+						 IEEE80211_CHAN_RADAR));
 	int chanspec = b67_chandef_chanspec(def);
 	struct b67_ac_dev *m = wl->ac_dev;
 	int err = 0;

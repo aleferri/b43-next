@@ -159,6 +159,12 @@ UPS_24 := 1001:1001:265a3:32da0 1006:1001:b2601:bed5f 100b:1006:ebdee:f8556 \
 # sequence's words, the layout of tables 0x10 and 0x11), and the TX power
 # control, which 2.4 GHz does not have yet
 MIN_24 := 92.0
+# The calibration after each up: the chanspec, the first and last seq, from
+# the MAC's suspend to its enable. Its misses are 10.28's own steps around
+# each RF sequence, as above
+CALS_24 := 1001:34780:411f1 1006:c0742:ccdbb 100b:f9f39:1067b8 \
+	   1803:136760:1433fb 1904:1719ea:17e8af 1909:1aafcd:1b7c6a
+MIN_24_CAL := 96.5
 
 # The least score of a segment, in percent of the capture's ops: an ap's
 # misses are the values an AP that runs has measured, a switch's and a
@@ -205,6 +211,18 @@ check-24: b67-phy-ac $(B)/efw24.ops
 	    printf '%-10s ' up24-$$1 && \
 	    python3 trace.py score $(B)/24-$$1.want $(B)/24-$$1.got \
 		--min $(MIN_24) || fail=1; \
+	done; \
+	for s in $(CALS_24); do \
+	    set -- $$(echo $$s | tr : ' '); \
+	    python3 trace.py oracle $(B)/efw24.ops $$2 $$3 $(B)/cal24-$$1.oracle && \
+	    python3 trace.py cut $(B)/efw24.ops $$2 $$3 $(B)/cal24-$$1.want && \
+	    { ./b67-phy-ac $(B)/cal24-$$1.oracle cal \
+		$$1 $$1 > $(B)/cal24-$$1.raw || true; } && \
+	    python3 trace.py ops $(B)/cal24-$$1.raw $(B)/cal24-$$1.ops && \
+	    python3 trace.py cut $(B)/cal24-$$1.ops 0 ffffffff $(B)/cal24-$$1.got && \
+	    printf '%-10s ' cal24-$$1 && \
+	    python3 trace.py score $(B)/cal24-$$1.want $(B)/cal24-$$1.got \
+		--min $(MIN_24_CAL) || fail=1; \
 	done; exit $$fail
 
 gen24: $(B)/efw24.ops
