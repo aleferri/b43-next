@@ -554,7 +554,7 @@ static int b67_ac_op_add_interface(struct ieee80211_hw *hw,
 
 	if (vif->type == NL80211_IFTYPE_MONITOR)
 		return 0;
-	/* 2.4 GHz only receives yet: no TX power control */
+	/* 2.4 GHz only receives yet: no CCK in the TX header */
 	if (m->band.band == NL80211_BAND_2GHZ)
 		return -EOPNOTSUPP;
 	/* A restart adds the same one again */

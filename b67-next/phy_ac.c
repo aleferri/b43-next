@@ -11,8 +11,7 @@
  * 20 MHz, and the ups of traces/efw-sweep and efw-sweep-dfs20). The init on
  * 2.4 GHz, of 1, 6 and 11 at 20 MHz and 1+, 6- and 11- at 40, follows the
  * ups of trace A of the AP-344's own firmware 10.28.2, where they differ
- * by the band; its rows are in tables_phy_ac_2g.c. It has no TX power
- * control yet.
+ * by the band; its rows are in tables_phy_ac_2g.c.
  *
  * The sequence is the firmware's, op for op, against its captures
  * (test/b67_phy_ac). Its phases are named after b43's AC-PHY rev 1 and the
@@ -2550,6 +2549,25 @@ static void b67_phy_ac_estpwr_load(struct b67_wl *wl,
 }
 
 /*
+ * Each core's estimated power table on 2.4 GHz, of the width: b67's formula
+ * does not give the bytes of trace A here
+ */
+static void b67_phy_ac_estpwr_load_2g(struct b67_wl *wl,
+				      const struct b67_phy_ac_tune *t)
+{
+	const unsigned int bw = t->bw2g - b67_ac_bws_2g;
+	const u32 *row[B67_PHY_AC_CORES] = {
+		b67_actab2g_40_000[bw], b67_actab2g_60_000[bw],
+		b67_actab2g_80_000[bw], b67_actab2g_a0_000[bw],
+	};
+	unsigned int core;
+
+	for (core = 0; core < B67_PHY_AC_CORES; core++)
+		b67_actab_write_bulk(wl, B67_ACTAB_ESTPWR(core), 0x000, 32,
+				     B67_PHY_AC_ESTPWR_CELLS, row[core]);
+}
+
+/*
  * The TX power control: the microcode's power words of each rate, of the
  * row; each core's loop start and target; each core's estimated power table
  * of the 5 GHz sub-band (b43's B43_ACTAB_ESTPWR); table 0x71
@@ -2565,28 +2583,47 @@ static void b67_phy_ac_txpwrctrl_setup(struct b67_wl *wl,
 		0x6d4, 0x66a,
 	};
 	const struct b67_phy_ac_chan *c = t->c;
-	/* 1, 2, 5.5, 6, 9, 11, 12 to 54 Mbit/s, as b67_phy_ac_shm_rates() */
+	const bool g = t->is_2g;
+	/*
+	 * 1, 2, 5.5, 6, 9, 11, 12 to 54 Mbit/s, as b67_phy_ac_shm_rates(); all
+	 * 0 on 2.4 GHz (trace A)
+	 */
 	const u16 words[][2] = {
-		{ B67_PHY_AC_CCK(0x0a), c->shm_061e },
-		{ B67_PHY_AC_CCK(0x04), c->shm_061e },
-		{ B67_PHY_AC_CCK(0x07), c->shm_061e },
-		{ B67_PHY_AC_OFDM(0x0b), c->shm_056e },
-		{ B67_PHY_AC_OFDM(0x0f), c->shm_056e },
-		{ B67_PHY_AC_CCK(0x0e), c->shm_061e },
-		{ B67_PHY_AC_OFDM(0x0a), c->shm_056e },
-		{ B67_PHY_AC_OFDM(0x0e), c->shm_056e },
-		{ B67_PHY_AC_OFDM(0x09), c->shm_05c6 },
-		{ B67_PHY_AC_OFDM(0x0d), c->shm_05dc },
-		{ B67_PHY_AC_OFDM(0x08), c->shm_05f2 },
-		{ B67_PHY_AC_OFDM(0x0c), c->shm_0608 },
+		{ B67_PHY_AC_CCK(0x0a), g ? 0 : c->shm_061e },
+		{ B67_PHY_AC_CCK(0x04), g ? 0 : c->shm_061e },
+		{ B67_PHY_AC_CCK(0x07), g ? 0 : c->shm_061e },
+		{ B67_PHY_AC_OFDM(0x0b), g ? 0 : c->shm_056e },
+		{ B67_PHY_AC_OFDM(0x0f), g ? 0 : c->shm_056e },
+		{ B67_PHY_AC_CCK(0x0e), g ? 0 : c->shm_061e },
+		{ B67_PHY_AC_OFDM(0x0a), g ? 0 : c->shm_056e },
+		{ B67_PHY_AC_OFDM(0x0e), g ? 0 : c->shm_056e },
+		{ B67_PHY_AC_OFDM(0x09), g ? 0 : c->shm_05c6 },
+		{ B67_PHY_AC_OFDM(0x0d), g ? 0 : c->shm_05dc },
+		{ B67_PHY_AC_OFDM(0x08), g ? 0 : c->shm_05f2 },
+		{ B67_PHY_AC_OFDM(0x0c), g ? 0 : c->shm_0608 },
 	};
 	unsigned int i;
 	u16 co;
 
 	b67_phy_ac_mac_check(wl);
+	/* Of another chanspec only, as table 0x30 (trace A) */
+	if (g && t->changed) {
+		/*
+		 * The beacon's PHY TX control words 0 to 2 (from
+		 * B67_SHM_SH_BEACPHYCTL_AC): all cores, CCK, the primary
+		 * 20 MHz, 1 Mbit/s
+		 */
+		b67_shm_read16(wl, B67_SHM_SHARED, 0x00cc);
+		b67_shm_write16(wl, B67_SHM_SHARED, 0x00cc, 0x03c4);
+		b67_shm_write16(wl, B67_SHM_SHARED, 0x00cc, 0x03c4);
+		b67_shm_write16(wl, B67_SHM_SHARED, 0x00ce,
+				FIELD_GET(B67_CHANSPEC_SB, t->chanspec));
+		b67_shm_write16(wl, B67_SHM_SHARED, 0x00d0, 0x0000);
+	}
 	b67_shm_write16(wl, B67_SHM_SHARED, 0x0394, 0x000f);
 	b67_shm_write16(wl, B67_SHM_SHARED, 0x0396, 0x000f);
-	b67_shm_write16(wl, B67_SHM_SHARED, 0x0098, 0x03c5);
+	/* B67_SHM_SH_BEACPHYCTL2: OFDM, or CCK on 2.4 GHz */
+	b67_shm_write16(wl, B67_SHM_SHARED, 0x0098, g ? 0x03c4 : 0x03c5);
 	for (i = 0; i < ARRAY_SIZE(words); i++)
 		b67_phy_ac_rate_word(wl, words[i][0],
 				     B67_PHY_AC_RATE_PO, words[i][1]);
@@ -2617,9 +2654,13 @@ static void b67_phy_ac_txpwrctrl_setup(struct b67_wl *wl,
 	b67_phy_rewrite(wl, B67_PHY_AC_TPC);
 	b67_phy_rewrite(wl, B67_PHY_AC_TPC);
 	for_each_core(co) {
-		b67_phy_rmw(wl, 0x0646 + co, 0x007e, t->c->phy_0646);
+		b67_phy_rmw(wl, 0x0646 + co, 0x007e,
+			    g ? B67_PHY_AC_TPC_TARGET_MIN : t->c->phy_0646);
 	}
-	b67_phy_ac_estpwr_load(wl, t);
+	if (g)
+		b67_phy_ac_estpwr_load_2g(wl, t);
+	else
+		b67_phy_ac_estpwr_load(wl, t);
 	b67_actab_write_bulk(wl, 0x71, 0x000, 32, 40, b67_actab_71_000);
 	b67_phy_ac_tbl_unlock(wl);
 	for_each_core(co)
@@ -2655,6 +2696,19 @@ static void b67_phy_ac_tab30_load(struct b67_wl *wl,
 	b67_phy_ac_mac_check(wl);
 	b67_phy_ac_tbl_lock(wl);
 	b67_actab_write(wl, 0x30, 0x8000, 32, 0x4);
+	if (t->is_2g) {
+		/* 40 cells a 20 MHz: 10.28's count, the data trace A has */
+		for (word = 0; word < 40 * t->mhz / 20; word += 8)
+			b67_actab_write_bulk(wl, 0x30, 0xe90 + word, 32, 8,
+					     &b67_actab2g_30_e90[word]);
+		word = b67_shmx_read16(wl, 0x0020) * 2 +
+		       (wl->ac.ucode_patch == B67_AC_UCODE_PATCH_16 ?
+			0x200 : 0x100);
+		b67_shmx_read16(wl, word);
+		b67_shmx_write16(wl, word, 0x0000);
+		b67_phy_ac_tbl_unlock(wl);
+		return;
+	}
 	b67_actab_write_bulk(wl, 0x30, 0xe90, 32, 8, c->tab_30_e90);
 	b67_actab_write_bulk(wl, 0x30, 0xe98, 32, 8, c->tab_30_e98);
 	b67_actab_write_bulk(wl, 0x30, 0xea0, 32, 8, c->tab_30_ea0);
@@ -2690,7 +2744,7 @@ static void b67_phy_ac_switch_shm_words(struct b67_wl *wl)
 }
 
 
-static void b67_phy_ac_up_shm(struct b67_wl *wl)
+static void b67_phy_ac_up_shm(struct b67_wl *wl, bool g)
 {
 	const u16 rate_6 = b67_shm_read16(wl, B67_SHM_SHARED,
 					  B67_PHY_AC_OFDM(0x0b));
@@ -2698,6 +2752,18 @@ static void b67_phy_ac_up_shm(struct b67_wl *wl)
 					   B67_PHY_AC_OFDM(0x0a));
 	const u16 rate_24 = b67_shm_read16(wl, B67_SHM_SHARED,
 					   B67_PHY_AC_OFDM(0x09));
+	u16 cck[4] = {};
+
+	if (g) {
+		cck[0] = b67_shm_read16(wl, B67_SHM_SHARED,
+					B67_PHY_AC_CCK(0x0a));
+		cck[1] = b67_shm_read16(wl, B67_SHM_SHARED,
+					B67_PHY_AC_CCK(0x04));
+		cck[2] = b67_shm_read16(wl, B67_SHM_SHARED,
+					B67_PHY_AC_CCK(0x07));
+		cck[3] = b67_shm_read16(wl, B67_SHM_SHARED,
+					B67_PHY_AC_CCK(0x0e));
+	}
 
 	b67_shm_write16(wl, B67_SHM_SHARED, 0x0074, 0x0000);
 	b67_shm_write16(wl, B67_SHM_SHARED, 0x0082, 0x2710);
@@ -2705,10 +2771,20 @@ static void b67_phy_ac_up_shm(struct b67_wl *wl)
 	b67_shm_write16(wl, B67_SHM_SHARED, 0x003c, 0x000a);
 	b67_shm_write16(wl, B67_SHM_SHARED, 0x0394, 0x000f);
 	b67_shm_write16(wl, B67_SHM_SHARED, 0x0396, 0x000f);
-	b67_shm_write16(wl, B67_SHM_SHARED, 0x0098, 0x03c5);
-	/* The basic rate that answers each OFDM rate */
+	b67_shm_write16(wl, B67_SHM_SHARED, 0x0098, g ? 0x03c4 : 0x03c5);
+	/*
+	 * The basic rate that answers each rate, in the order of the rates:
+	 * on 2.4 GHz each CCK rate answers with itself (trace A)
+	 */
+	if (g) {
+		b67_shm_write16(wl, B67_SHM_SHARED, 0x0234, cck[0]);
+		b67_shm_write16(wl, B67_SHM_SHARED, 0x0228, cck[1]);
+		b67_shm_write16(wl, B67_SHM_SHARED, 0x022e, cck[2]);
+	}
 	b67_shm_write16(wl, B67_SHM_SHARED, 0x01f6, rate_6);
 	b67_shm_write16(wl, B67_SHM_SHARED, 0x01fe, rate_6);
+	if (g)
+		b67_shm_write16(wl, B67_SHM_SHARED, 0x023c, cck[3]);
 	b67_shm_write16(wl, B67_SHM_SHARED, 0x01f4, rate_12);
 	b67_shm_write16(wl, B67_SHM_SHARED, 0x01fc, rate_12);
 	b67_shm_write16(wl, B67_SHM_SHARED, 0x01f2, rate_24);
@@ -2733,18 +2809,15 @@ static void b67_phy_ac_chanspec_end(struct b67_wl *wl,
 	b67_phy_ac_chanspec_restore(wl, t);
 	if (!t->sw)
 		b67_phy_ac_up_regs(wl);
-	/* No TX power control on 2.4 GHz yet: the band has no IR */
-	if (!t->is_2g) {
-		b67_phy_ac_txpwrctrl_setup(wl, t);
-		b67_phy_ac_txpwrctrl_on(wl);
-		if (t->sw || t->changed)
-			b67_phy_ac_tab30_load(wl, t);
-	}
+	b67_phy_ac_txpwrctrl_setup(wl, t);
+	b67_phy_ac_txpwrctrl_on(wl);
+	if (t->sw || t->changed)
+		b67_phy_ac_tab30_load(wl, t);
 	if (t->sw)
 		b67_phy_ac_switch_shm_words(wl);
 	b67_phy_ac_shm_rates(wl);
 	if (!t->sw)
-		b67_phy_ac_up_shm(wl);
+		b67_phy_ac_up_shm(wl, t->is_2g);
 	else
 		b67_phy_ac_switch_shm(wl);
 	b67_phy_ac_mac_check(wl);
@@ -2947,13 +3020,18 @@ void b67_phy_ac_set_power(struct b67_wl *wl, int dbm)
 	u16 co;
 
 	B67_REQUIRE(wl, B67_STATE_RUNNING, B67_STATE_MAC_EN);
-	/* No TX power control on 2.4 GHz yet */
-	if (wl->ac.band_2g)
-		return;
 	for (bw = 0; bw < B67_PHY_AC_BWS; bw++) {
 		for (i = 0; i < B67_PHY_AC_CLASSES; i++) {
-			power[bw][i] = clamp(b67_phy_ac_class_power(wl, bw, i),
-					     B67_PHY_AC_TPC_TARGET_MIN, max);
+			/*
+			 * 2.4 GHz has no row of the board's power: trace A
+			 * shows only the lowest, at 2 dBm
+			 */
+			if (wl->ac.band_2g)
+				power[bw][i] = B67_PHY_AC_TPC_TARGET_MIN;
+			else
+				power[bw][i] =
+					clamp(b67_phy_ac_class_power(wl, bw, i),
+					      B67_PHY_AC_TPC_TARGET_MIN, max);
 			target = max(target, power[bw][i]);
 		}
 	}

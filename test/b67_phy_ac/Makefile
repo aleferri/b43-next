@@ -156,9 +156,9 @@ UPS_24 := 1001:1001:265a3:32da0 1006:1001:b2601:bed5f 100b:1006:ebdee:f8556 \
 # Its misses are 10.28's own steps and values, which trace C of 10.28 on 5
 # GHz has too and b67 does as 10.10 does (the clock forced around each RF
 # sequence, 0x1688, the 0x1140 block, 0x01b0, 0x01ce, 0x0313, the RF
-# sequence's words, the layout of tables 0x10 and 0x11), and the TX power
-# control, which 2.4 GHz does not have yet
-MIN_24 := 92.0
+# sequence's words, the layout of tables 0x10 and 0x11, the microcode's
+# counters and words at 0x0082, 0x03f2 and in the PSM-X)
+MIN_24 := 95.5
 # The calibration after each up: the chanspec, the first and last seq, from
 # the MAC's suspend to its enable. Its misses are 10.28's own steps around
 # each RF sequence, as above

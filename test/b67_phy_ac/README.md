@@ -81,11 +81,11 @@ make -C test/b67_phy_ac check EFW24=.../ap-2g.txt.gz
 
 | segment | ops | score |
 |---|---|---|
-| ups on 1, 6 and 11 at 20 MHz | 40065-40175 | 92.19% to 92.46% |
-| ups on 1+, 6- and 11- at 40 MHz | 40144-40147 | 92.12% to 92.21% |
+| ups on 1, 6 and 11 at 20 MHz | 40065-40175 | 95.59% to 96.14% |
+| ups on 1+, 6- and 11- at 40 MHz | 40144-40147 | 96.02% to 96.11% |
 | calibrations at 20 MHz | 30024-30532 | 96.90% to 97.02% |
 | calibrations at 40 MHz | 31784-32061 | 97.17% to 97.19% |
 
 The misses are 10.28's own steps and values, which trace C of 10.28 on
-5 GHz has too and which b67 does as 10.10 does, and the TX power control
-of the ups, which 2.4 GHz does not have yet (see the Makefile's `MIN_24`).
+5 GHz has too and which b67 does as 10.10 does: see the Makefile's
+`MIN_24`.
