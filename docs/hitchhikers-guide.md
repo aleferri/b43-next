@@ -122,13 +122,17 @@ cd b43-next-trace-tools && pip install -e '.[elf]'
 ### wl on x86
 
 For a PCI card in a laptop or desktop, use the hybrid wl from the
-broadcom-sta package and record the same sequence at two levels.
+broadcom-sta package (`bcmwl-kernel-source` on Ubuntu) and record the
+same sequence at two levels. Note which version of wl you trace, from
+`modinfo wl` or the line wl prints when it attaches: the guest of step
+3 has to run the same one, and `pmap/build-guest.sh` builds another
+version than broadcom-sta's with `WL_DEB`.
 
-- `device/mmiotrace.sh` turns on the kernel's mmiotrace and writes
-  every access wl makes to BAR0 to `trace.log` until you stop it. Start
-  it before loading wl so that the attach is in the trace.
-  `b43trace mmio2ops` decodes the log into operations and takes the
-  address of BAR0 from the trace's `MAP` line.
+- The kernel's mmiotrace records every access wl makes to BAR0, with
+  the value read or written. `device/mmiotrace.sh` sets it up, and
+  [Starting mmiotrace](#starting-mmiotrace) explains how to start it so
+  that it loses nothing. `b43trace mmio2ops` decodes the log into
+  operations and takes the address of BAR0 from the trace's `MAP` line.
 - `device/wl-diag/x86_64/` hooks wl's register accessors with kprobes,
   so PHY, radio, table and shared memory operations are recorded as wl
   calls them. With `bus=1` the BAR0 accesses are recorded in the same
@@ -144,13 +148,127 @@ broadcom-sta package and record the same sequence at two levels.
   modprobe wl
   ```
 
-Run the sequence by hand and note the time of each step. Load the
-module, bring the interface up and scan. Then disable MPC, which stops
-wl from powering the core down while idle, and leave the interface up
-for a few minutes so that the periodic calibration runs at least once.
-Associate, pass traffic, and finally bring the interface down and up
-again. The laptops' `mmio-attach` sets in b43-next-traces follow this
-sequence.
+Run the sequence by hand and mark or note the time of each step. Load
+the module, bring the interface up and scan. Then disable MPC, which
+stops wl from powering the core down while idle, and leave the
+interface up for a few minutes so that the periodic calibration runs
+at least once. Associate, pass traffic, and finally bring the interface
+down and up again. The laptops' `mmio-attach` sets in b43-next-traces
+follow this sequence.
+
+#### Starting mmiotrace
+
+mmiotrace takes every CPU but the first offline, makes each access to
+BAR0 fault, and writes each access as an event of about 45 bytes into
+the ftrace ring buffer of the CPU that is left. `cat trace_pipe` moves
+the events from the buffer to a file, but it runs on that same CPU, so
+while wl holds the CPU through a long sequence, such as the upload of
+the ucode or the PHY's initialization and calibrations, the events pile
+up in the buffer. When the buffer is full the oldest unread events are
+overwritten, and the log gets a line `MARK 0.000000 Lost N events.` where
+the reader resumed, which is where the hole is. A hole cannot be filled
+afterwards. An HP BCM43228's mmiotrace lost 30,728 events at its first
+up: the radio's initialization, the first tune, the RC calibrations and
+the head of the ucode upload, so its up cannot be scored.
+
+The kernel's default buffer is 1.4 MB per CPU, about 30,000 accesses.
+Give the CPU that stays online room for the whole sequence even if the
+reader never ran: 512 MB holds about 11 million accesses, and a seven
+minute capture with scans and two associations has about 4 million.
+
+The attach has to start from a cold chip. Whatever loads a driver for
+the card before the capture initializes it: udev at boot, through the
+card's PCI ID, for wl, b43, brcmsmac or bcma, and the package's own
+installation, since Ubuntu's `bcmwl-kernel-source` builds wl and then
+runs `modprobe wl`. `rmmod` does not put the chip back as it was, and a
+reboot can leave the card powered, so the attach traced after either
+starts from what the earlier load left. The HP BCM43228's trace shows it:
+wl read 0x0340 and 0x007a, the revision of the ucode it was about to
+upload, from shared memory before the upload.
+
+Ban every driver of the card before installing wl, by name and not
+only by alias:
+
+```sh
+cat > /etc/modprobe.d/00-b43-capture.conf <<'END'
+install wl /bin/false
+install b43 /bin/false
+install b43legacy /bin/false
+install brcmsmac /bin/false
+install brcmfmac /bin/false
+install bcma /bin/false
+install ssb /bin/false
+END
+update-initramfs -u
+```
+
+`blacklist` stops only the loading by alias at boot; `install NAME
+/bin/false` makes `modprobe NAME` fail too, including the one the
+package's installation runs. kmod reads the files of `modprobe.d` in
+alphabetical order and takes the first `install` line for a module, so
+`00-` comes before the package's `blacklist-bcm43.conf`, which has an
+`install wl` line of its own. A laptop whose Ethernet is a b44 needs
+ssb: leave ssb out there. Then install wl, shut the machine down rather
+than rebooting it, and power it on again. Delete the file when the
+captures are done.
+
+1. Work in a root shell (`sudo -i`). `sudo echo 524288 >
+   buffer_size_kb` does not work: the redirection is done by the
+   unprivileged shell, the write fails, and the buffer keeps its size.
+2. Stop NetworkManager (`systemctl stop NetworkManager`, or
+   `stop network-manager` on Ubuntu 14.04) and any other
+   wpa_supplicant. They bring the interface up and scan on their own,
+   which puts steps you did not ask for into the capture, and their
+   periodic scans fill it.
+3. Check that no driver of the card is loaded:
+   `lsmod | grep -wE 'wl|b43|b43legacy|brcmsmac|brcmfmac|bcma|ssb'`
+   prints nothing. If it prints a module, the chip is no longer cold:
+   find what loaded it and power off again.
+4. Start the tracer in its own terminal.
+
+   ```sh
+   sh device/mmiotrace.sh /dev/shm/trace.log 512
+   ```
+
+   The script sets the buffer of the CPU that stays online, in MB, and
+   stops if the kernel did not take the size. It then copies
+   `trace_pipe` to the file until Ctrl-C. Keep the file on a tmpfs such
+   as `/dev/shm`, so that the reader never waits for the disk, and copy
+   it elsewhere at the end.
+5. In another terminal, run the sequence and write the name of each step
+   to `trace_marker` before it. Each name becomes a line
+   `MARK <time> <name>` in the log, and `b43trace mmio2ops` keeps it as a
+   `MARK` operation, so the windows of the later steps are found by name.
+
+   ```sh
+   mark() { echo "$*" > /sys/kernel/tracing/trace_marker; }
+   mark load;    modprobe --ignore-install wl
+   mark up;      ip link set wlan0 up
+   mark scan;    iw dev wlan0 scan > /dev/null
+   mark mpc0;    ./wlvar wlan0 mpc 0
+   sleep 180
+   mark assoc;   wpa_supplicant -B -i wlan0 -D nl80211 -c ap.conf
+   sleep 20
+   mark traffic; ping -c 200 -i 0.05 192.168.1.1
+   mark down;    ip link set wlan0 down
+   mark up2;     ip link set wlan0 up
+   ```
+
+   On kernels before 4.1 the tracing directory is
+   `/sys/kernel/debug/tracing`. `wlvar` is in `pmap/` in b43-tools and
+   builds on the laptop with `cc -o wlvar wlvar.c`.
+
+   Take each band in a capture of its own, each from a cold chip, so
+   that each has its cold attach: 2.4 GHz at 20 MHz, then after a power
+   off 5 GHz at 40 MHz. To choose the band, give the network in `ap.conf`
+   the BSSID of the access point's radio in that band (`bssid=`) and its
+   channels in MHz (`scan_freq=`). For 40 MHz the access point itself
+   has to use 40 MHz.
+6. Stop with Ctrl-C. The script prints the buffer's counters, `overrun`,
+   `commit overrun` and `dropped events`, which must all be 0, and the
+   number of loss lines in the log. `b43trace mmio2ops` reports each
+   loss on stderr with its line. Take again a capture that lost events
+   in the attach, in the up or in a window you want to score.
 
 A card can also be passed through to a QEMU guest that runs wl. The
 bus is then traced from the host with QEMU's VFIO trace events, which
