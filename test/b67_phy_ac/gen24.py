@@ -26,6 +26,12 @@ import sys
 #   of table ID from OFFSET on, of at least CELLS cells
 # ('cells', NAME, ID, OFFSET, CELLS, WIDTH, N): the same of CELLS cells
 #   written one by one
+# ('bwtab', NAME, ID, OFFSET, CELLS, WIDTH, N): as 'tab', of the writes of
+#   WIDTH only, which may be in runs, of each width: the same in every up
+#   of the width, NAME[0] of 20 MHz, [1] of 40
+# ('widthtab', NAME, ID, OFFSET, CELLS, WIDTH, N): as 'bwtab', but the ups
+#   at 20 MHz write CELLS cells, those at 40 MHz twice as many, whose first
+#   half is the same: NAME has those of 40 MHz
 # ('bw' or 'row', FIELD, KIND, ADDR, MASK, N): the Nth write of register
 #   ADDR, of the PHY (P), the radio (R) or shared memory (S), under MASK: a
 #   field of the bandwidth's row (struct b67_ac_bw_2g) or of the chanspec's
@@ -55,6 +61,13 @@ SPEC = [
     ('tab', 'b67_actab2g_167_000', 0x167, 0x000, 22, 32, 0),
     ('tab', 'b67_actab2g_187_000', 0x187, 0x000, 22, 32, 0),
     ('tab', 'b67_actab2g_1a7_000', 0x1a7, 0x000, 22, 32, 0),
+    # The TX power control (phy_ac.c's b67_phy_ac_txpwrctrl_setup() and
+    # b67_phy_ac_tab30_load())
+    ('bwtab', 'b67_actab2g_40_000', 0x40, 0x000, 128, 32, 0),
+    ('bwtab', 'b67_actab2g_60_000', 0x60, 0x000, 128, 32, 0),
+    ('bwtab', 'b67_actab2g_80_000', 0x80, 0x000, 128, 32, 0),
+    ('bwtab', 'b67_actab2g_a0_000', 0xa0, 0x000, 128, 32, 0),
+    ('widthtab', 'b67_actab2g_30_e90', 0x30, 0xe90, 40, 32, 0),
     # The LPFs of each RF core (radio_20693.c's b67_radio_20693_lpf_20_40()),
     # some of them measured
     ('bw', 'radio_0e2', 'R', 0x0e2, 0x007f, 0),
@@ -190,7 +203,7 @@ def key(item):
     return (item[0], item[1])
 
 
-def take(item, runs, regs):
+def take(item, runs, regs, bw):
     if item[0] == 'cells':
         _, name, tid, off, n, width, nth = item
         cells = []
@@ -200,6 +213,21 @@ def take(item, runs, regs):
                 sys.exit(f'{name}: no write {nth} of table {tid:#x} at {o:#x}')
             cells.append(found[nth][3][0])
         return tuple(cells)
+    if item[0] in ('bwtab', 'widthtab'):
+        _, name, tid, off, n, width, nth = item
+        if item[0] == 'widthtab':
+            n <<= bw
+        # The Nth WIDTH bit writes from OFFSET on, run after run: the up
+        # writes some of them at 16 bits first, and some in blocks
+        cells = []
+        while len(cells) < n:
+            o = off + len(cells)
+            found = [r for r in runs
+                     if r[0] == tid and r[1] == o and r[2] == width and r[3]]
+            if len(found) <= nth:
+                sys.exit(f'{name}: no write {nth} of table {tid:#x} at {o:#x}')
+            cells += found[nth][3]
+        return tuple(cells[:n])
     if item[0] == 'tab':
         _, name, tid, off, n, width, nth = item
         found = [r for r in runs if r[0] == tid and r[1] == off and r[3]]
@@ -245,7 +273,8 @@ def main():
                 if k == kind and a == addr and v != fn(cs):
                     sys.exit(f'{cs:#06x}: {kind} {addr:#x} = {v:#x}, '
                              f'not {fn(cs):#x}')
-        got.append({key(it): take(it, runs, regs) for it in SPEC})
+        got.append({key(it): take(it, runs, regs, (cs >> 11 & 7) - 2)
+                    for it in SPEC})
 
     c, h = [], []
     for it in SPEC:
@@ -262,6 +291,32 @@ def main():
             c += c_array(it[1], width, cells) + ['']
             h.append(f"extern const {'u32' if width == 32 else 'u16'} "
                      f'{it[1]}[{len(cells)}];')
+    def per_width(it):
+        # The cells of the 20 MHz ups and of the 40 MHz ones
+        per_bw = {}
+        for (cs, _, _), g in zip(ups, got):
+            per_bw.setdefault((cs >> 11 & 7) - 2, set()).add(g[key(it)])
+        if sorted(per_bw) != [0, 1] or \
+           any(len(v) != 1 for v in per_bw.values()):
+            sys.exit(f'{it[1]}: not the same in every up of a width')
+        return per_bw[0].pop(), per_bw[1].pop()
+
+    for it in SPEC:
+        width = it[5]
+        if it[0] == 'widthtab':
+            cells_20, cells = per_width(it)
+            if cells_20 != cells[:it[4]]:
+                sys.exit(f'{it[1]}: 20 MHz is not the first half of 40 MHz')
+            c += c_array(it[1], width, cells) + ['']
+            h.append(f'extern const u32 {it[1]}[{len(cells)}];')
+        elif it[0] == 'bwtab':
+            rows = per_width(it)
+            c.append(f'const u32 {it[1]}[2][{len(rows[0])}] = {{')
+            for cells in rows:
+                arr = c_array('x', width, cells)
+                c += ['\t{'] + ['\t' + l for l in arr[1:-1]] + ['\t},']
+            c += ['};', '']
+            h.append(f'extern const u32 {it[1]}[2][{len(rows[0])}];')
     for kind, struct, arr in (('bw', 'b67_ac_bw_2g', 'b67_ac_bws_2g'),
                               ('row', 'b67_ac_chan_2g', 'b67_ac_chans_2g')):
         items = [it for it in SPEC if it[0] == kind]

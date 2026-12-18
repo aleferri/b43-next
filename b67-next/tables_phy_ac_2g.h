@@ -28,6 +28,11 @@ extern const u32 b67_actab2g_147_000[22];
 extern const u32 b67_actab2g_167_000[22];
 extern const u32 b67_actab2g_187_000[22];
 extern const u32 b67_actab2g_1a7_000[22];
+extern const u32 b67_actab2g_40_000[2][128];
+extern const u32 b67_actab2g_60_000[2][128];
+extern const u32 b67_actab2g_80_000[2][128];
+extern const u32 b67_actab2g_a0_000[2][128];
+extern const u32 b67_actab2g_30_e90[80];
 
 struct b67_ac_bw_2g {
 	u16 radio_0e2;
