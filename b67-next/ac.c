@@ -9,10 +9,11 @@
  *
  * Frames go through ac_dma.c, at the legacy, HT and VHT rates of the 5 GHz
  * band on 20, 40 and 80 MHz channels, to a station, an access point or a
- * monitor interface. A radio of 2.4 GHz (ac_chanspec) only receives, on a
- * monitor interface. Not seen by any capture: the core's wrapper bits, as
- * b43's AC core reset sets them, and the core's interrupt through the PCIe2
- * core of a chip whose own CPU takes it otherwise.
+ * monitor interface; on a radio of 2.4 GHz (ac_chanspec) at its CCK, legacy
+ * and HT rates on 20 and 40 MHz channels. Not seen by any capture: the
+ * core's wrapper bits, as b43's AC core reset sets them, and the core's
+ * interrupt through the PCIe2 core of a chip whose own CPU takes it
+ * otherwise.
  */
 
 #include <linux/etherdevice.h>
@@ -91,12 +92,13 @@ static struct ieee80211_rate b67_ac_rates[] = {
 	{ .bitrate = 480 }, { .bitrate = 540 },
 };
 
-/* CCK's 1, 2, 5.5 and 11 Mbit/s, then those of b67_ac_rates[] */
+/*
+ * CCK's 1, 2, 5.5 and 11 Mbit/s, then those of b67_ac_rates[]. No short
+ * preamble: its bit in the TX header is not known.
+ */
 static struct ieee80211_rate b67_ac_rates_2g[] = {
-	{ .bitrate = 10 },
-	{ .bitrate = 20, .flags = IEEE80211_RATE_SHORT_PREAMBLE },
-	{ .bitrate = 55, .flags = IEEE80211_RATE_SHORT_PREAMBLE },
-	{ .bitrate = 110, .flags = IEEE80211_RATE_SHORT_PREAMBLE },
+	{ .bitrate = 10 }, { .bitrate = 20 }, { .bitrate = 55 },
+	{ .bitrate = 110 },
 	{ .bitrate = 60 }, { .bitrate = 90 }, { .bitrate = 120 },
 	{ .bitrate = 180 }, { .bitrate = 240 }, { .bitrate = 360 },
 	{ .bitrate = 480 }, { .bitrate = 540 },
@@ -554,9 +556,6 @@ static int b67_ac_op_add_interface(struct ieee80211_hw *hw,
 
 	if (vif->type == NL80211_IFTYPE_MONITOR)
 		return 0;
-	/* 2.4 GHz only receives yet: no CCK in the TX header */
-	if (m->band.band == NL80211_BAND_2GHZ)
-		return -EOPNOTSUPP;
 	/* A restart adds the same one again */
 	if ((vif->type != NL80211_IFTYPE_STATION &&
 	     vif->type != NL80211_IFTYPE_AP) || (m->vif && m->vif != vif))

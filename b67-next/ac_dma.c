@@ -31,6 +31,7 @@
 #include "plcp.h"
 #include "rx.h"
 #include "txrec.h"
+#include "xmit.h"
 
 #define B67_AC_DESCS		256	/* 4 KiB, inside an 8 KiB boundary */
 /* Of a FIFO's frames from mac80211 in flight: a block ack window */
@@ -453,17 +454,33 @@ static const u8 b67_ac_rate_bws[B67_PHY_AC_BWS] = {
 	RATE_INFO_BW_20, RATE_INFO_BW_40, RATE_INFO_BW_80,
 };
 
-/* Of 6 Mbit/s to 54, @idx from 0 on */
+/*
+ * A rate of the band's legacy ones, @idx from 0 on: on 2.4 GHz CCK's 1, 2,
+ * 5.5 and 11 Mbit/s first, then OFDM's 6 to 54. A CCK frame has frame type 0
+ * and the PLCP header of 802.11b, as the microcode's own CCK frames
+ * (B67_SHM_SH_BEACPHYCTL_AC on 2.4 GHz, trace A); no power offset.
+ */
 static void b67_ac_rate_legacy(struct b67_wl *wl, struct b67_ac_rate_block *r,
 			       unsigned int idx, unsigned int len)
 {
-	const u16 r500k =
-		wl->hw->wiphy->bands[NL80211_BAND_5GHZ]->bitrates[idx].bitrate / 5;
+	static const u16 cck[] = {
+		B67_CCK_RATE_1MB, B67_CCK_RATE_2MB, B67_CCK_RATE_5MB,
+		B67_CCK_RATE_11MB,
+	};
+	const bool g = b67_chanspec_2g(wl->chanspec);
+	const u16 r500k = wl->hw->wiphy->bands[g ? NL80211_BAND_2GHZ :
+					       NL80211_BAND_5GHZ]->bitrates[idx].bitrate / 5;
 
+	r->tx_rate = cpu_to_le16(r500k);
+	if (g && idx < ARRAY_SIZE(cck)) {
+		put_unaligned_le32(b67_plcp_legacy(len, cck[idx]), r->plcp);
+		return;
+	}
+	if (g)
+		idx -= ARRAY_SIZE(cck);
 	r->phy_ctl[0] = cpu_to_le16(B67_AC_TXP0_OFDM);
 	r->phy_ctl[1] = cpu_to_le16(wl->ac.rate_po[idx]);
 	b67_ac_lsig(r->plcp, r500k, len);
-	r->tx_rate = cpu_to_le16(r500k);
 }
 
 /* The PLCP header is the HT-SIG without its CRC and tail */
