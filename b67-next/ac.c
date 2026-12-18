@@ -831,7 +831,12 @@ static void b67_ac_band_caps(struct ieee80211_supported_band *band)
 	ht->mcs.tx_params = IEEE80211_HT_MCS_TX_DEFINED;
 
 	vht->vht_supported = true;
-	vht->cap = IEEE80211_VHT_CAP_RXLDPC | IEEE80211_VHT_CAP_SHORT_GI_80 |
+	/*
+	 * MPDUs of up to 11454 bytes, as the chip's own firmware says on the
+	 * AP-344: mac80211 makes A-MSDUs no longer than both sides take
+	 */
+	vht->cap = IEEE80211_VHT_CAP_MAX_MPDU_LENGTH_11454 |
+		   IEEE80211_VHT_CAP_RXLDPC | IEEE80211_VHT_CAP_SHORT_GI_80 |
 		   IEEE80211_VHT_CAP_MAX_A_MPDU_LENGTH_EXPONENT_MASK;
 	/* An NDP of the four RF cores. mac80211 keeps the beamformees' bit */
 	if (modparam_ac_txbf)
@@ -954,8 +959,8 @@ int b67_ac_probe(struct bcmn_device *core, const struct b67_chip *chip)
 	ieee80211_hw_set(hw, SUPPORT_FAST_XMIT);
 	ieee80211_hw_set(hw, TX_AMSDU);
 	hw->sta_data_size = sizeof(struct b67_ac_sta);
-	/* More than two MSDUs in an A-MSDU are not tested */
-	hw->max_tx_fragments = 2;
+	/* As tested; of 1500 bytes the length above ends them at seven */
+	hw->max_tx_fragments = 8;
 	wiphy_ext_feature_set(hw->wiphy,
 			      NL80211_EXT_FEATURE_CAN_REPLACE_PTK0);
 	SET_IEEE80211_DEV(hw, &core->dev);
