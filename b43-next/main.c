@@ -2797,6 +2797,12 @@ static void b43_do_interrupt_thread(struct b43_wldev *dev)
 		if (unlikely(reason & B43_IRQ_TIMER0)) {
 			b43err_restart(dev->wl,
 				       "PSM microcode watchdog fired\n");
+			b43err(dev->wl, "Microcode error: psmdebug %04x %04x %04x, 0x4d0 %04x, 0x4d4 %04x\n",
+			       b43_read32(dev, B43_MMIO_PSM_DEBUG) & 0xFFFF,
+			       b43_read32(dev, B43_MMIO_PSM_DEBUG) & 0xFFFF,
+			       b43_read32(dev, B43_MMIO_PSM_DEBUG) & 0xFFFF,
+			       b43_read16(dev, B43_MMIO_PSM_PC_REG1),
+			       b43_read16(dev, B43_MMIO_PSM_PC_REG3));
 			b43_controller_restart(dev, "PSM watchdog");
 			return;
 		}
