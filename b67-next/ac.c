@@ -93,13 +93,12 @@ static struct ieee80211_rate b67_ac_rates[] = {
 	{ .bitrate = 480 }, { .bitrate = 540 },
 };
 
-/*
- * CCK's 1, 2, 5.5 and 11 Mbit/s, then those of b67_ac_rates[]. No short
- * preamble: its bit in the TX header is not known.
- */
+/* CCK's 1, 2, 5.5 and 11 Mbit/s, then those of b67_ac_rates[] */
 static struct ieee80211_rate b67_ac_rates_2g[] = {
-	{ .bitrate = 10 }, { .bitrate = 20 }, { .bitrate = 55 },
-	{ .bitrate = 110 },
+	{ .bitrate = 10 },
+	{ .bitrate = 20, .flags = IEEE80211_RATE_SHORT_PREAMBLE },
+	{ .bitrate = 55, .flags = IEEE80211_RATE_SHORT_PREAMBLE },
+	{ .bitrate = 110, .flags = IEEE80211_RATE_SHORT_PREAMBLE },
 	{ .bitrate = 60 }, { .bitrate = 90 }, { .bitrate = 120 },
 	{ .bitrate = 180 }, { .bitrate = 240 }, { .bitrate = 360 },
 	{ .bitrate = 480 }, { .bitrate = 540 },
