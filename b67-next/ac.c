@@ -47,6 +47,19 @@
 #define B67_AC_GROUP_MAX	128	/* Frames waiting for a DTIM beacon */
 #define B67_AC_RX_FIFO_IRQS	0x5	/* FIFOs 0 and 2 */
 
+/*
+ * The microcode's beamforming block: its address in words at 0x00b0, slot 0
+ * at 0x38 into it, as the chip's own firmware fills it for a beamformee
+ */
+#define B67_AC_SH_TXBF_BLK	0x00b0
+#define B67_AC_TXBF_SLOT0	0x38
+/* With the microcode's own 0x001d there is no sounding */
+#define B67_AC_TXBF_W4		0x0015
+/* Sound with 4 RF cores; the microcode adds their mask, 0x0f00 */
+#define B67_AC_TXBF_W5		0x0005
+/* With the microcode's own 0x40e5 the client reports for 40 MHz on 80 */
+#define B67_AC_TXBF_W6		0x000d
+
 /* The device's state of ac.c: the DMA, the watchdog, the band */
 struct b67_ac_dev {
 	struct b67_ac_dma *dma;
@@ -67,6 +80,7 @@ struct b67_ac_dev {
 	unsigned int irqs_seen;	/* Of them, at the watchdog's last tick */
 	bool irq_on;
 	bool cal_due;		/* No calibration since the PHY's init */
+	struct ieee80211_sta *bfee;	/* In slot 0 */
 	bool up;
 };
 
@@ -75,6 +89,10 @@ static struct ieee80211_rate b67_ac_rates[] = {
 	{ .bitrate = 180 }, { .bitrate = 240 }, { .bitrate = 360 },
 	{ .bitrate = 480 }, { .bitrate = 540 },
 };
+
+static bool modparam_ac_txbf = true;
+module_param_named(ac_txbf, modparam_ac_txbf, bool, 0444);
+MODULE_PARM_DESC(ac_txbf, "BCM4366c0: beamform to one VHT beamformee (default on)");
 
 static bool b67_ac_20mhz(u16 chanspec)
 {
@@ -321,6 +339,10 @@ static void b67_ac_down(struct b67_wl *wl)
 	b67_ac_dma_stop(m->dma);
 	bcmn_core_disable(wl->core, 0);
 	wl->state = 0;
+	/* A restart authorizes the beamformee again */
+	if (m->bfee)
+		WRITE_ONCE(((struct b67_ac_sta *)m->bfee->drv_priv)->bfm, false);
+	m->bfee = NULL;
 	/* The reset clears the key table; a restart sets mac80211's keys again */
 	bitmap_zero(wl->rx_keys, B67_RX_KEYS);
 }
@@ -648,6 +670,57 @@ static int b67_ac_op_ampdu_action(struct ieee80211_hw *hw,
 	return -EOPNOTSUPP;
 }
 
+/*
+ * Slot 0 for an authorized VHT beamformee of the AP: the microcode then
+ * sounds it and takes its report. Not the firmware's 0x1000 in the word of
+ * the station's address match row: it made no difference.
+ */
+static void b67_ac_txbf_link(struct b67_wl *wl, struct ieee80211_vif *vif,
+			     struct ieee80211_sta *sta)
+{
+	struct b67_ac_dev *m = wl->ac_dev;
+	u16 slot;
+
+	if (!m->up || m->bfee ||
+	    vif->type != NL80211_IFTYPE_AP ||
+	    !(sta->deflink.vht_cap.cap &
+	      IEEE80211_VHT_CAP_SU_BEAMFORMEE_CAPABLE) ||
+	    b67_lmac_suspend(wl))
+		return;
+	slot = 2 * b67_shm_read16(wl, B67_SHM_SHARED, B67_AC_SH_TXBF_BLK) +
+	       B67_AC_TXBF_SLOT0;
+	b67_shm_write16(wl, B67_SHM_SHARED, slot + 8, B67_AC_TXBF_W4);
+	b67_shm_write16(wl, B67_SHM_SHARED, slot + 10, B67_AC_TXBF_W5);
+	b67_shm_write16(wl, B67_SHM_SHARED, slot + 12, B67_AC_TXBF_W6);
+	b67_lmac_resume(wl);
+	m->bfee = sta;
+	WRITE_ONCE(((struct b67_ac_sta *)sta->drv_priv)->bfm, true);
+}
+
+/* Without the beamformed frames the microcode does not sound the slot */
+static void b67_ac_txbf_unlink(struct b67_wl *wl, struct ieee80211_sta *sta)
+{
+	struct b67_ac_dev *m = wl->ac_dev;
+
+	if (m->bfee != sta)
+		return;
+	WRITE_ONCE(((struct b67_ac_sta *)sta->drv_priv)->bfm, false);
+	m->bfee = NULL;
+}
+
+static int b67_ac_op_sta_state(struct ieee80211_hw *hw,
+			       struct ieee80211_vif *vif,
+			       struct ieee80211_sta *sta,
+			       enum ieee80211_sta_state old_state,
+			       enum ieee80211_sta_state new_state)
+{
+	if (new_state == IEEE80211_STA_AUTHORIZED)
+		b67_ac_txbf_link(hw->priv, vif, sta);
+	else if (old_state == IEEE80211_STA_AUTHORIZED)
+		b67_ac_txbf_unlink(hw->priv, sta);
+	return 0;
+}
+
 /* In any context. The TIM of the next beacon */
 static int b67_ac_op_set_tim(struct ieee80211_hw *hw,
 			     struct ieee80211_sta *sta, bool set)
@@ -738,6 +811,7 @@ static const struct ieee80211_ops b67_ac_ops = {
 	.set_tim		= b67_ac_op_set_tim,
 	.set_key		= b67_ac_op_set_key,
 	.ampdu_action		= b67_ac_op_ampdu_action,
+	.sta_state		= b67_ac_op_sta_state,
 };
 
 /* HT and VHT of four streams, both ways */
@@ -759,6 +833,11 @@ static void b67_ac_band_caps(struct ieee80211_supported_band *band)
 	vht->vht_supported = true;
 	vht->cap = IEEE80211_VHT_CAP_RXLDPC | IEEE80211_VHT_CAP_SHORT_GI_80 |
 		   IEEE80211_VHT_CAP_MAX_A_MPDU_LENGTH_EXPONENT_MASK;
+	/* An NDP of the four RF cores. mac80211 keeps the beamformees' bit */
+	if (modparam_ac_txbf)
+		vht->cap |= IEEE80211_VHT_CAP_SU_BEAMFORMER_CAPABLE |
+			    (B67_PHY_AC_CORES - 1) <<
+			    IEEE80211_VHT_CAP_SOUNDING_DIMENSIONS_SHIFT;
 	/* MCS 0 to 9 of streams 1 to 4; 3: none */
 	vht->vht_mcs.rx_mcs_map = cpu_to_le16(0xffaa);
 	vht->vht_mcs.tx_mcs_map = vht->vht_mcs.rx_mcs_map;

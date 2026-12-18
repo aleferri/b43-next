@@ -24,6 +24,7 @@ struct sk_buff;
 /* The driver's area of mac80211's station */
 struct b67_ac_sta {
 	u8 win[IEEE80211_NUM_TIDS];	/* Block ack window of a session, or 0 */
+	bool bfm;			/* Beamformed, in slot 0 (ac.c) */
 };
 
 struct b67_ac_dma *b67_ac_dma_alloc(struct b67_wl *wl);

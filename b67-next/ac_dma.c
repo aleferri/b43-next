@@ -119,6 +119,7 @@
 #define B67_AC_TXP0_HT		0x0002
 #define B67_AC_TXP0_VHT		0x0003
 #define B67_AC_TXP0_NOT_SOUNDING	0x0004
+#define B67_AC_TXP0_BFM		0x0008	/* Beamformed, as b43's AC cores */
 #define B67_AC_TXP0_CORES	0x03C0
 #define B67_AC_TXP0_BW		GENMASK(15, 14)	/* 0 20 MHz, 1 40, 2 80 */
 /* Word 2 of a VHT rate; of an HT one the MCS */
@@ -603,6 +604,20 @@ static void b67_ac_txh_rates(struct b67_wl *wl, struct b67_ac_txh *h,
 }
 
 /*
+ * The VHT rates of a frame to the beamformee, as the firmware with txbf 1.
+ * The microcode sounds the station only with such frames.
+ */
+static void b67_ac_txh_bfm(struct b67_ac_txh *h)
+{
+	unsigned int i;
+
+	for (i = 0; i < B67_AC_TX_RATES_MAX; i++)
+		if ((le16_to_cpu(h->rate[i].phy_ctl[0]) & B67_AC_TXP0_VHT) ==
+		    B67_AC_TXP0_VHT)
+			h->rate[i].phy_ctl[0] |= cpu_to_le16(B67_AC_TXP0_BFM);
+}
+
+/*
  * The Duration field of a frame at an MCS, which mac80211 leaves 0: of the
  * ACK after the last rate, as the chip's own firmware has it
  */
@@ -704,6 +719,8 @@ static void b67_ac_txh_fill(struct b67_ac_dma *d,
 	if (!ieee80211_is_ctl(hdr->frame_control))
 		h->seq = hdr->seq_ctrl;
 	b67_ac_txh_rates(d->wl, h, info, mpdu + FCS_LEN);
+	if (sta && READ_ONCE(((const struct b67_ac_sta *)sta->drv_priv)->bfm))
+		b67_ac_txh_bfm(h);
 	if (win)
 		b67_ac_txh_ampdu(h, sta, win);
 
