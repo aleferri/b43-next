@@ -344,6 +344,14 @@ struct b43_dmaring {
 	struct b43_ac_tx_epoch ac_epoch;
 	/* Number of A-MPDUs awaiting TX status. */
 	u8 ampdu_pending;
+	/*
+	 * The last TX status on this ring, for dma_txstatus_stale_cookie()
+	 * (AC): its cookie and block ack start as reported, and the first slot
+	 * after its frames (-1 until all its MPDUs are handled).
+	 */
+	u16 txst_last_cookie;
+	u16 txst_last_ba_ssn;
+	int txst_last_next;
 	/* A-MPDU TX statuses so far, and their count at the last stall check
 	 * (b43_ampdu_kick_work()). */
 	u32 ampdu_done;
