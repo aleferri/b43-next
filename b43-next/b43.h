@@ -382,6 +382,8 @@ enum {
 #define B43_SHM_SH_OFDMBASIC		0x01E0	/* Pointer to OFDM basic rate map */
 #define B43_SHM_SH_CCKDIRECT		0x0200	/* Pointer to CCK direct map */
 #define B43_SHM_SH_CCKBASIC		0x0220	/* Pointer to CCK basic rate map */
+/* Byte offsets in the rate block a direct map points to */
+#define B43_RT_OFDM_PCTL1		18	/* PHY control word 1 (brcmsmac M_RT_OFDM_PCTL1_POS) */
 /* SHM_SHARED microcode soft registers */
 #define B43_SHM_SH_UCODEREV		0x0000	/* Microcode revision */
 #define B43_SHM_SH_UCODEPATCH		0x0002	/* Microcode patchlevel */
