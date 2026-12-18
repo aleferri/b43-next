@@ -179,6 +179,17 @@ struct b67_ac_txh {
 #define B67_AC_AMPDU_DENSITY	GENMASK(3, 0)	/* Code of 802.11 */
 
 /*
+ * The longest time of a frame at a later rate block: that of an A-MPDU above.
+ * The main PSM hangs (its watchdog) on a frame that takes longer at the block
+ * it gets to. The time counts VHT's preamble with four streams (52 us) and a
+ * symbol for the service and tail bits, and the MIC and the A-MPDU delimiter
+ * that the MAC adds to the frame (12 bytes).
+ */
+#define B67_AC_RATE_US_MAX	(16 * B67_AC_AMPDU_DUR_MAX)
+#define B67_AC_PREAMBLE_US	56
+#define B67_AC_MAC_EXTRA	12
+
+/*
  * What the last MPDU of a FIFO had, for the next one's epoch: the microcode
  * makes an A-MPDU only of MPDUs in a row with the same epoch
  */
@@ -549,11 +560,22 @@ static __le16 b67_ac_rts_ctl(const struct ieee80211_rate *rts)
 				      b67_ac_lsig_rate(rts->bitrate / 5)));
 }
 
+/* Whether a frame of @len bytes with its FCS fits B67_AC_RATE_US_MAX at @r */
+static bool b67_ac_rate_fits(const struct b67_ac_rate_block *r,
+			     unsigned int len)
+{
+	/* tx_rate is in 500 kbit/s: half a bit a microsecond */
+	return B67_AC_PREAMBLE_US +
+	       DIV_ROUND_UP(16 * (len + B67_AC_MAC_EXTRA),
+			    le16_to_cpu(r->tx_rate)) <= B67_AC_RATE_US_MAX;
+}
+
 /*
  * The microcode tries the rates in order, and mac80211's count of each is not
  * its: it goes on to the next one after the tries of B67_SHM_SH_SFFBLIM and
  * _LFFBLIM, up to the limits in B67_SHM_SC_SRLIMIT and _LRLIMIT. Those after
- * one that it does not take are cut from the frame, for its status.
+ * one that it does not take are cut from the frame, for its status. So are a
+ * later rate that is too slow for the frame and those after it.
  */
 static void b67_ac_txh_rates(struct b67_wl *wl, struct b67_ac_txh *h,
 			     struct ieee80211_tx_info *info, unsigned int len)
@@ -576,6 +598,10 @@ static void b67_ac_txh_rates(struct b67_wl *wl, struct b67_ac_txh *h,
 			b67_ac_rate_ht(wl, r, &rates[i], ldpc, len);
 		else
 			b67_ac_rate_legacy(wl, r, rates[i].idx, len);
+		if (i && !b67_ac_rate_fits(r, len)) {
+			memset(r, 0, sizeof(*r));
+			break;
+		}
 		r->phy_ctl[0] |= cpu_to_le16(B67_AC_TXP0_NOT_SOUNDING |
 					     B67_AC_TXP0_CORES);
 		/* The primary channel in the frame's width, as b43's AC cores */
