@@ -2435,6 +2435,72 @@ bool b43_dma_ampdu_complete(struct b43_wldev *dev,
 	return n > 0;
 }
 
+/*
+ * After a TX ring ran empty, the AC microcode can report the first A-MPDU
+ * posted to it with the cookie and block ack start of the status before,
+ * while the rest of the status (its MPDUs, attempts and bitmap) is the new
+ * A-MPDU's. Its frames start at the first used slot, right where the status
+ * before ended, and the statuses after it match the slots that follow.
+ * Returns whether @status is such a status. Its bitmap is then cleared, as
+ * it may be aligned to the stale sequence number: none of its MPDUs counts
+ * as acknowledged, so they are sent again (a block ack may acknowledge one
+ * twice), or reported lost with a BAR once they cannot be.
+ */
+static bool dma_txstatus_stale_cookie(struct b43_wldev *dev,
+				      struct b43_dmaring *ring,
+				      struct b43_txstatus *status,
+				      int slot, int firstused)
+{
+	struct b43_dmadesc_meta *meta = NULL;
+	int frames = max_t(int, status->mpdus, 1);
+	int i, n, s = firstused, used = 0;
+	const char *why;
+	u16 ssn = 0;
+
+	if (dev->phy.type != B43_PHYTYPE_AC)
+		return false;
+	why = "the last status did not cover all its MPDUs";
+	if (ring->txst_last_next != firstused)
+		goto not_taken;
+	why = "not the cookie and block ack start of the last status";
+	if (status->cookie != ring->txst_last_cookie ||
+	    status->ba_ssn != ring->txst_last_ba_ssn)
+		goto not_taken;
+
+	/* Its MPDUs must all be in flight from the first used slot on. */
+	for (i = 0; i < frames; i++) {
+		why = "fewer frames in flight than its MPDUs";
+		n = tx_frame_slots(ring, s);
+		if (!n || used + n > ring->used_slots)
+			goto not_taken;
+		ring->ops->idx2desc(ring, (s + n - 1) % ring->nr_slots, &meta);
+		why = "a frame in flight that is not an A-MPDU MPDU";
+		if (!meta->skb || b43_dma_ptr_is_poisoned(meta->skb) ||
+		    !(IEEE80211_SKB_CB(meta->skb)->flags &
+		      IEEE80211_TX_CTL_AMPDU))
+			goto not_taken;
+		if (!i)
+			ssn = b43_dma_skb_seq(meta->skb);
+		used += n;
+		s = (s + n) % ring->nr_slots;
+	}
+
+	b43warn(dev->wl,
+		"TX status on DMA ring %d with the cookie of the last one (0x%04X): taken for slot %d, %d MPDUs from SN 0x%03X (reported 0x%03X), next status at slot %d\n",
+		ring->index, status->cookie, firstused, frames, ssn,
+		status->ba_ssn, s);
+	status->ba_bitmap = 0;
+	return true;
+
+not_taken:
+	b43dbg(dev->wl,
+	       "TX status on DMA ring %d for slot %d, first used %d, not taken: %s (cookie 0x%04X SN 0x%03X, last 0x%04X SN 0x%03X, ended at %d)\n",
+	       ring->index, slot, firstused, why, status->cookie,
+	       status->ba_ssn, ring->txst_last_cookie,
+	       ring->txst_last_ba_ssn, ring->txst_last_next);
+	return false;
+}
+
 /* One frame's status. Returns its ring, NULL when it could not be matched. */
 static struct b43_dmaring *
 dma_handle_txstatus_one(struct b43_wldev *dev, struct b43_txstatus *status,
@@ -2464,6 +2530,9 @@ dma_handle_txstatus_one(struct b43_wldev *dev, struct b43_txstatus *status,
 	 * Check if the slot deduced from the cookie really is the first
 	 * used slot. */
 	firstused = first_used_slot(ring);
+	if (unlikely(slot != firstused) &&
+	    dma_txstatus_stale_cookie(dev, ring, status, slot, firstused))
+		slot = firstused;
 
 	skip = 0;
 	if (unlikely(slot != firstused)) {
@@ -2498,6 +2567,12 @@ dma_handle_txstatus_one(struct b43_wldev *dev, struct b43_txstatus *status,
 				b43_controller_restart(dev, "Out of order TX");
 			return NULL;
 		}
+	}
+
+	if (!status->mpdu_index) {
+		ring->txst_last_cookie = status->cookie;
+		ring->txst_last_ba_ssn = status->ba_ssn;
+		ring->txst_last_next = -1;
 	}
 
 	ops = ring->ops;
@@ -2645,6 +2720,12 @@ void b43_dma_handle_txstatus(struct b43_wldev *dev,
 		    !ring->used_slots)
 			break;
 		mpdu.cookie = generate_cookie(ring, first_used_slot(ring));
+	}
+	/* first_used_slot() gives nr_slots for an empty ring ending there. */
+	if (ring && mpdu.mpdu_index + 1 >= status->mpdus) {
+		int next = first_used_slot(ring);
+
+		ring->txst_last_next = next < ring->nr_slots ? next : 0;
 	}
 	b43_dma_ampdu_resend_flush(dev, &a.resend);
 	/*
