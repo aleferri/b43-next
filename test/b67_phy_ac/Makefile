@@ -147,12 +147,18 @@ OPS := $(sort $(foreach s,$(SEGMENTS),$(B)/$(word 5,$(subst :, ,$(s))).ops))
 
 # 2.4 GHz: the ups as an AP of trace A, the AP-344's own firmware 10.28.2
 # (ucode 1128.17924) on its 2.4 GHz radio, efw-monitor-dbg, of the file
-# EFW24 names. Each is a chanspec, the one before, and the first and last
-# seq, from the chanspec's write to the MAC's enable.
+# EFW24 names; without it, not run. Each is a chanspec, the one before, and
+# the first and last seq, from the chanspec's write to the MAC's enable.
 EFW24 ?=
 UPS_24 := 1001:1001:265a3:32da0 1006:1001:b2601:bed5f 100b:1006:ebdee:f8556 \
 	  1803:100b:12856d:134d22 1904:1803:1637f4:16ffa4 \
 	  1909:1904:19cdda:1a9586
+# Its misses are 10.28's own steps and values, which trace C of 10.28 on 5
+# GHz has too and b67 does as 10.10 does (the clock forced around each RF
+# sequence, 0x1688, the 0x1140 block, 0x01b0, 0x01ce, 0x0313, the RF
+# sequence's words, the layout of tables 0x10 and 0x11), and the TX power
+# control, which 2.4 GHz does not have yet
+MIN_24 := 92.0
 
 # The least score of a segment, in percent of the capture's ops: an ap's
 # misses are the values an AP that runs has measured, a switch's and a
@@ -165,8 +171,8 @@ MIN_cal := 99.9
 # memory (lmac.c), 121 ops
 MIN_macup := 95.0
 
-.PHONY: check-guard check gen gen24 clean
-check: b67-phy-ac $(OPS) check-guard
+.PHONY: check-guard check-24 check gen gen24 clean
+check: b67-phy-ac $(OPS) check-guard $(if $(EFW24),check-24)
 	@fail=0; for s in $(SEGMENTS); do \
 	    set -- $$(echo $$s | tr : ' '); \
 	    ops=$(B)/$$5.ops; \
@@ -185,6 +191,20 @@ check: b67-phy-ac $(OPS) check-guard
 			macup) echo $(MIN_macup);; \
 			*) echo $(MIN_switch);; esac) \
 		|| fail=1; \
+	done; exit $$fail
+
+check-24: b67-phy-ac $(B)/efw24.ops
+	@fail=0; for s in $(UPS_24); do \
+	    set -- $$(echo $$s | tr : ' '); \
+	    python3 trace.py oracle $(B)/efw24.ops $$3 $$4 $(B)/24-$$1.oracle && \
+	    python3 trace.py cut $(B)/efw24.ops $$3 $$4 $(B)/24-$$1.want && \
+	    { ./b67-phy-ac $(B)/24-$$1.oracle init \
+		$$1 $$2 > $(B)/24-$$1.raw || true; } && \
+	    python3 trace.py ops $(B)/24-$$1.raw $(B)/24-$$1.ops && \
+	    python3 trace.py cut $(B)/24-$$1.ops 0 ffffffff $(B)/24-$$1.got && \
+	    printf '%-10s ' up24-$$1 && \
+	    python3 trace.py score $(B)/24-$$1.want $(B)/24-$$1.got \
+		--min $(MIN_24) || fail=1; \
 	done; exit $$fail
 
 gen24: $(B)/efw24.ops

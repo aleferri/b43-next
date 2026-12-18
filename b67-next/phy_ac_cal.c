@@ -281,6 +281,21 @@ static int b67_phy_ac_iqest(struct b67_wl *wl, u16 samps,
 	b67_phy_rmw(wl, B67_PHY_AC_IQEST_WAIT, 0x00ff,
 		    B67_PHY_AC_IQEST_WAIT_VAL);
 	b67_phy_rewrite(wl, B67_PHY_AC_IQEST_CMD);
+	/* 2.4 GHz runs it once for all cores, none kept out (trace A) */
+	if (wl->ac.band_2g) {
+		b67_phy_ac_tbl_lock(wl);
+		b67_phy_set(wl, B67_PHY_AC_IQEST_CMD,
+			    B67_PHY_AC_IQEST_CMD_START);
+		b67_phy_ac_tbl_unlock(wl);
+		err = b67_phy_ac_poll(wl, B67_PHY_AC_IQEST_CMD,
+				      B67_PHY_AC_IQEST_CMD_START, 0);
+		if (err)
+			return err;
+		b67_phy_read(wl, B67_PHY_AC_IQEST_CMD);
+		for (core = 0; core < B67_PHY_AC_CORES; core++)
+			b67_phy_ac_iqest_read(wl, core, &est[core]);
+		return 0;
+	}
 	for (core = 0; core < B67_PHY_AC_CORES; core++) {
 		for (other = 0; other < B67_PHY_AC_CORES; other++)
 			if (other != core)
@@ -339,6 +354,18 @@ static int b67_phy_ac_rx_tssi(struct b67_wl *wl, u16 *val)
 }
 
 /*
+ * On 2.4 GHz trace A sets bits 1:0 of 0x6b4 and bits 7:6 of 0x6b8 around
+ * the idle TSSI, and clears bits 7:6 after it. What they do is unknown.
+ */
+static void b67_phy_ac_tssi_gpio(struct b67_wl *wl, bool on)
+{
+	if (!wl->ac.band_2g)
+		return;
+	b67_maskset16(wl, B67_PHY_AC_MMIO_UNK_6B4, ~0, 0x0003);
+	b67_maskset16(wl, B67_PHY_AC_MMIO_UNK_6B8, ~0x00c0, on ? 0x00c0 : 0);
+}
+
+/*
  * The TSSI of RF core @core with a tone of nothing transmitted, the mean of
  * its samples
  */
@@ -369,6 +396,7 @@ static int b67_phy_ac_idle_tssi_core(struct b67_wl *wl, unsigned int core,
 	}
 	b67_phy_ac_tbl_unlock(wl);
 
+	b67_phy_ac_tssi_gpio(wl, true);
 	b67_phy_ac_tone_start(wl, &tone, 1, B67_PHY_AC_TONE_IDLE_TSSI);
 	b67_phy_ac_gain_pulse(wl);
 	for (i = 0; i < B67_PHY_AC_IDLE_TSSI_SAMPLES; i++) {
@@ -382,6 +410,7 @@ static int b67_phy_ac_idle_tssi_core(struct b67_wl *wl, unsigned int core,
 		sum += val;
 	}
 	b67_phy_ac_tone_stop(wl, &tone);
+	b67_phy_ac_tssi_gpio(wl, false);
 
 	b67_phy_set(wl, B67_PHY_AC_TBL_GATE, B67_PHY_AC_TBL_GATE_LOCK);
 	b67_phy_write(wl, B67_PHY_AC_AUX_SEL, sel);
