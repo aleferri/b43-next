@@ -552,6 +552,16 @@ b67_ac_tx_basic_rate(struct b67_wl *wl, const struct ieee80211_tx_info *info,
 	return &wl->hw->wiphy->bands[info->band]->bitrates[basic ? __fls(basic) : 0];
 }
 
+/* The spatial streams of @r */
+static unsigned int b67_ac_rate_nss(const struct ieee80211_tx_rate *r)
+{
+	if (r->flags & IEEE80211_TX_RC_VHT_MCS)
+		return ieee80211_rate_get_vht_nss(r);
+	if (r->flags & IEEE80211_TX_RC_MCS)
+		return r->idx / 8 + 1;
+	return 1;
+}
+
 /* An RTS before the frame, at @rts */
 static __le16 b67_ac_rts_ctl(const struct ieee80211_rate *rts)
 {
@@ -578,8 +588,11 @@ static bool b67_ac_rate_fits(const struct b67_ac_rate_block *r,
  * later rate that is too slow for the frame and those after it.
  */
 static void b67_ac_txh_rates(struct b67_wl *wl, struct b67_ac_txh *h,
+			     const struct ieee80211_sta *sta,
 			     struct ieee80211_tx_info *info, unsigned int len)
 {
+	const bool dyn_smps = sta &&
+			      sta->deflink.smps_mode == IEEE80211_SMPS_DYNAMIC;
 	const bool ldpc = info->flags & IEEE80211_TX_CTL_LDPC;
 	struct ieee80211_tx_rate *rates = info->control.rates;
 	const bool vht = rates[0].flags & IEEE80211_TX_RC_VHT_MCS;
@@ -609,9 +622,14 @@ static void b67_ac_txh_rates(struct b67_wl *wl, struct b67_ac_txh *h,
 		r->phy_ctl[1] |= cpu_to_le16(FIELD_GET(B67_CHANSPEC_SB,
 						       wl->chanspec) >> bw);
 		r->fbw_info = cpu_to_le16(B67_AC_FBW_INFO);
-		/* mac80211 has its threshold in use_rts alone for an MCS */
+		/*
+		 * mac80211 has its threshold in use_rts alone for an MCS. A
+		 * station in dynamic SM power save turns on its other chains
+		 * at an RTS (802.11-2020 11.2.6); minstrel_ht's probes ask none.
+		 */
 		if (info->control.use_rts ||
-		    rates[i].flags & IEEE80211_TX_RC_USE_RTS_CTS) {
+		    rates[i].flags & IEEE80211_TX_RC_USE_RTS_CTS ||
+		    (dyn_smps && b67_ac_rate_nss(&rates[i]) > 1)) {
 			rts = b67_ac_tx_basic_rate(wl, info, &rates[i]);
 			r->rts_cts_ctl = b67_ac_rts_ctl(rts);
 		}
@@ -744,7 +762,7 @@ static void b67_ac_txh_fill(struct b67_ac_dma *d,
 	}
 	if (!ieee80211_is_ctl(hdr->frame_control))
 		h->seq = hdr->seq_ctrl;
-	b67_ac_txh_rates(d->wl, h, info, mpdu + FCS_LEN);
+	b67_ac_txh_rates(d->wl, h, sta, info, mpdu + FCS_LEN);
 	if (sta && READ_ONCE(((const struct b67_ac_sta *)sta->drv_priv)->bfm))
 		b67_ac_txh_bfm(h);
 	if (win)
