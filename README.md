@@ -61,6 +61,9 @@ CFG80211_CERTIFICATION_ONUS, lets an AP on the AC-PHY run on radar
 channels (tested on the RT-AC66U B1 only, not a certified detector).
 `B43_NEXT_CSA=y` lets an AP switch channels with channel switch
 announcements (hostapd's `chan_switch`).
+`B43_NEXT_BCA_NVRAM=m` builds the BCA board's NVRAM (`nvram/bca_nvram.c`,
+which b67 reads) as a module of its own, `bca-nvram`, instead of in
+b43-next's.
 `B43_NEXT_KERNEL_BUS=y` builds the driver alone, on the kernel's bcma and
 ssb instead of its own copies (bcma-next, ssb-next), for the buses the
 kernel has: the cores then come from the kernel's bus, the SoC's own
@@ -82,7 +85,37 @@ dkms add .                 # or through DKMS: dkms.conf builds the module
 ```
 
 The firmware is b43's, in `/lib/firmware/b43/`, as `b43-fwcutter` writes it,
-and b67's, in `/lib/firmware/b67/`.
+and b67's, in `/lib/firmware/b67/`. The board's NVRAM is the stock
+firmware's file as it is (`/etc/wlan/nvram/RAX50v2.nvm`), under
+`/lib/firmware`, named by the device tree; each WLAN slice's node has the
+prefix of its keys, as the stock firmware's (WLAN0's `sb/0/` at 2.4 GHz,
+WLAN1's `sb/1/` at 5 GHz), and its MAC address in the usual properties
+(`mac-address`, `nvmem-cells`):
+
+```dts
+nvram {
+	compatible = "brcm,bca-nvram";
+	firmware-name = "brcm/netgear,rax50-v2.nvm";
+};
+
+&wlan0 {
+	brcm,nvram-prefix = "sb/0/";
+};
+```
+
+Of its slice b67 takes the FEM switch map
+(`swctrlmap4_*`), the TSSI detectors' Av and Vmid (`AvVmid_c0`, `_c1`, with
+`boardflags3` bit 30), the PAs' estimated power (`pa2ga*`, `pa2g40a*`,
+`pa2g20ccka*`; `pa5ga*`, `pa5g40a*`, `pa5g80a*`), the PD offsets
+(`pdoffset*`), the RX gains (`rxgains2g*`, `rxgains5g*`) and the TX power of
+each rate (`maxp2ga*`, `maxp5gb*`, and the rates' offsets, `*po` and
+`mcs*poexp`, those of 20 MHz in 40 and 80 and of 40 in 80 too), at 20, 40 and
+80 MHz: the board's limits alone, as wl has them under its locale ALL, the
+country's being Linux's regulatory limit. Without it (no NVRAM, no prefix,
+or no `sromrev` under it), or for values wl's model is not known for (a
+`maxp` of 128 or more, eLNA gains outside 2 to 4), b67 has the values of the
+board it was traced on, under that board's locale. What is left is in
+[`docs/ax-retrace-todo.md`](docs/ax-retrace-todo.md).
 
 On OpenWrt, which has no udev, the `kmod-b43-next` package
 ([openwrt/openwrt#26717](https://github.com/openwrt/openwrt/pull/26717))
@@ -121,7 +154,8 @@ b43-next/            b43
 b67-next/            b67, the 802.11ax cores of the BCA SoCs
 bcma-next/           the bcma files a PCI, BCM6362 or BCA host needs, renamed
 ssb-next/            the ssb files a PCI or SDIO host needs, renamed
-nvram/               the SPROM from the board's NVRAM, for both buses
+nvram/               the SPROM from the board's NVRAM, for both buses; the
+                     BCA board's NVRAM file
 include/             the two buses' headers
 kbus/                the bcma-next and ssb-next names on the kernel's buses
 compat/compat.h      included before every source: kernel version differences

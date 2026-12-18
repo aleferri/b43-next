@@ -19,6 +19,7 @@
 #include <linux/mutex.h>
 #include <linux/types.h>
 
+#include "phy_ax_nvram.h"
 #include "phy_common.h"
 #include "phy_ax.h"
 #include "rc.h"
@@ -1463,6 +1464,7 @@ struct b67_wl {
 	u8 rx_algo[B67_RX_KEYS];
 	u8 rx_mic[B67_RX_KEYS];
 	const struct firmware *fw[B67_NR_FW];
+	struct b67_phy_ax_nvram nvram;
 	struct b67_phy_ax ax;
 	u16 chanspec;
 	int power;			/* Its limit in dBm, INT_MAX if none */
@@ -1491,6 +1493,7 @@ struct b67_wl {
 	struct b67_mgd mgd;
 	struct b67_sr sr;
 	bool up;
+	bool mac_enabled;		/* MACCTL's ENABLED as last written */
 	bool tuned;			/* While up: to the chanspec */
 	u16 visit;			/* While up: of a scan, the chanspec, or 0 */
 	bool scan;			/* mac80211's, between its start and end */
