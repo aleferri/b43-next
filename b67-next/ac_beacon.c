@@ -5,6 +5,7 @@
  * the DTIM count and the TIM's group bit, set when the group FIFO has frames.
  */
 
+#include <linux/bitfield.h>
 #include <linux/etherdevice.h>
 #include <linux/unaligned.h>
 #include <net/mac80211.h>
@@ -92,6 +93,9 @@ void b67_ac_bss_start(struct b67_wl *wl, const struct ieee80211_bss_conf *conf)
 	b67_shm_write16(wl, B67_SHM_SHARED, B67_SHM_SH_BEACPHYCTL_AC,
 			B67_AC_BEACPHYCTL);
 	b67_shm_write16(wl, B67_SHM_SHARED, B67_SHM_SH_BTSFOFF, B67_AC_BTSFOFF);
+	/* PHY control word 1: the primary channel, as in the frames */
+	b67_shm_write16(wl, B67_SHM_SHARED, B67_SHM_SH_BEACPWROFF_AC,
+			FIELD_GET(B67_CHANSPEC_SB, wl->chanspec));
 	b67_shm_write16(wl, B67_SHM_SHARED, B67_SHM_SH_HOSTF5,
 			b67_shm_read16(wl, B67_SHM_SHARED, B67_SHM_SH_HOSTF5) &
 			~B67_AC_HOSTF5_PROBE_REQ);

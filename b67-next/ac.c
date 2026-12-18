@@ -3,14 +3,15 @@
  * The BCM4366c0 (802.11 core rev 65, AC-PHY rev 33) on b67: its probe, up
  * and down, in the firmware's order: the core's reset, the microcode and
  * the MAC's init (lmac.c), the PHY's init on the chanspec, the MAC's
- * enable, the temperature, the calibration with the MAC suspended; then a
- * watchdog that reads the temperature every tenth second, as the firmware.
+ * enable, the temperature; the calibration with the MAC suspended, on the
+ * first channel where the driver may transmit; then a watchdog that reads
+ * the temperature every tenth second, as the firmware.
  *
- * Frames go through ac_dma.c, at the legacy OFDM rates of the 5 GHz band
- * on 20 MHz channels, to a station, an access point or a monitor interface.
- * Not seen by any capture: the core's wrapper bits, as b43's AC core reset
- * sets them, and the core's interrupt through the PCIe2 core of a chip whose
- * own CPU takes it otherwise.
+ * Frames go through ac_dma.c, at the legacy, HT and VHT rates of the 5 GHz
+ * band on 20, 40 and 80 MHz channels, to a station, an access point or a
+ * monitor interface. Not seen by any capture: the core's wrapper bits, as
+ * b43's AC core reset sets them, and the core's interrupt through the PCIe2
+ * core of a chip whose own CPU takes it otherwise.
  */
 
 #include <linux/etherdevice.h>
@@ -32,6 +33,8 @@
 
 #define B67_AC_WATCHDOG_MS	1000
 #define B67_AC_TEMP_TICKS	10
+#define B67_AC_TXERR_TICKS	5	/* In a row with PHY TX errors */
+#define B67_AC_IRQ_PHY_TXERR	0x00000800	/* As b43's */
 #define B67_AC_BEACON_MS	10	/* Until a template is free */
 #define B67_AC_POWER_MAX	17	/* dBm, not tested above */
 #define B67_AC_RNG		0x65a	/* Where rev 130 has B67_MMIO_RNG */
@@ -44,12 +47,26 @@
 #define B67_AC_GROUP_MAX	128	/* Frames waiting for a DTIM beacon */
 #define B67_AC_RX_FIFO_IRQS	0x5	/* FIFOs 0 and 2 */
 
+/*
+ * The microcode's beamforming block: its address in words at 0x00b0, slot 0
+ * at 0x38 into it, as the chip's own firmware fills it for a beamformee
+ */
+#define B67_AC_SH_TXBF_BLK	0x00b0
+#define B67_AC_TXBF_SLOT0	0x38
+/* With the microcode's own 0x001d there is no sounding */
+#define B67_AC_TXBF_W4		0x0015
+/* Sound with 4 RF cores; the microcode adds their mask, 0x0f00 */
+#define B67_AC_TXBF_W5		0x0005
+/* With the microcode's own 0x40e5 the client reports for 40 MHz on 80 */
+#define B67_AC_TXBF_W6		0x000d
+
 /* The device's state of ac.c: the DMA, the watchdog, the band */
 struct b67_ac_dev {
 	struct b67_ac_dma *dma;
 	struct b67_lmac_rings rings;
 	struct wiphy_delayed_work watchdog;
 	unsigned int ticks;
+	unsigned int txerr_ticks;
 	u32 temp[4];		/* b67_phy_ac_tempsense()'s, the last */
 	struct ieee80211_supported_band band;
 	struct ieee80211_vif *vif;	/* The station's or the AP's */
@@ -62,6 +79,8 @@ struct b67_ac_dev {
 	unsigned int irqs;	/* The IRQ thread's runs */
 	unsigned int irqs_seen;	/* Of them, at the watchdog's last tick */
 	bool irq_on;
+	bool cal_due;		/* No calibration since the PHY's init */
+	struct ieee80211_sta *bfee;	/* In slot 0 */
 	bool up;
 };
 
@@ -70,6 +89,10 @@ static struct ieee80211_rate b67_ac_rates[] = {
 	{ .bitrate = 180 }, { .bitrate = 240 }, { .bitrate = 360 },
 	{ .bitrate = 480 }, { .bitrate = 540 },
 };
+
+static bool modparam_ac_txbf = true;
+module_param_named(ac_txbf, modparam_ac_txbf, bool, 0444);
+MODULE_PARM_DESC(ac_txbf, "BCM4366c0: beamform to one VHT beamformee (default on)");
 
 static bool b67_ac_20mhz(u16 chanspec)
 {
@@ -146,17 +169,15 @@ static int b67_ac_tempsense(struct b67_wl *wl)
 	return 0;
 }
 
-/* The temperature, then a calibration with the MAC suspended */
+/* With the MAC suspended */
 static int b67_ac_calibrate(struct b67_wl *wl)
 {
-	int err;
+	int err = b67_lmac_suspend(wl);
 
-	err = b67_ac_tempsense(wl);
-	if (!err)
-		err = b67_lmac_suspend(wl);
 	if (err)
 		return err;
 	err = b67_phy_ac_calibrate(wl);
+	wl->ac_dev->cal_due = err;
 	b67_lmac_resume(wl);
 	return err;
 }
@@ -272,7 +293,9 @@ static int b67_ac_up(struct b67_wl *wl)
 	b67_shm_write16(wl, B67_SHM_SHARED, B67_SHM_SH_AGING_THRSH,
 			B67_AC_AGING_THRSH);
 	b67_lmac_enable(wl);
-	err = b67_ac_calibrate(wl);
+	/* The calibration comes with the channel: b67_ac_config_chan() */
+	m->cal_due = true;
+	err = b67_ac_tempsense(wl);
 	if (!err)
 		err = b67_ac_irq_on(wl);
 	if (err)
@@ -280,6 +303,9 @@ static int b67_ac_up(struct b67_wl *wl)
 	b67_ac_filter_write(wl);
 	m->up = true;
 	m->ticks = 0;
+	m->txerr_ticks = 0;
+	/* Those that a full FIFO stopped before a down or a hang */
+	ieee80211_wake_queues(wl->hw);
 	wiphy_delayed_work_queue(wl->hw->wiphy, &m->watchdog,
 				 msecs_to_jiffies(B67_AC_WATCHDOG_MS));
 	dev_info(&wl->core->dev, "up on chanspec 0x%04x, microcode %u.%u, temperature sums %u %u %u %u\n",
@@ -313,6 +339,12 @@ static void b67_ac_down(struct b67_wl *wl)
 	b67_ac_dma_stop(m->dma);
 	bcmn_core_disable(wl->core, 0);
 	wl->state = 0;
+	/* A restart authorizes the beamformee again */
+	if (m->bfee)
+		WRITE_ONCE(((struct b67_ac_sta *)m->bfee->drv_priv)->bfm, false);
+	m->bfee = NULL;
+	/* The reset clears the key table; a restart sets mac80211's keys again */
+	bitmap_zero(wl->rx_keys, B67_RX_KEYS);
 }
 
 /*
@@ -336,6 +368,27 @@ static void b67_ac_irq_missed(struct b67_wl *wl)
 	m->irqs_seen = irqs;
 }
 
+/*
+ * Whether only a new up helps: the main PSM's watchdog (as on rev 130), PHY
+ * TX errors that do not end, or an operation that failed and left the MAC
+ * suspended or the PHY's state faulted
+ */
+static bool b67_ac_hung(struct b67_wl *wl)
+{
+	const u32 reason = b67_read32(wl, B67_MMIO_GEN_IRQ_REASON);
+	struct b67_ac_dev *m = wl->ac_dev;
+
+	b67_write32(wl, B67_MMIO_GEN_IRQ_REASON, B67_AC_IRQ_PHY_TXERR);
+	if (reason & B67_AC_IRQ_PHY_TXERR)
+		m->txerr_ticks++;
+	else
+		m->txerr_ticks = 0;
+	return reason & B67_IRQ_TIMER0 ||
+	       m->txerr_ticks >= B67_AC_TXERR_TICKS ||
+	       !(wl->state & B67_STATE_MAC_EN) ||
+	       wl->state & B67_STATE_FAULTED;
+}
+
 static void b67_ac_watchdog(struct wiphy *wiphy, struct wiphy_work *work)
 {
 	struct b67_ac_dev *m = container_of(work, struct b67_ac_dev,
@@ -348,6 +401,15 @@ static void b67_ac_watchdog(struct wiphy *wiphy, struct wiphy_work *work)
 	if (++m->ticks % B67_AC_TEMP_TICKS == 0)
 		b67_ac_tempsense(wl);
 	b67_ac_irq_missed(wl);
+	if (b67_ac_hung(wl)) {
+		dev_err(&wl->core->dev, "restart: interrupt reason 0x%08x, state 0x%04x, PHY TX errors for %u s\n",
+			b67_read32(wl, B67_MMIO_GEN_IRQ_REASON), wl->state,
+			m->txerr_ticks);
+		/* mac80211's start comes after this work, with the rest of it */
+		ieee80211_restart_hw(hw);
+		b67_ac_down(wl);
+		return;
+	}
 	wiphy_delayed_work_queue(wiphy, &m->watchdog,
 				 msecs_to_jiffies(B67_AC_WATCHDOG_MS));
 }
@@ -384,7 +446,7 @@ static void b67_ac_group_work(struct wiphy *wiphy, struct wiphy_work *work)
 		if (!skb_queue_empty(&m->group))
 			hdr->frame_control |=
 				cpu_to_le16(IEEE80211_FCTL_MOREDATA);
-		if (b67_ac_dma_tx(m->dma, skb, true))
+		if (b67_ac_dma_tx(m->dma, NULL, skb, true))
 			ieee80211_free_txskb(hw, skb);
 	}
 }
@@ -399,8 +461,17 @@ static int b67_ac_set_chanspec(struct b67_wl *wl, u16 chanspec)
 		return err;
 	wl->chanspec = chanspec;
 	err = b67_phy_ac_switch_chanspec(wl, chanspec);
-	if (err == -EOPNOTSUPP)
+	if (err == -EOPNOTSUPP) {
+		/* The PHY comes up only with its width in the I/O control */
+		b67_ioctl_maskset(wl->core, ~B67_BCMA_IOCTL_PHY_BW,
+				  b67_phy_ax_ioctl_bw(chanspec));
 		err = b67_phy_ac_init_chanspec(wl, chanspec);
+		b67_shm_write16(wl, B67_SHM_SHARED, B67_SHM_SH_CHAN, chanspec);
+		wl->ac_dev->cal_due = true;
+		/* The init clears the interrupt mask */
+		if (READ_ONCE(wl->ac_dev->irq_on))
+			b67_write32(wl, B67_MMIO_GEN_IRQ_MASK, B67_AC_IRQS);
+	}
 	if (!err) {
 		wl->ac.chanspec = chanspec;
 		b67_phy_ac_set_power(wl, wl->hw->conf.power_level);
@@ -434,7 +505,7 @@ static void b67_ac_op_tx(struct ieee80211_hw *hw,
 			ieee80211_free_txskb(hw, skb);
 		return;
 	}
-	if (!m->up || b67_ac_dma_tx(m->dma, skb, false))
+	if (!m->up || b67_ac_dma_tx(m->dma, control->sta, skb, false))
 		ieee80211_free_txskb(hw, skb);
 }
 
@@ -462,8 +533,9 @@ static int b67_ac_op_add_interface(struct ieee80211_hw *hw,
 
 	if (vif->type == NL80211_IFTYPE_MONITOR)
 		return 0;
+	/* A restart adds the same one again */
 	if ((vif->type != NL80211_IFTYPE_STATION &&
-	     vif->type != NL80211_IFTYPE_AP) || m->vif)
+	     vif->type != NL80211_IFTYPE_AP) || (m->vif && m->vif != vif))
 		return -EOPNOTSUPP;
 	m->vif = vif;
 	if (m->up)
@@ -486,16 +558,40 @@ static void b67_ac_op_remove_interface(struct ieee80211_hw *hw,
 	}
 }
 
+/*
+ * There is no radar detection: a calibration, which makes tones, only on a
+ * channel where the driver may transmit, after the PHY's init
+ */
+static int b67_ac_config_chan(struct b67_wl *wl,
+			      const struct cfg80211_chan_def *def)
+{
+	const bool tx_ok = !(def->chan->flags & (IEEE80211_CHAN_DISABLED |
+						 IEEE80211_CHAN_NO_IR |
+						 IEEE80211_CHAN_RADAR));
+	int chanspec = b67_chandef_chanspec(def);
+	struct b67_ac_dev *m = wl->ac_dev;
+	int err = 0;
+
+	if (chanspec < 0)
+		return chanspec;
+	if (m->up && chanspec != wl->chanspec)
+		err = b67_ac_set_chanspec(wl, chanspec);
+	wl->chanspec = chanspec;
+	if (!err && m->up && m->cal_due && tx_ok)
+		err = b67_ac_calibrate(wl);
+	return err;
+}
+
 static int b67_ac_op_config(struct ieee80211_hw *hw, int radio_idx,
 			    u32 changed)
 {
 	struct b67_wl *wl = hw->priv;
-	struct ieee80211_channel *chan = hw->conf.chandef.chan;
+	int err;
 
-	if (changed & IEEE80211_CONF_CHANGE_CHANNEL && chan) {
-		if (wl->ac_dev->up && chan->hw_value != wl->chanspec)
-			return b67_ac_set_chanspec(wl, chan->hw_value);
-		wl->chanspec = chan->hw_value;
+	if (changed & IEEE80211_CONF_CHANGE_CHANNEL && hw->conf.chandef.chan) {
+		err = b67_ac_config_chan(wl, &hw->conf.chandef);
+		if (err)
+			return err;
 	}
 	if (changed & IEEE80211_CONF_CHANGE_POWER && wl->ac_dev->up)
 		return b67_ac_set_power(wl);
@@ -540,6 +636,89 @@ static void b67_ac_ap_changed(struct b67_wl *wl, struct ieee80211_vif *vif,
 	} else if (changed & BSS_CHANGED_BEACON) {
 		b67_ac_beacon_work(wl->hw->wiphy, &m->beacon.work);
 	}
+}
+
+/*
+ * The microcode makes the A-MPDUs and the block acks by itself, so a session
+ * is only its window in the TX header. mac80211 sorts the received MPDUs.
+ */
+static int b67_ac_op_ampdu_action(struct ieee80211_hw *hw,
+				  struct ieee80211_vif *vif,
+				  struct ieee80211_ampdu_params *params)
+{
+	struct b67_ac_sta *s = (void *)params->sta->drv_priv;
+
+	switch (params->action) {
+	case IEEE80211_AMPDU_RX_START:
+	case IEEE80211_AMPDU_RX_STOP:
+		return 0;
+	case IEEE80211_AMPDU_TX_START:
+		return IEEE80211_AMPDU_TX_START_IMMEDIATE;
+	case IEEE80211_AMPDU_TX_OPERATIONAL:
+		WRITE_ONCE(s->win[params->tid], params->buf_size);
+		return 0;
+	case IEEE80211_AMPDU_TX_STOP_CONT:
+		WRITE_ONCE(s->win[params->tid], 0);
+		ieee80211_stop_tx_ba_cb_irqsafe(vif, params->sta->addr,
+						params->tid);
+		return 0;
+	case IEEE80211_AMPDU_TX_STOP_FLUSH:
+	case IEEE80211_AMPDU_TX_STOP_FLUSH_CONT:
+		WRITE_ONCE(s->win[params->tid], 0);
+		return 0;
+	}
+	return -EOPNOTSUPP;
+}
+
+/*
+ * Slot 0 for an authorized VHT beamformee of the AP: the microcode then
+ * sounds it and takes its report. Not the firmware's 0x1000 in the word of
+ * the station's address match row: it made no difference.
+ */
+static void b67_ac_txbf_link(struct b67_wl *wl, struct ieee80211_vif *vif,
+			     struct ieee80211_sta *sta)
+{
+	struct b67_ac_dev *m = wl->ac_dev;
+	u16 slot;
+
+	if (!m->up || m->bfee ||
+	    vif->type != NL80211_IFTYPE_AP ||
+	    !(sta->deflink.vht_cap.cap &
+	      IEEE80211_VHT_CAP_SU_BEAMFORMEE_CAPABLE) ||
+	    b67_lmac_suspend(wl))
+		return;
+	slot = 2 * b67_shm_read16(wl, B67_SHM_SHARED, B67_AC_SH_TXBF_BLK) +
+	       B67_AC_TXBF_SLOT0;
+	b67_shm_write16(wl, B67_SHM_SHARED, slot + 8, B67_AC_TXBF_W4);
+	b67_shm_write16(wl, B67_SHM_SHARED, slot + 10, B67_AC_TXBF_W5);
+	b67_shm_write16(wl, B67_SHM_SHARED, slot + 12, B67_AC_TXBF_W6);
+	b67_lmac_resume(wl);
+	m->bfee = sta;
+	WRITE_ONCE(((struct b67_ac_sta *)sta->drv_priv)->bfm, true);
+}
+
+/* Without the beamformed frames the microcode does not sound the slot */
+static void b67_ac_txbf_unlink(struct b67_wl *wl, struct ieee80211_sta *sta)
+{
+	struct b67_ac_dev *m = wl->ac_dev;
+
+	if (m->bfee != sta)
+		return;
+	WRITE_ONCE(((struct b67_ac_sta *)sta->drv_priv)->bfm, false);
+	m->bfee = NULL;
+}
+
+static int b67_ac_op_sta_state(struct ieee80211_hw *hw,
+			       struct ieee80211_vif *vif,
+			       struct ieee80211_sta *sta,
+			       enum ieee80211_sta_state old_state,
+			       enum ieee80211_sta_state new_state)
+{
+	if (new_state == IEEE80211_STA_AUTHORIZED)
+		b67_ac_txbf_link(hw->priv, vif, sta);
+	else if (old_state == IEEE80211_STA_AUTHORIZED)
+		b67_ac_txbf_unlink(hw->priv, sta);
+	return 0;
 }
 
 /* In any context. The TIM of the next beacon */
@@ -631,7 +810,49 @@ static const struct ieee80211_ops b67_ac_ops = {
 	.conf_tx		= b67_ac_op_conf_tx,
 	.set_tim		= b67_ac_op_set_tim,
 	.set_key		= b67_ac_op_set_key,
+	.ampdu_action		= b67_ac_op_ampdu_action,
+	.sta_state		= b67_ac_op_sta_state,
 };
+
+/* HT and VHT of four streams, both ways */
+static void b67_ac_band_caps(struct ieee80211_supported_band *band)
+{
+	struct ieee80211_sta_vht_cap *vht = &band->vht_cap;
+	struct ieee80211_sta_ht_cap *ht = &band->ht_cap;
+
+	ht->ht_supported = true;
+	ht->cap = IEEE80211_HT_CAP_LDPC_CODING |
+		  IEEE80211_HT_CAP_SUP_WIDTH_20_40 |
+		  WLAN_HT_CAP_SM_PS_DISABLED << IEEE80211_HT_CAP_SM_PS_SHIFT |
+		  IEEE80211_HT_CAP_SGI_20 | IEEE80211_HT_CAP_SGI_40;
+	ht->ampdu_factor = IEEE80211_HT_MAX_AMPDU_64K;
+	ht->ampdu_density = IEEE80211_HT_MPDU_DENSITY_8;
+	memset(ht->mcs.rx_mask, 0xff, B67_PHY_AC_CORES);
+	ht->mcs.tx_params = IEEE80211_HT_MCS_TX_DEFINED;
+
+	vht->vht_supported = true;
+	vht->cap = IEEE80211_VHT_CAP_RXLDPC | IEEE80211_VHT_CAP_SHORT_GI_80 |
+		   IEEE80211_VHT_CAP_MAX_A_MPDU_LENGTH_EXPONENT_MASK;
+	/* An NDP of the four RF cores. mac80211 keeps the beamformees' bit */
+	if (modparam_ac_txbf)
+		vht->cap |= IEEE80211_VHT_CAP_SU_BEAMFORMER_CAPABLE |
+			    (B67_PHY_AC_CORES - 1) <<
+			    IEEE80211_VHT_CAP_SOUNDING_DIMENSIONS_SHIFT;
+	/* MCS 0 to 9 of streams 1 to 4; 3: none */
+	vht->vht_mcs.rx_mcs_map = cpu_to_le16(0xffaa);
+	vht->vht_mcs.tx_mcs_map = vht->vht_mcs.rx_mcs_map;
+}
+
+/* The wider channels: only those of 36 to 48, where they were tried */
+static u32 b67_ac_chan_flags(unsigned int chan)
+{
+	if (chan > 48)
+		return IEEE80211_CHAN_NO_HT40 | IEEE80211_CHAN_NO_80MHZ |
+		       IEEE80211_CHAN_NO_160MHZ;
+	return (chan == 36 || chan == 44 ? IEEE80211_CHAN_NO_HT40MINUS :
+					   IEEE80211_CHAN_NO_HT40PLUS) |
+	       IEEE80211_CHAN_NO_160MHZ;
+}
 
 /* The 20 MHz channels of b67_phy_ac_chans[] */
 static int b67_ac_band(struct b67_wl *wl)
@@ -654,6 +875,7 @@ static int b67_ac_band(struct b67_wl *wl)
 							NL80211_BAND_5GHZ);
 		ch[n].hw_value = cs;
 		ch[n].max_power = B67_AC_POWER_MAX;
+		ch[n].flags = b67_ac_chan_flags(cs & 0xff);
 		n++;
 	}
 	band->band = NL80211_BAND_5GHZ;
@@ -661,6 +883,7 @@ static int b67_ac_band(struct b67_wl *wl)
 	band->n_channels = n;
 	band->bitrates = b67_ac_rates;
 	band->n_bitrates = ARRAY_SIZE(b67_ac_rates);
+	b67_ac_band_caps(band);
 	wl->hw->wiphy->bands[NL80211_BAND_5GHZ] = band;
 	return 0;
 }
@@ -721,11 +944,18 @@ int b67_ac_probe(struct bcmn_device *core, const struct b67_chip *chip)
 				     BIT(NL80211_IFTYPE_AP) |
 				     BIT(NL80211_IFTYPE_MONITOR);
 	hw->queues = B67_AC_TX_FIFOS;
-	hw->max_rates = 1;
+	hw->max_rates = B67_AC_TX_RATES_MAX;
 	hw->max_rate_tries = 7;
 	ieee80211_hw_set(hw, RX_INCLUDES_FCS);
 	ieee80211_hw_set(hw, SIGNAL_DBM);
 	ieee80211_hw_set(hw, MFP_CAPABLE);
+	ieee80211_hw_set(hw, AMPDU_AGGREGATION);
+	ieee80211_hw_set(hw, SUPPORTS_AMSDU_IN_AMPDU);
+	ieee80211_hw_set(hw, SUPPORT_FAST_XMIT);
+	ieee80211_hw_set(hw, TX_AMSDU);
+	hw->sta_data_size = sizeof(struct b67_ac_sta);
+	/* More than two MSDUs in an A-MSDU are not tested */
+	hw->max_tx_fragments = 2;
 	wiphy_ext_feature_set(hw->wiphy,
 			      NL80211_EXT_FEATURE_CAN_REPLACE_PTK0);
 	SET_IEEE80211_DEV(hw, &core->dev);
@@ -734,7 +964,7 @@ int b67_ac_probe(struct bcmn_device *core, const struct b67_chip *chip)
 	err = ieee80211_register_hw(hw);
 	if (err)
 		goto err_fw;
-	dev_info(&core->dev, "BCM4366c0, rev 65: 5 GHz, 20 MHz, legacy rates\n");
+	dev_info(&core->dev, "BCM4366c0, rev 65: 5 GHz\n");
 	return 0;
 
 err_fw:

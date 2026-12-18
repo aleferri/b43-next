@@ -84,6 +84,14 @@ static u32 b67_sig_crc(u64 sig, unsigned int n)
 	return b67_crc(sig, n, 0xE0, 0xFF);
 }
 
+/* An HT-SIG or VHT-SIG-A with its CRC and tail, as received */
+bool b67_plcp_sig_ok(u64 sig)
+{
+	return !(sig & B67_HT_TAIL) &&
+	       b67_sig_crc(sig, B67_HT_VHT_CRC_OFS) ==
+	       FIELD_GET(B67_HT_VHT_CRC, sig);
+}
+
 /* By their index in the 2.4 GHz band's bitrates */
 static const u16 b67_cck_rates[B67_RATES_CCK] = {
 	B67_CCK_RATE_1MB, B67_CCK_RATE_2MB, B67_CCK_RATE_5MB, B67_CCK_RATE_11MB,

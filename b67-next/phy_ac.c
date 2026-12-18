@@ -43,6 +43,7 @@
 
 #include <linux/bitfield.h>
 #include <linux/delay.h>
+#include <linux/minmax.h>
 #include <linux/unaligned.h>
 
 #include "b67.h"
@@ -53,6 +54,7 @@
 #include "tables_phy_ac.h"
 
 #define B67_PHY_AC_POLL_LIMIT	1000
+#define B67_PHY_AC_ESTPWR_CELLS	128
 
 /* The microcode 1128.17924 has 16 blocks in the PSM-X's shared memory */
 #define B67_AC_UCODE_PATCH_16	17924
@@ -68,6 +70,7 @@ struct b67_phy_ac_tune {
 	const struct b67_radio_20693_bw *rbw;
 	unsigned int freq;	/* The centre, MHz */
 	unsigned int mhz;
+	u16 chanspec;	/* The row's, or of another primary channel */
 	bool sw;	/* a channel switch: no init went before */
 	bool changed;	/* another chanspec than the last one programmed */
 	/* The VCO calibration's results, for the shared memory */
@@ -433,7 +436,7 @@ static void b67_phy_ac_chanspec_begin(struct b67_wl *wl,
 {
 	if (t->sw)
 		b67_shm_write16(wl, B67_SHM_SHARED, B67_SHM_SH_CHAN,
-				t->c->chanspec);
+				t->chanspec);
 	b67_shm_write16(wl, B67_SHM_SHARED, 0x0024, 0xffff);
 	b67_phy_read(wl, B67_PHY_AC_CORECAP);
 	if (!t->sw)
@@ -965,6 +968,7 @@ static void b67_phy_ac_1636_setup(struct b67_wl *wl,
 static void b67_phy_ac_chan_regs(struct b67_wl *wl,
 				 const struct b67_phy_ac_tune *t)
 {
+	const unsigned int sb = FIELD_GET(B67_CHANSPEC_SB, t->chanspec);
 	u16 co;
 
 	b67_phy_ac_mac_check(wl);
@@ -1006,8 +1010,9 @@ static void b67_phy_ac_chan_regs(struct b67_wl *wl,
 	b67_phy_ac_tbl_unlock(wl);
 	b67_phy_ac_sfo_setup(wl, t->freq);
 	if (t->mhz != 80)
-		b67_phy_rmw(wl, 0x0164, 0x0010, 0x0000);
-	b67_phy_rewrite(wl, 0x030f);
+		b67_phy_rmw(wl, 0x0164, 0x0010, sb ? 0x0010 : 0x0000);
+	b67_phy_rmw(wl, B67_PHY_AC_SUBBAND, B67_PHY_AC_SUBBAND_PRIMARY,
+		    FIELD_PREP(B67_PHY_AC_SUBBAND_PRIMARY, sb));
 	for_each_core(co) {
 		b67_phy_write(wl, 0x1660 + co, 0x01ff);
 		b67_phy_write(wl, 0x1661 + co, 0x01ff);
@@ -2267,6 +2272,81 @@ static void b67_phy_ac_up_regs(struct b67_wl *wl)
 	b67_phy_ac_shm_counters(wl, 0x1068, 9);
 }
 
+/* The board's data of RF core @core, if its SROM is a rev 13 one */
+static const struct ssbn_sprom_core_pwr_info *
+b67_phy_ac_board(struct b67_wl *wl, unsigned int core)
+{
+	const struct ssbn_sprom *sprom = &wl->core->bus->sprom;
+
+	return sprom->revision == 13 ? &sprom->core_pwr_info[core] : NULL;
+}
+
+/* SROM rev 13's 5 GHz sub-band. 120 to 128 and 149 on: inference */
+static unsigned int b67_phy_ac_subband(u16 chanspec)
+{
+	unsigned int chan = FIELD_GET(B67_CHANSPEC_CHAN, chanspec);
+
+	if (chan < 52)
+		return 0;
+	if (chan < 100)
+		return 1;
+	if (chan < 120)
+		return 2;
+	return chan < 149 ? 3 : 4;
+}
+
+/*
+ * The estimated power of each TSSI, in 0.25 dBm, from the four coefficients of
+ * the sub-band and width, with x the index squared. Found on an Aruba AP-344
+ * from its NVRAM and the tables that the chip's own firmware loads there: all
+ * cells of 24 tables are the same. A cell has the power three times. False if
+ * @pa is not of a detector.
+ */
+static bool b67_phy_ac_estpwr(const u16 *pa, u32 *cells)
+{
+	const s32 p0 = (s16)pa[0], p1 = (s16)pa[1], p2 = (s16)pa[2];
+	const s32 p3 = (s16)pa[3];
+	s32 i, x, power;
+
+	for (i = 0; i < B67_PHY_AC_ESTPWR_CELLS; i++) {
+		x = i * i;
+		if (2 * p3 <= x)
+			return false;
+		power = p0 * 16 + p1 * x / 4096 - p2 * x / (2 * p3 - x);
+		cells[i] = clamp(power / 1024, 0, 0x7f) * 0x010101;
+	}
+	return true;
+}
+
+/* Each core's estimated power table, of the board or, without, of the row */
+static void b67_phy_ac_estpwr_load(struct b67_wl *wl,
+				   const struct b67_phy_ac_tune *t)
+{
+	const u32 *row[B67_PHY_AC_CORES] = {
+		t->c->tab_40_000, t->c->tab_60_000,
+		t->c->tab_80_000, t->c->tab_a0_000,
+	};
+	const unsigned int sb = b67_phy_ac_subband(t->chanspec);
+	const struct ssbn_sprom_core_pwr_info *board;
+	u32 cells[B67_PHY_AC_ESTPWR_CELLS];
+	unsigned int core;
+	const u16 *pa;
+	bool own;
+
+	for (core = 0; core < B67_PHY_AC_CORES; core++) {
+		board = b67_phy_ac_board(wl, core);
+		own = false;
+		if (board) {
+			pa = t->mhz == 80 ? board->pa5g80a :
+			     t->mhz == 40 ? board->pa5g40a : board->pa5ga;
+			own = b67_phy_ac_estpwr(&pa[4 * sb], cells);
+		}
+		b67_actab_write_bulk(wl, B67_ACTAB_ESTPWR(core), 0x000, 32,
+				     B67_PHY_AC_ESTPWR_CELLS,
+				     own ? cells : row[core]);
+	}
+}
+
 /*
  * The TX power control: the microcode's power words of each rate, of the
  * row; each core's loop start and target; each core's estimated power table
@@ -2337,10 +2417,7 @@ static void b67_phy_ac_txpwrctrl_setup(struct b67_wl *wl,
 	for_each_core(co) {
 		b67_phy_rmw(wl, 0x0646 + co, 0x007e, t->c->phy_0646);
 	}
-	b67_actab_write_bulk(wl, 0x40, 0x000, 32, 128, t->c->tab_40_000);
-	b67_actab_write_bulk(wl, 0x60, 0x000, 32, 128, t->c->tab_60_000);
-	b67_actab_write_bulk(wl, 0x80, 0x000, 32, 128, t->c->tab_80_000);
-	b67_actab_write_bulk(wl, 0xa0, 0x000, 32, 128, t->c->tab_a0_000);
+	b67_phy_ac_estpwr_load(wl, t);
 	b67_actab_write_bulk(wl, 0x71, 0x000, 32, 40, b67_actab_71_000);
 	b67_phy_ac_tbl_unlock(wl);
 	for_each_core(co)
@@ -2490,12 +2567,14 @@ static int b67_phy_ac_tune(struct b67_wl *wl, struct b67_phy_ac_tune *t)
 	return wl->ac.timeouts == timeouts ? 0 : -ETIMEDOUT;
 }
 
+/* The row of @chanspec, whose primary channel is the lowest one in a row */
 static const struct b67_phy_ac_chan *b67_phy_ac_find(u16 chanspec)
 {
 	unsigned int i;
 
 	for (i = 0; i < b67_phy_ac_n_chans; i++)
-		if (b67_phy_ac_chans[i].chanspec == chanspec)
+		if (b67_phy_ac_chans[i].chanspec ==
+		    (chanspec & ~B67_CHANSPEC_SB))
 			return &b67_phy_ac_chans[i];
 	return NULL;
 }
@@ -2505,10 +2584,11 @@ static int b67_phy_ac_program(struct b67_wl *wl, u16 chanspec, bool sw)
 	struct b67_phy_ac_tune t = {
 		.c = b67_phy_ac_find(chanspec),
 		.bw = &b67_phy_ac_bws[b67_chanspec_bw(chanspec)],
-		.rc = b67_radio_20693_find(chanspec),
+		.rc = b67_radio_20693_find(chanspec & ~B67_CHANSPEC_SB),
 		.rbw = b67_radio_20693_bw(chanspec),
 		.freq = b67_phy_ac_freq(chanspec),
 		.mhz = 20 << b67_chanspec_bw(chanspec),
+		.chanspec = chanspec,
 		.sw = sw,
 		.changed = chanspec != wl->ac.chanspec,
 	};
@@ -2552,12 +2632,63 @@ int b67_phy_ac_switch_chanspec(struct b67_wl *wl, u16 chanspec)
 }
 
 /*
- * The TX power, @dbm of all RF cores together, 6 dB over each one's. The
- * chanspec's row has the target of the fastest rate and each rate's offset
- * under it: a rate gets the row's power or @dbm, whichever is lower. As the
- * firmware, which writes the target and the offsets again for a new limit
- * (read on a BCM43465 at 2 to 12 dBm, where its target was four times the
- * dBm of one core). With the MAC suspended.
+ * The highest power of one RF core by the board's data, in 0.25 dBm, 0 without
+ * it: the least of the cores, 1.5 dB less as b43 has it on the AC-PHY.
+ */
+static int b67_phy_ac_board_power(struct b67_wl *wl, u16 chanspec)
+{
+	const unsigned int sb = b67_phy_ac_subband(chanspec);
+	const struct ssbn_sprom_core_pwr_info *board;
+	unsigned int core;
+	int power = 0;
+
+	for (core = 0; core < B67_PHY_AC_CORES; core++) {
+		board = b67_phy_ac_board(wl, core);
+		if (!board || board->maxp5ga[sb] <= 6)
+			return 0;
+		if (!power || board->maxp5ga[sb] - 6 < power)
+			power = board->maxp5ga[sb] - 6;
+	}
+	return power;
+}
+
+/*
+ * That of the rates with the modulation and coding @class (b43's
+ * b43_ppr_load_sprom_r11()): BPSK and QPSK, 16-QAM 1/2 and 3/4, 64-QAM 2/3,
+ * 3/4 and 5/6, 256-QAM 3/4 and 5/6, in frames of the width @bw. The board's
+ * data has the offset of each class in 0.5 dB; the two highest sub-bands take
+ * those of the third one, as struct ssbn_sprom has no others. Without the
+ * board's data they are the chanspec's row's, from bit 3 on. The captures have
+ * none of the last three classes, which get 64-QAM 3/4's.
+ */
+static int b67_phy_ac_class_power(struct b67_wl *wl, unsigned int bw,
+				  unsigned int class)
+{
+	const struct b67_phy_ac_chan *c = b67_phy_ac_find(wl->ac.chanspec);
+	const unsigned int sb = b67_phy_ac_subband(wl->ac.chanspec);
+	const int board = b67_phy_ac_board_power(wl, wl->ac.chanspec);
+	const struct ssbn_sprom *sprom = &wl->core->bus->sprom;
+	const u32 po[][3] = {
+		{ sprom->mcsbw205glpo, sprom->mcsbw405glpo, sprom->mcsbw805glpo },
+		{ sprom->mcsbw205gmpo, sprom->mcsbw405gmpo, sprom->mcsbw805gmpo },
+		{ sprom->mcsbw205ghpo, sprom->mcsbw405ghpo, sprom->mcsbw805ghpo },
+	};
+	const u16 row[] = {
+		c->shm_056e, c->shm_05c6, c->shm_05dc, c->shm_05f2, c->shm_0608,
+	};
+
+	if (board)
+		return board - (po[min(sb, 2)][bw] >> 4 * class & 0xf) * 2;
+	return c->phy_0646 - (row[min(class, 4)] >> 2);
+}
+
+/*
+ * The TX power, @dbm of all RF cores together, 6 dB over each one's. A rate
+ * gets @dbm or the power of its class, whichever is lower, as an offset under
+ * the target, which is the highest one. As the firmware, which writes the
+ * target and the offsets again for a new limit (read on a BCM43465 at 2 to 12
+ * dBm, where its target was four times the dBm of one core). With the MAC
+ * suspended.
  */
 void b67_phy_ac_set_power(struct b67_wl *wl, int dbm)
 {
@@ -2568,27 +2699,30 @@ void b67_phy_ac_set_power(struct b67_wl *wl, int dbm)
 		B67_PHY_AC_OFDM(0x09), B67_PHY_AC_OFDM(0x0d),
 		B67_PHY_AC_OFDM(0x08), B67_PHY_AC_OFDM(0x0c),
 	};
-	const struct b67_phy_ac_chan *c = b67_phy_ac_find(wl->ac.chanspec);
-	const u16 po[B67_PHY_AC_OFDM_RATES] = {
-		c->shm_056e, c->shm_056e, c->shm_056e, c->shm_056e,
-		c->shm_05c6, c->shm_05dc, c->shm_05f2, c->shm_0608,
-	};
-	int power[B67_PHY_AC_OFDM_RATES], target = 0;
-	unsigned int i;
+	static const u8 ofdm[B67_PHY_AC_OFDM_RATES] = { 0, 0, 0, 0, 1, 2, 3, 4 };
+	static const u8 mcs[B67_PHY_AC_MCS] = { 0, 0, 0, 1, 2, 3, 4, 5, 6, 7 };
+	const int max = max((dbm - 6) * 4, B67_PHY_AC_TPC_TARGET_MIN);
+	int power[B67_PHY_AC_BWS][B67_PHY_AC_CLASSES], target = 0;
+	unsigned int bw, i;
 	u16 co;
 
 	B67_REQUIRE(wl, B67_STATE_RUNNING, B67_STATE_MAC_EN);
-	for (i = 0; i < ARRAY_SIZE(power); i++) {
-		/* In 0.25 dB; an offset is in 0.5 dB from bit 3 on */
-		power[i] = min(c->phy_0646 - (po[i] >> 2), (dbm - 6) * 4);
-		power[i] = max(power[i], B67_PHY_AC_TPC_TARGET_MIN);
-		target = max(target, power[i]);
+	for (bw = 0; bw < B67_PHY_AC_BWS; bw++) {
+		for (i = 0; i < B67_PHY_AC_CLASSES; i++) {
+			power[bw][i] = clamp(b67_phy_ac_class_power(wl, bw, i),
+					     B67_PHY_AC_TPC_TARGET_MIN, max);
+			target = max(target, power[bw][i]);
+		}
 	}
 	for_each_core(co)
 		b67_phy_rmw(wl, B67_PHY_AC_TPC_TARGET + co,
 			    B67_PHY_AC_TPC_TARGET_POWER, target);
-	for (i = 0; i < ARRAY_SIZE(power); i++) {
-		wl->ac.rate_po[i] = (target - power[i]) / 2 << 3;
+	/* An offset is in 0.5 dB from bit 3 on */
+	for (bw = 0; bw < B67_PHY_AC_BWS; bw++)
+		for (i = 0; i < B67_PHY_AC_MCS; i++)
+			wl->ac.mcs_po[bw][i] = (target - power[bw][mcs[i]]) / 2 << 3;
+	for (i = 0; i < B67_PHY_AC_OFDM_RATES; i++) {
+		wl->ac.rate_po[i] = (target - power[0][ofdm[i]]) / 2 << 3;
 		b67_phy_ac_rate_word(wl, direct[i], B67_PHY_AC_RATE_PO,
 				     wl->ac.rate_po[i]);
 	}
