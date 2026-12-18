@@ -9,6 +9,7 @@
  *
  * Frames go through ac_dma.c, at the legacy, HT and VHT rates of the 5 GHz
  * band on 20, 40 and 80 MHz channels, to a station, an access point or a
+ * monitor interface. A radio of 2.4 GHz (ac_chanspec) only receives, on a
  * monitor interface. Not seen by any capture: the core's wrapper bits, as
  * b43's AC core reset sets them, and the core's interrupt through the PCIe2
  * core of a chip whose own CPU takes it otherwise.
@@ -90,6 +91,23 @@ static struct ieee80211_rate b67_ac_rates[] = {
 	{ .bitrate = 480 }, { .bitrate = 540 },
 };
 
+/* CCK's 1, 2, 5.5 and 11 Mbit/s, then those of b67_ac_rates[] */
+static struct ieee80211_rate b67_ac_rates_2g[] = {
+	{ .bitrate = 10 },
+	{ .bitrate = 20, .flags = IEEE80211_RATE_SHORT_PREAMBLE },
+	{ .bitrate = 55, .flags = IEEE80211_RATE_SHORT_PREAMBLE },
+	{ .bitrate = 110, .flags = IEEE80211_RATE_SHORT_PREAMBLE },
+	{ .bitrate = 60 }, { .bitrate = 90 }, { .bitrate = 120 },
+	{ .bitrate = 180 }, { .bitrate = 240 }, { .bitrate = 360 },
+	{ .bitrate = 480 }, { .bitrate = 540 },
+};
+
+/* No board data has the band: on the AP-344 both radios read the same */
+static ushort modparam_ac_chanspec[2];
+module_param_array_named(ac_chanspec, modparam_ac_chanspec, ushort, NULL,
+			 0444);
+MODULE_PARM_DESC(ac_chanspec, "BCM4366c0: the first chanspec of each bus, and with it its band: 0x1001, 0x1006 or 0x100b for 2.4 GHz (default 0xd024, 36/20)");
+
 static bool modparam_ac_txbf = true;
 module_param_named(ac_txbf, modparam_ac_txbf, bool, 0444);
 MODULE_PARM_DESC(ac_txbf, "BCM4366c0: beamform to one VHT beamformee (default on)");
@@ -138,6 +156,9 @@ static int b67_ac_core_up(struct b67_wl *wl)
 	b67_ioctl_maskset(core, ~(B67_BCMA_IOCTL_PHY_RESET |
 				  B67_BCMA_IOCTL_PHY_CLKEN | BCMN_IOCTL_FGC), 0);
 	b67_ioctl_maskset(core, ~0, B67_BCMA_IOCTL_PHY_CLKEN);
+	/* G mode for 2.4 GHz; MACCTL's bit 31 reads it back (trace A) */
+	if (b67_chanspec_2g(wl->chanspec))
+		b67_ioctl_maskset(core, ~0, B67_BCMA_IOCTL_GMODE);
 
 	tmp = b67_read16(wl, B67_MMIO_PHY_VER);
 	if (((tmp >> 8) & 0xf) != B67_AC_PHY_TYPE ||
@@ -533,6 +554,9 @@ static int b67_ac_op_add_interface(struct ieee80211_hw *hw,
 
 	if (vif->type == NL80211_IFTYPE_MONITOR)
 		return 0;
+	/* 2.4 GHz only receives yet: no TX power control, no calibration */
+	if (m->band.band == NL80211_BAND_2GHZ)
+		return -EOPNOTSUPP;
 	/* A restart adds the same one again */
 	if ((vif->type != NL80211_IFTYPE_STATION &&
 	     vif->type != NL80211_IFTYPE_AP) || (m->vif && m->vif != vif))
@@ -565,15 +589,19 @@ static void b67_ac_op_remove_interface(struct ieee80211_hw *hw,
 static int b67_ac_config_chan(struct b67_wl *wl,
 			      const struct cfg80211_chan_def *def)
 {
+	/* No calibration of 2.4 GHz yet */
 	const bool tx_ok = !(def->chan->flags & (IEEE80211_CHAN_DISABLED |
 						 IEEE80211_CHAN_NO_IR |
-						 IEEE80211_CHAN_RADAR));
+						 IEEE80211_CHAN_RADAR)) &&
+			   def->chan->band == NL80211_BAND_5GHZ;
 	int chanspec = b67_chandef_chanspec(def);
 	struct b67_ac_dev *m = wl->ac_dev;
 	int err = 0;
 
 	if (chanspec < 0)
 		return chanspec;
+	if (!b67_phy_ac_chanspec_known(chanspec))
+		return -EINVAL;
 	if (m->up && chanspec != wl->chanspec)
 		err = b67_ac_set_chanspec(wl, chanspec);
 	wl->chanspec = chanspec;
@@ -814,7 +842,7 @@ static const struct ieee80211_ops b67_ac_ops = {
 	.sta_state		= b67_ac_op_sta_state,
 };
 
-/* HT and VHT of four streams, both ways */
+/* HT and VHT of four streams, both ways; on 2.4 GHz HT only */
 static void b67_ac_band_caps(struct ieee80211_supported_band *band)
 {
 	struct ieee80211_sta_vht_cap *vht = &band->vht_cap;
@@ -830,6 +858,8 @@ static void b67_ac_band_caps(struct ieee80211_supported_band *band)
 	memset(ht->mcs.rx_mask, 0xff, B67_PHY_AC_CORES);
 	ht->mcs.tx_params = IEEE80211_HT_MCS_TX_DEFINED;
 
+	if (band->band == NL80211_BAND_2GHZ)
+		return;
 	vht->vht_supported = true;
 	/*
 	 * MPDUs of up to 11454 bytes, as the chip's own firmware says on the
@@ -857,6 +887,37 @@ static u32 b67_ac_chan_flags(unsigned int chan)
 	return (chan == 36 || chan == 44 ? IEEE80211_CHAN_NO_HT40MINUS :
 					   IEEE80211_CHAN_NO_HT40PLUS) |
 	       IEEE80211_CHAN_NO_160MHZ;
+}
+
+/*
+ * Channels 1 to 11 of 2.4 GHz. The PHY has rows of 1, 6 and 11, and at 40
+ * MHz of 1+, 6- and 11-: b67_ac_config_chan() refuses the others, which are
+ * here for their second channels. cfg80211 sets the HT40 flags of 2.4 GHz.
+ */
+static int b67_ac_band_2g(struct b67_wl *wl)
+{
+	struct ieee80211_supported_band *band = &wl->ac_dev->band;
+	struct ieee80211_channel *ch;
+	unsigned int i;
+
+	ch = devm_kcalloc(&wl->core->dev, 11, sizeof(*ch), GFP_KERNEL);
+	if (!ch)
+		return -ENOMEM;
+	for (i = 0; i < 11; i++) {
+		ch[i].band = NL80211_BAND_2GHZ;
+		ch[i].center_freq = ieee80211_channel_to_frequency(i + 1,
+							NL80211_BAND_2GHZ);
+		ch[i].hw_value = 0x1000 | (i + 1);
+		ch[i].max_power = B67_AC_POWER_MAX;
+	}
+	band->band = NL80211_BAND_2GHZ;
+	band->channels = ch;
+	band->n_channels = 11;
+	band->bitrates = b67_ac_rates_2g;
+	band->n_bitrates = ARRAY_SIZE(b67_ac_rates_2g);
+	b67_ac_band_caps(band);
+	wl->hw->wiphy->bands[NL80211_BAND_2GHZ] = band;
+	return 0;
 }
 
 /* The 20 MHz channels of b67_phy_ac_chans[] */
@@ -917,6 +978,16 @@ int b67_ac_probe(struct bcmn_device *core, const struct b67_chip *chip)
 	wl->core = core;
 	wl->chip = chip;
 	wl->chanspec = chip->chanspec[0];
+	if (core->bus->num < ARRAY_SIZE(modparam_ac_chanspec) &&
+	    modparam_ac_chanspec[core->bus->num])
+		wl->chanspec = modparam_ac_chanspec[core->bus->num];
+	if (!b67_ac_20mhz(wl->chanspec) ||
+	    !b67_phy_ac_chanspec_known(wl->chanspec)) {
+		dev_err(&core->dev, "chanspec 0x%04x: not one with init data\n",
+			wl->chanspec);
+		err = -EINVAL;
+		goto err_free;
+	}
 	wl->ac_dev = devm_kzalloc(&core->dev, sizeof(*wl->ac_dev), GFP_KERNEL);
 	if (!wl->ac_dev) {
 		err = -ENOMEM;
@@ -939,7 +1010,10 @@ int b67_ac_probe(struct bcmn_device *core, const struct b67_chip *chip)
 		ether_addr_copy(wl->addr, core->bus->sprom.il0mac);
 	else if (err)
 		eth_random_addr(wl->addr);
-	err = b67_ac_band(wl);
+	if (b67_chanspec_2g(wl->chanspec))
+		err = b67_ac_band_2g(wl);
+	else
+		err = b67_ac_band(wl);
 	if (!err)
 		err = b67_request_all_fw(wl);
 	if (err)
@@ -969,7 +1043,8 @@ int b67_ac_probe(struct bcmn_device *core, const struct b67_chip *chip)
 	err = ieee80211_register_hw(hw);
 	if (err)
 		goto err_fw;
-	dev_info(&core->dev, "BCM4366c0, rev 65: 5 GHz\n");
+	dev_info(&core->dev, "BCM4366c0, rev 65: %s\n",
+		 b67_chanspec_2g(wl->chanspec) ? "2.4 GHz" : "5 GHz");
 	return 0;
 
 err_fw:
