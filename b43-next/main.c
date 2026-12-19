@@ -2797,6 +2797,12 @@ static void b43_do_interrupt_thread(struct b43_wldev *dev)
 		if (unlikely(reason & B43_IRQ_TIMER0)) {
 			b43err_restart(dev->wl,
 				       "PSM microcode watchdog fired\n");
+			b43err(dev->wl, "Microcode error: psmdebug %04x %04x %04x, 0x4d0 %04x, 0x4d4 %04x\n",
+			       b43_read32(dev, B43_MMIO_PSM_DEBUG) & 0xFFFF,
+			       b43_read32(dev, B43_MMIO_PSM_DEBUG) & 0xFFFF,
+			       b43_read32(dev, B43_MMIO_PSM_DEBUG) & 0xFFFF,
+			       b43_read16(dev, B43_MMIO_PSM_PC_REG1),
+			       b43_read16(dev, B43_MMIO_PSM_PC_REG3));
 			b43_controller_restart(dev, "PSM watchdog");
 			return;
 		}
@@ -3539,7 +3545,7 @@ static void b43_rate_memory_init(struct b43_wldev *dev)
 /* Set the default values for the PHY TX Control Words. */
 static void b43_set_phytxctl_defaults(struct b43_wldev *dev)
 {
-	u16 ctl = 0;
+	u16 ctl = 0, beacon;
 
 	/*
 	 * The BCM4313's wl keeps the initvals' words and sets only their
@@ -3551,14 +3557,52 @@ static void b43_set_phytxctl_defaults(struct b43_wldev *dev)
 
 	ctl |= B43_TXH_PHY_ENC_CCK;
 	ctl |= b43_antenna_to_phyctl(dev, B43_ANTENNA_DEFAULT);
-	/* wl leaves the power field clear on the LP- and LCN40-PHY */
+	/*
+	 * wl leaves the power field clear in the ACK/CTS and probe response
+	 * words on every PHY captured, and in the beacon's on the LP- and
+	 * LCN40-PHY
+	 * [capture-ref: bcm43217-rev0/rt-ac56u/traces/mmio-cold/cold-2g6l-40-ops.txt.gz;
+	 *   8522-8526]
+	 * [capture-ref: bcm4331-rev2/r6400v1/traces/mmio-cold/cold-2g6-20-ops.txt.gz;
+	 *   7939-7943]
+	 */
+	beacon = ctl;
 	if (dev->phy.type != B43_PHYTYPE_LCN40 &&
 	    dev->phy.type != B43_PHYTYPE_LP)
-		ctl |= B43_TXH_PHY_TXPWR;
+		beacon |= B43_TXH_PHY_TXPWR;
 
-	b43_shm_write16(dev, B43_SHM_SHARED, B43_SHM_SH_BEACPHYCTL, ctl);
+	b43_shm_write16(dev, B43_SHM_SHARED, B43_SHM_SH_BEACPHYCTL, beacon);
 	b43_shm_write16(dev, B43_SHM_SHARED, B43_SHM_SH_ACKCTSPHYCTL, ctl);
 	b43_shm_write16(dev, B43_SHM_SHARED, B43_SHM_SH_PRPHYCTL, ctl);
+}
+
+/*
+ * brcms_upd_ofdm_pctl1_table(): PHY control word 1 of the OFDM rate blocks,
+ * which the microcode sends its ACKs, CTSs and Block Acks with, rewritten
+ * with the STF mode. wl writes SISO on every chip captured. The initvals
+ * already hold it on the LCN-, LCN40- and HT-PHY; the BCM43217's hold CDD
+ * (0x000a, 0x020a, ... 0x1a0a), with which the microcode sends on both
+ * cores, at 40 MHz as a CDD duplicate. The AC-PHY's word has another
+ * layout, and wl writes it back as read.
+ * [capture-ref: bcm43217-rev0/rt-ac56u/traces/mmio-cold/cold-2g6l-40-ops.txt.gz;
+ *   8541-8585]
+ * [capture-ref: bcm4313-rev1/compaq-cq57/traces/mmio-attach/attach.txt.gz;
+ *   31469-31513]
+ */
+void b43_ofdm_pctl1_update(struct b43_wldev *dev)
+{
+	unsigned int i;
+
+	for (i = 0; i < ARRAY_SIZE(b43_ofdm_hw_rates); i++) {
+		u16 cell = b43_rate_block(dev, b43_ofdm_hw_rates[i]) +
+			   B43_RT_OFDM_PCTL1;
+		u16 val = b43_shm_read16(dev, B43_SHM_SHARED, cell);
+
+		if (dev->phy.type != B43_PHYTYPE_AC)
+			val = (val & ~B43_TXH_PHY1_MODE) |
+			      B43_TXH_PHY1_MODE_SISO;
+		b43_shm_write16(dev, B43_SHM_SHARED, cell, val);
+	}
 }
 
 /*
@@ -7226,6 +7270,15 @@ static int b43_wireless_core_init(struct b43_wldev *dev)
 	/* write phytype and phyvers */
 	b43_shm_write16(dev, B43_SHM_SHARED, B43_SHM_SH_PHYTYPE, phy->type);
 	b43_shm_write16(dev, B43_SHM_SHARED, B43_SHM_SH_PHYVER, phy->rev);
+	/* the AC-PHY's code makes it where wl does */
+	switch (phy->type) {
+	case B43_PHYTYPE_N:
+	case B43_PHYTYPE_HT:
+	case B43_PHYTYPE_LCN:
+	case B43_PHYTYPE_LCN40:
+		b43_ofdm_pctl1_update(dev);
+		break;
+	}
 	if (phy->type == B43_PHYTYPE_HT)
 		b43_ht_txcore_write(dev);
 

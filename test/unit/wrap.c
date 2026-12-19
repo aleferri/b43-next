@@ -1520,7 +1520,8 @@ void b43_board_chains(struct b43_wldev *dev, u8 *rxchain, u8 *txchain)
 }
 
 /* ============ rate maps ============
- * main.c's b43_rate_block() and b43_rate_dirmap_read(), which phy_ac.c calls:
+ * main.c's b43_rate_block(), b43_ofdm_pctl1_update() and
+ * b43_rate_dirmap_read(), which phy_ac.c calls:
  * main.c is not built here.
  * The direct map is read through the SHM wrap, so the read is in the trace
  * as on the hardware.
@@ -1537,6 +1538,20 @@ u16 b43_rate_block(struct b43_wldev *dev, u16 hw_value)
 		slot = b43_plcp_get_ratecode_ofdm(hw_value) & 0xF;
 	}
 	return 2 * b43_shm_read16(dev, B43_SHM_SHARED, direct + 2 * slot);
+}
+
+/* its AC-PHY branch: the word goes back as read */
+void b43_ofdm_pctl1_update(struct b43_wldev *dev)
+{
+	unsigned int i;
+
+	for (i = 0; i < ARRAY_SIZE(b43_ofdm_hw_rates); i++) {
+		u16 cell = b43_rate_block(dev, b43_ofdm_hw_rates[i]) +
+			   B43_RT_OFDM_PCTL1;
+
+		b43_shm_write16(dev, B43_SHM_SHARED, cell,
+				b43_shm_read16(dev, B43_SHM_SHARED, cell));
+	}
 }
 
 void b43_rate_dirmap_read(struct b43_wldev *dev)

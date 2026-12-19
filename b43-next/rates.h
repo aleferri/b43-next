@@ -4,6 +4,12 @@
 
 #include "b43.h"
 
+static const u8 b43_ofdm_hw_rates[] __maybe_unused = {
+	B43_OFDM_RATE_6MB, B43_OFDM_RATE_9MB, B43_OFDM_RATE_12MB,
+	B43_OFDM_RATE_18MB, B43_OFDM_RATE_24MB, B43_OFDM_RATE_36MB,
+	B43_OFDM_RATE_48MB, B43_OFDM_RATE_54MB,
+};
+
 /* The SIGNAL of a rate's CCK PLCP header, or the RATE code of an OFDM one. */
 static inline u8 b43_plcp_get_ratecode_cck(const u8 bitrate)
 {

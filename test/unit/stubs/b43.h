@@ -482,6 +482,7 @@ void bcmn_core_set_clockmode(struct bcmn_device *core,
 #define B43_SHM_SH_OFDMDIRECT     0x01C0
 #define B43_SHM_SH_OFDMBASIC      0x01E0
 #define B43_SHM_SH_CCKDIRECT      0x0200
+#define B43_RT_OFDM_PCTL1         18
 
 #define B43_CCK_RATE_1MB          0x02
 #define B43_CCK_RATE_2MB          0x04
