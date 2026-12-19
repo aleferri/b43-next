@@ -352,6 +352,8 @@ struct b43_dmaring {
 	u16 txst_last_cookie;
 	u16 txst_last_ba_ssn;
 	int txst_last_next;
+	/* An out-of-order TX status has asked for a controller restart. */
+	bool restart_queued;
 	/* A-MPDU TX statuses so far, and their count at the last stall check
 	 * (b43_ampdu_kick_work()). */
 	u32 ampdu_done;

@@ -2555,16 +2555,22 @@ dma_handle_txstatus_one(struct b43_wldev *dev, struct b43_txstatus *status,
 				err_out1 = 1;
 			}
 		} else {
-			/* More than a single frame was missed.
-			 * Report this error. If running with open-source
-			 * firmware, then reset the controller to
-			 * revive operation.
+			/* More than a single frame was missed: the frames
+			 * from the first used slot on get no status now, and
+			 * every later status of this ring is out of order as
+			 * well. Report it, and with the open-source firmware
+			 * or on AC reset the controller to revive the ring.
 			 */
 			b43warn(dev->wl,
 			        "Out of order TX status report on DMA ring %d. Expected %d, but got %d\n",
 			        ring->index, firstused, slot);
-			if (dev->fw.opensource)
+			if ((dev->fw.opensource ||
+			     dev->phy.type == B43_PHYTYPE_AC) &&
+			    !ring->restart_queued) {
+				/* Once: the restart frees the ring. */
+				ring->restart_queued = true;
 				b43_controller_restart(dev, "Out of order TX");
+			}
 			return NULL;
 		}
 	}
