@@ -167,7 +167,10 @@ b43-next-$(CONFIG_BCMN_HOST_SOC_BCM6362) += bcma-next/host_soc_bcm6362.o
 b43-next-$(CONFIG_BCMN_HOST_SOC_BCA) += bcma-next/host_soc_bca.o
 endif
 
-b43-next-$(CONFIG_BCM47XX_NVRAM) += nvram/bcm47xx_sprom.o
+# bcma builds read a board's NVRAM text with it, without the platform's NVRAM
+ifneq ($(CONFIG_BCM47XX_NVRAM)$(CONFIG_B43_NEXT_BCMA),)
+b43-next-y += nvram/bcm47xx_sprom.o
+endif
 endif
 
 include $(src)/b43-next/files.mk

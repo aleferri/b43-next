@@ -10,6 +10,7 @@
 #   make check     every segment of SEGMENTS, scored; fails under MIN
 #   make gen       tables_phy_ac.[ch] and radio_20693.[ch]'s rows from the
 #                  captures, through trace-tools' efw-sites (TRACE_TOOLS)
+#   make gen24     tables_phy_ac_2g.[ch] from the 2.4 GHz capture (EFW24)
 #   make b67-phy-ac
 
 include ../paths.mk
@@ -42,6 +43,7 @@ KFLAGS += $(if $(shell grep -s '^CONFIG_FUNCTION_TRACER=y' $(AUTOCONF)),-DCC_USI
 UFLAGS := -O2 -g -Wall -Werror -std=gnu11
 
 DRIVER := phy_common.c phy_ac.c phy_ac_cal.c radio_20693.c tables_phy_ac.c \
+	  tables_phy_ac_2g.c \
 	  qmath.c fw.c lmac.c
 OBJS := $(addprefix $(B)/,$(DRIVER:.c=.o)) $(B)/bus.o $(B)/kshim.o \
         $(B)/user.o
@@ -143,6 +145,63 @@ SEGMENTS := up-36:init:d024:d024:$(CAPTURE):18426:258ed \
 # Every capture a segment reads, decoded
 OPS := $(sort $(foreach s,$(SEGMENTS),$(B)/$(word 5,$(subst :, ,$(s))).ops))
 
+# 2.4 GHz: the ups as an AP of trace A, the AP-344's own firmware 10.28.2
+# (ucode 1128.17924) on its 2.4 GHz radio, efw-monitor-dbg, of the file
+# EFW24 names; without it, not run. Each is a chanspec, the one before, and
+# the first and last seq, from the chanspec's write to the MAC's enable.
+EFW24 ?=
+UPS_24 := 1001:1001:265a3:32da0 1006:1001:b2601:bed5f 100b:1006:ebdee:f8556 \
+	  1803:100b:12856d:134d22 1904:1803:1637f4:16ffa4 \
+	  1909:1904:19cdda:1a9586
+# Its misses are 10.28's own steps and values, which trace C of 10.28 on 5
+# GHz has too and b67 does as 10.10 does (the clock forced around each RF
+# sequence, 0x1688, the 0x1140 block, 0x01b0, 0x01ce, 0x0313, the RF
+# sequence's words, the layout of tables 0x10 and 0x11, the microcode's
+# counters and words at 0x0082, 0x03f2 and in the PSM-X), and the noise
+# state that trace D's up of 1909 keeps from the one before (0x02d1, 0x02d2,
+# 0x0321 to 0x0336)
+MIN_24 := 95.4
+# The calibration after each up: the chanspec, the first and last seq, from
+# the MAC's suspend to its enable. Its misses are 10.28's own steps around
+# each RF sequence, as above
+CALS_24 := 1001:34780:411f1 1006:c0742:ccdbb 100b:f9f39:1067b8 \
+	   1803:136760:1433fb 1904:1719ea:17e8af 1909:1aafcd:1b7c6a
+MIN_24_CAL := 96.5
+# Trace D of the same firmware and board, in the file EFW24_D names: the
+# channels and 40 MHz centres that trace A lacks, the ups and calibrations
+# as above. make gen24 needs both traces
+EFW24_D ?=
+UPS_24_D := 1002:1001:26495:32c9c 1003:1002:60ac8:6d230 \
+	    1004:1003:9a393:a6afd 1005:1004:d3a93:e01fd \
+	    1007:1006:147aac:15420c 1008:1007:180994:18d0fe \
+	    1009:1008:1b8b57:1c52bf 100a:1009:1f1007:1fd76d \
+	    1805:100b:2fd1c9:30997c 1806:1805:3370c4:343872 \
+	    1807:1806:3705bd:37cd6b 1808:1807:3aab92:3b7340 \
+	    1809:1808:3e526d:3f1a1d 1903:1809:41dc7f:42a431 \
+	    1908:1903:4576bb:463e6f 1909:1908:491761:49df93 \
+	    1904:1909:4cc0c8:4d8879 1006:1005:10d813:119f79
+CALS_24_D := 1002:3467c:410e1 1003:6ec13:7b68a 1004:a84e0:b4b0d \
+	     1005:e1bdc:ee5d9 1007:155bec:1621eb 1008:18eae0:19aeeb \
+	     1009:1c6ca3:1d3478 100a:1ff150:20b5af 1805:30b3c0:318263 \
+	     1806:3452b4:352149 1807:37e7b0:38b5a5 1808:3b8d7e:3c5c13 \
+	     1809:3f3463:3ffdfc 1903:42be7a:4388bf 1908:4658b4:472791 \
+	     1909:49fa2c:4ac67f 1904:4da2be:4e6415 1006:11b95d:1283d4
+
+# Trace E of the same firmware and board, in the file EFW24_E names: a
+# station's passive scans of 1 to 11. Its switches, from the chanspec's
+# write to the MAC's enable. The switch back to 1 after a scan is the full
+# one b67 does; its misses are 10.28's own, as above, and values the
+# firmware keeps per boot (tables 0x46 and 0x145 to 0x1a7)
+EFW24_E ?=
+SWS_24_E := 1001:100b:62589:68a34 1001:100b:b37b0:b9c5b \
+	    1001:1006:11f6fc:125b22
+MIN_24_SW := 93.9
+# The switches within a scan skip the RX gain tables' reload and the AGC's
+# second setting (3500 ops less); b67 does not: they show the other channels
+SCANS_24_E := 1002:1001:25ffe:2b45a 1006:1005:3e1a6:435bc \
+	      100b:100a:5c41b:61831
+MIN_24_SCAN := 92.1
+
 # The least score of a segment, in percent of the capture's ops: an ap's
 # misses are the values an AP that runs has measured, a switch's and a
 # cal's those the firmware derives from its own estimates
@@ -154,8 +213,9 @@ MIN_cal := 99.9
 # memory (lmac.c), 121 ops
 MIN_macup := 95.0
 
-.PHONY: check-guard check gen clean
-check: b67-phy-ac $(OPS) check-guard
+.PHONY: check-guard check-24 check-24-sw check gen gen24 clean
+check: b67-phy-ac $(OPS) check-guard $(if $(EFW24),check-24) \
+	$(if $(EFW24_E),check-24-sw)
 	@fail=0; for s in $(SEGMENTS); do \
 	    set -- $$(echo $$s | tr : ' '); \
 	    ops=$(B)/$$5.ops; \
@@ -175,6 +235,68 @@ check: b67-phy-ac $(OPS) check-guard
 			*) echo $(MIN_switch);; esac) \
 		|| fail=1; \
 	done; exit $$fail
+
+# Each item: the decoded capture, the prefix of its files, then as UPS_24
+UPS_24_ALL := $(UPS_24:%=efw24:24:%) \
+	      $(if $(EFW24_D),$(UPS_24_D:%=efw24d:24d:%))
+CALS_24_ALL := $(CALS_24:%=efw24:cal24:%) \
+	       $(if $(EFW24_D),$(CALS_24_D:%=efw24d:cal24d:%))
+
+check-24: b67-phy-ac $(B)/efw24.ops $(if $(EFW24_D),$(B)/efw24d.ops)
+	@fail=0; for s in $(UPS_24_ALL); do \
+	    set -- $$(echo $$s | tr : ' '); \
+	    ops=$(B)/$$1.ops; f=$(B)/$$2-$$3; \
+	    python3 trace.py oracle $$ops $$5 $$6 $$f.oracle && \
+	    python3 trace.py cut $$ops $$5 $$6 $$f.want && \
+	    { ./b67-phy-ac $$f.oracle init $$3 $$4 > $$f.raw || true; } && \
+	    python3 trace.py ops $$f.raw $$f.ops && \
+	    python3 trace.py cut $$f.ops 0 ffffffff $$f.got && \
+	    printf '%-10s ' up$$2-$$3 && \
+	    python3 trace.py score $$f.want $$f.got --min $(MIN_24) || fail=1; \
+	done; \
+	for s in $(CALS_24_ALL); do \
+	    set -- $$(echo $$s | tr : ' '); \
+	    ops=$(B)/$$1.ops; f=$(B)/$$2-$$3; \
+	    python3 trace.py oracle $$ops $$4 $$5 $$f.oracle && \
+	    python3 trace.py cut $$ops $$4 $$5 $$f.want && \
+	    { ./b67-phy-ac $$f.oracle cal $$3 $$3 > $$f.raw || true; } && \
+	    python3 trace.py ops $$f.raw $$f.ops && \
+	    python3 trace.py cut $$f.ops 0 ffffffff $$f.got && \
+	    printf '%-10s ' $$2-$$3 && \
+	    python3 trace.py score $$f.want $$f.got --min $(MIN_24_CAL) || fail=1; \
+	done; exit $$fail
+
+SWS_24_ALL := $(SWS_24_E:%=sw24e:$(MIN_24_SW):%) \
+	      $(SCANS_24_E:%=scan24e:$(MIN_24_SCAN):%)
+
+check-24-sw: b67-phy-ac $(B)/efw24e.ops
+	@fail=0; for s in $(SWS_24_ALL); do \
+	    set -- $$(echo $$s | tr : ' '); \
+	    ops=$(B)/efw24e.ops; f=$(B)/$$1-$$3-$$5; \
+	    python3 trace.py oracle $$ops $$5 $$6 $$f.oracle && \
+	    python3 trace.py cut $$ops $$5 $$6 $$f.want && \
+	    { ./b67-phy-ac $$f.oracle switch $$3 $$4 > $$f.raw || true; } && \
+	    python3 trace.py ops $$f.raw $$f.ops && \
+	    python3 trace.py cut $$f.ops 0 ffffffff $$f.got && \
+	    printf '%-10s ' $$1-$$3 && \
+	    python3 trace.py score $$f.want $$f.got --min $$2 || fail=1; \
+	done; exit $$fail
+
+# The chanspec, first and last seq of each up of both traces
+gen24: $(B)/efw24.ops $(B)/efw24d.ops
+	python3 gen24.py $(B)/efw24.ops $(REPO) \
+	    $(foreach u,$(UPS_24),$(word 1,$(subst :, ,$(u))):$(word 3,$(subst :, ,$(u))):$(word 4,$(subst :, ,$(u)))) \
+	    $(B)/efw24d.ops \
+	    $(foreach u,$(UPS_24_D),$(word 1,$(subst :, ,$(u))):$(word 3,$(subst :, ,$(u))):$(word 4,$(subst :, ,$(u))))
+
+$(B)/efw24.ops: $(EFW24) | $(B)
+	python3 trace.py ops $< $@
+
+$(B)/efw24d.ops: $(EFW24_D) | $(B)
+	python3 trace.py ops $< $@
+
+$(B)/efw24e.ops: $(EFW24_E) | $(B)
+	python3 trace.py ops $< $@
 
 # The state guards (phy_ac.h): a call in the wrong state touches nothing
 check-guard: b67-phy-ac

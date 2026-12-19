@@ -64,6 +64,8 @@
 #define B67_PHY_AC_TPC_TARGET			0x646
 #define  B67_PHY_AC_TPC_TARGET_POWER		0x007f	/* In 0.25 dBm */
 #define  B67_PHY_AC_TPC_TARGET_MIN		0x0008	/* The firmware's lowest */
+/* The firmware's highest on 2.4 GHz with all four cores (trace D) */
+#define  B67_PHY_AC_TPC_TARGET_MAX_2G		0x0020
 #define B67_PHY_AC_CLIP				0x6d4	/* Of core 0, as b43's */
 #define  B67_PHY_AC_CLIP_OFF			0x4000
 
@@ -100,6 +102,9 @@
 #define  B67_PSM_PHY_HDR_CLOCK_EN		0x0002
 #define  B67_PSM_PHY_HDR_FORCE_CLK		0x0004
 #define  B67_PSM_PHY_HDR_UNK_8000		0x8000
+/* Unknown: b67_phy_ac_tssi_gpio() sets their bits on 2.4 GHz, as trace A */
+#define B67_PHY_AC_MMIO_UNK_6B4			0x6b4
+#define B67_PHY_AC_MMIO_UNK_6B8			0x6b8
 
 /*
  * The offset of each RF core in turn, of the PHY's registers and of the
@@ -128,6 +133,8 @@ struct b67_phy_ac {
 	u16 idle_tssi[B67_PHY_AC_CORES];
 	/* The microcode's patch level: some shared memory words move with it */
 	u16 ucode_patch;
+	/* The band of the chanspec being programmed, or of the last one */
+	bool band_2g;
 	/*
 	 * Of each OFDM rate, from 6 Mbit/s on: its power under the target, as
 	 * PHY TX control word 1 has it (b43's B43_TXH_AC_PHY1_TXPWR_OFFSET)
@@ -142,6 +149,7 @@ struct b67_phy_ac {
  * firmware's order: the init, a switch, a calibration and the temperature
  * with the MAC suspended
  */
+bool b67_phy_ac_chanspec_known(u16 chanspec);
 int b67_phy_ac_init_chanspec(struct b67_wl *wl, u16 chanspec);
 int b67_phy_ac_switch_chanspec(struct b67_wl *wl, u16 chanspec);
 void b67_phy_ac_set_power(struct b67_wl *wl, int dbm);
