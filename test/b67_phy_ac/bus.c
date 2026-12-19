@@ -110,6 +110,8 @@ int h_cal(u16 chanspec, u16 prev)
 	h_wl->state = H_RUNNING;
 	h_wl->chanspec = chanspec;
 	h_wl->ac.chanspec = chanspec;
+	/* As the up before it left it */
+	h_wl->ac.band_2g = b67_chanspec_2g(chanspec);
 	h_wl->ac.txgain_index = b67_phy_ac_txgain_nominal(prev);
 	return b67_phy_ac_calibrate(h_wl);
 }

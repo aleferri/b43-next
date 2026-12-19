@@ -31,6 +31,7 @@
 #include "plcp.h"
 #include "rx.h"
 #include "txrec.h"
+#include "xmit.h"
 
 #define B67_AC_DESCS		256	/* 4 KiB, inside an 8 KiB boundary */
 /* Of a FIFO's frames from mac80211 in flight: a block ack window */
@@ -85,6 +86,7 @@
 #define  B67_AC_RXPC_NUM	0xff00
 #define  B67_AC_PHY0_RSSI	0x0020	/* The RSSI and subband bytes are valid */
 #define  B67_AC_PHY0_FTYPE	0x0003
+#define   B67_AC_FTYPE_CCK	0
 #define   B67_AC_FTYPE_OFDM	1
 #define   B67_AC_FTYPE_HT	2
 #define   B67_AC_FTYPE_VHT	3
@@ -452,17 +454,33 @@ static const u8 b67_ac_rate_bws[B67_PHY_AC_BWS] = {
 	RATE_INFO_BW_20, RATE_INFO_BW_40, RATE_INFO_BW_80,
 };
 
-/* Of 6 Mbit/s to 54, @idx from 0 on */
+/*
+ * A rate of the band's legacy ones, @idx from 0 on: on 2.4 GHz CCK's 1, 2,
+ * 5.5 and 11 Mbit/s first, then OFDM's 6 to 54. A CCK frame has frame type 0
+ * and the PLCP header of 802.11b, as the microcode's own CCK frames
+ * (B67_SHM_SH_BEACPHYCTL_AC on 2.4 GHz, trace A); no power offset.
+ */
 static void b67_ac_rate_legacy(struct b67_wl *wl, struct b67_ac_rate_block *r,
 			       unsigned int idx, unsigned int len)
 {
-	const u16 r500k =
-		wl->hw->wiphy->bands[NL80211_BAND_5GHZ]->bitrates[idx].bitrate / 5;
+	static const u16 cck[] = {
+		B67_CCK_RATE_1MB, B67_CCK_RATE_2MB, B67_CCK_RATE_5MB,
+		B67_CCK_RATE_11MB,
+	};
+	const bool g = b67_chanspec_2g(wl->chanspec);
+	const u16 r500k = wl->hw->wiphy->bands[g ? NL80211_BAND_2GHZ :
+					       NL80211_BAND_5GHZ]->bitrates[idx].bitrate / 5;
 
+	r->tx_rate = cpu_to_le16(r500k);
+	if (g && idx < ARRAY_SIZE(cck)) {
+		put_unaligned_le32(b67_plcp_legacy(len, cck[idx]), r->plcp);
+		return;
+	}
+	if (g)
+		idx -= ARRAY_SIZE(cck);
 	r->phy_ctl[0] = cpu_to_le16(B67_AC_TXP0_OFDM);
 	r->phy_ctl[1] = cpu_to_le16(wl->ac.rate_po[idx]);
 	b67_ac_lsig(r->plcp, r500k, len);
-	r->tx_rate = cpu_to_le16(r500k);
 }
 
 /* The PLCP header is the HT-SIG without its CRC and tail */
@@ -1113,7 +1131,11 @@ static bool b67_ac_rx_plcp(struct b67_ac_rxq *q, const u8 *h, const u8 **plcp,
 	return q->plcp_ok && q->time == time;
 }
 
-/* The rate of a frame from its PLCP, by the format PHY status 0 names */
+/*
+ * The rate of a frame from its PLCP, by the format PHY status 0 names. A
+ * CCK one has the SIGNAL field of IEEE 802.11 DSSS, the rate in 100 kbit/s,
+ * first: 2.4 GHz's rates have CCK's four before OFDM's.
+ */
 static void b67_ac_rx_rate(const u8 *plcp, u16 phy0,
 			   struct ieee80211_rx_status *rs)
 {
@@ -1121,9 +1143,31 @@ static void b67_ac_rx_rate(const u8 *plcp, u16 phy0,
 		[0xB] = 0, [0xF] = 1, [0xA] = 2, [0xE] = 3,
 		[0x9] = 4, [0xD] = 5, [0x8] = 6, [0xC] = 7,
 	};
+	const unsigned int ofdm = rs->band == NL80211_BAND_2GHZ ? 4 : 0;
 	u32 a1, a2;
 
 	switch (phy0 & B67_AC_PHY0_FTYPE) {
+	case B67_AC_FTYPE_CCK:
+		switch (plcp[0]) {
+		case 10:
+			rs->rate_idx = 0;
+			break;
+		case 20:
+			rs->rate_idx = 1;
+			break;
+		case 55:
+			rs->rate_idx = 2;
+			break;
+		case 110:
+			rs->rate_idx = 3;
+			break;
+		default:
+			/* As a frame without a PLCP: no rate */
+			rs->encoding = RX_ENC_HE;
+			rs->nss = 1;
+			break;
+		}
+		break;
 	case B67_AC_FTYPE_HT:
 		rs->encoding = RX_ENC_HT;
 		rs->rate_idx = plcp[0] & 0x7f;
@@ -1146,7 +1190,7 @@ static void b67_ac_rx_rate(const u8 *plcp, u16 phy0,
 			rs->enc_flags |= RX_ENC_FLAG_SHORT_GI;
 		break;
 	default:
-		rs->rate_idx = legacy[plcp[0] & 0xf];
+		rs->rate_idx = ofdm + legacy[plcp[0] & 0xf];
 		break;
 	}
 }
@@ -1187,7 +1231,7 @@ static int b67_ac_rx_freq(const u8 *h, u16 phy0,
 	    phy0 & B67_AC_PHY0_RSSI && subbands && !(subbands & BIT(sb)))
 		sb = __ffs(subbands);
 	return ieee80211_channel_to_frequency(chanspec & B67_CHANSPEC_CHAN,
-					      NL80211_BAND_5GHZ) -
+					      rs->band) -
 	       (width - 20) / 2 + 20 * sb;
 }
 
@@ -1209,8 +1253,13 @@ static void b67_ac_rx_frame(struct b67_ac_dma *d, struct b67_ac_rxq *q,
 		return;
 	}
 	memset(rs, 0, sizeof(*rs));
-	rs->band = NL80211_BAND_5GHZ;
-	if (phy0 & B67_AC_PHY0_RSSI)
+	rs->band = b67_chanspec_2g(get_unaligned_le16(h + B67_AC_RXH_CHAN)) ?
+		   NL80211_BAND_2GHZ : NL80211_BAND_5GHZ;
+	/*
+	 * 2.4 GHz never sets the bit; its bytes are valid there, and follow a
+	 * second receiver's on channel 1 (board test)
+	 */
+	if (phy0 & B67_AC_PHY0_RSSI || rs->band == NL80211_BAND_2GHZ)
 		rs->signal = b67_ac_rx_rssi(h);
 	else
 		rs->flag |= RX_FLAG_NO_SIGNAL_VAL;
