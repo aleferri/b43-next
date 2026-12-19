@@ -66,3 +66,29 @@ each chanspec's row and each bandwidth's values, and checks on every row
 the values the driver computes from the centre frequency: see its header.
 `phy_ac.c` is written by hand, its phases named, and `check` holds it to
 the captures.
+
+## 2.4 GHz
+
+`EFW24` names a capture of efw-monitor-dbg on the Aruba AP-344's 2.4 GHz
+radio, its own firmware 10.28.2 (ucode 1128.17924): trace A, `efw-2g` of
+aleferri/b43-next-traces#12. With it, `check` also scores its six ups as an
+AP (`UPS_24`) and the calibration after each (`CALS_24`). `EFW24_D` names
+trace D of the same firmware and board: the channels 2 to 10 and the 40 MHz
+centres 5 to 8 that A lacks, and repeats (`UPS_24_D`, `CALS_24_D`). Trace D
+is not public. `make gen24` writes `tables_phy_ac_2g.[ch]` from the ups of
+both (`gen24.py`).
+
+```sh
+make -C test/b67_phy_ac check EFW24=.../ap-2g.txt.gz EFW24_D=.../D-trace.txt.gz
+```
+
+| segment | ops | score |
+|---|---|---|
+| ups on 1 to 11 at 20 MHz | 40065-40180 | 95.55% to 96.18% |
+| ups on the centres 3 to 9 at 40 MHz | 40144-40230 | 95.43% to 96.10% |
+| calibrations at 20 MHz | 29608-30535 | 96.90% to 97.02% |
+| calibrations at 40 MHz | 30342-32073 | 97.03% to 97.19% |
+
+The misses are 10.28's own steps and values, which trace C of 10.28 on
+5 GHz has too and which b67 does as 10.10 does: see the Makefile's
+`MIN_24`.

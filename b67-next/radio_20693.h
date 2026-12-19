@@ -4,6 +4,8 @@
 
 #include <linux/types.h>
 
+struct b67_ac_bw_2g;
+struct b67_ac_chan_2g;
 struct b67_radio_20693_bw;
 struct b67_radio_20693_chan;
 struct b67_wl;
@@ -63,11 +65,12 @@ void b67_radio_20693_defaults(struct b67_wl *wl);
 void b67_radio_20693_cals(struct b67_wl *wl);
 void b67_radio_20693_pll_tune(struct b67_wl *wl,
 			      const struct b67_radio_20693_chan *rc,
-			      unsigned int freq);
+			      const struct b67_ac_chan_2g *g, unsigned int freq);
 void b67_radio_20693_vcocal(struct b67_wl *wl, u16 *res);
 void b67_radio_20693_lo_on(struct b67_wl *wl, bool init);
 void b67_radio_20693_lpf(struct b67_wl *wl,
-			 const struct b67_radio_20693_bw *rbw, unsigned int mhz);
+			 const struct b67_radio_20693_bw *rbw,
+			 const struct b67_ac_bw_2g *g, unsigned int mhz);
 
 /* gen.py: begin */
 struct b67_radio_20693_chan {
