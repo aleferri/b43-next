@@ -102,12 +102,14 @@ check-agcombo: test
 	./test --synth $(TRACES)/vd625-agcombo/wl1_nvram.txt
 
 # Rev 13: the Askey RTV1907's SROM maps, decoded with the stock firmware's
-# tables (srom13_layout.txt, from srom_layout.py)
-check-rtv1907: test
+# tables (srom13_layout.txt, from srom_layout.py): the SROM path, then the
+# NVRAM one on the same variables
+check-rtv1907: test test_nvram
 	set -e; for m in $(TRACES)/bcm43664-rev4/askey-rtv1907/srom/*_map.bin; do \
 		echo "== $$m"; \
 		python3 decode_r13.py srom13_layout.txt $$m r13.nvram r13.srom; \
 		./test r13.srom r13.nvram; \
+		./test_nvram r13.nvram; \
 	done
 
 # The NVRAM path on every rev 11 dump in the repository.
