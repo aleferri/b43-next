@@ -458,44 +458,44 @@ nht-40u mcs 0/0x88: 0 12422413934f9d50 3c0000028800ff000000ff000000ff000000
 nht-40u mcs 0/0x88 stbc ldpc: 0 4d6148ceb52e70d0 3c0000028800ff000000ff000000ff000000
 nht-40u mcs 0/0x28: 0 8bd63cbbe6300d4c 3c0000022800ff000000ff000000ff000000
 nht-40u mcs 0/0x28 stbc ldpc: 0 fdda14b0209a5c0c 3c0000022800ff000000ff000000ff000000
-nht-40u mcs 0/0xa8: 0 9ffd881dcd41a354 3c000002a800ff000000ff000000ff000000
-nht-40u mcs 0/0xa8 stbc ldpc: 0 3bd740d297a52f84 3c000002a800ff000000ff000000ff000000
+nht-40u mcs 0/0xa8: 0 8bd63cbbe6300d4c 3c000002a800ff000000ff000000ff000000
+nht-40u mcs 0/0xa8 stbc ldpc: 0 fdda14b0209a5c0c 3c000002a800ff000000ff000000ff000000
 nht-40u mcs 1/0x8: 0 eab26db7c05c585b 30000102080000020800ff000000ff000000
 nht-40u mcs 1/0x8 stbc ldpc: 0 61870d241b46a4b3 30000102080000020800ff000000ff000000
 nht-40u mcs 1/0x88: 0 c2e0c3da5ff6197f 30000102880000028800ff000000ff000000
 nht-40u mcs 1/0x88 stbc ldpc: 0 65dfe6ce5d35ceef 30000102880000028800ff000000ff000000
 nht-40u mcs 1/0x28: 0 7b424f246df8a909 30000102280000022800ff000000ff000000
 nht-40u mcs 1/0x28 stbc ldpc: 0 e3c7032a4c161dde 30000102280000022800ff000000ff000000
-nht-40u mcs 1/0xa8: 0 2d6197a893ede5e1 30000102a8000002a800ff000000ff000000
-nht-40u mcs 1/0xa8 stbc ldpc: 0 4b802e8fd9418c9c 30000102a8000002a800ff000000ff000000
+nht-40u mcs 1/0xa8: 0 7b424f246df8a909 30000102a8000002a800ff000000ff000000
+nht-40u mcs 1/0xa8 stbc ldpc: 0 e3c7032a4c161dde 30000102a8000002a800ff000000ff000000
 nht-40u mcs 4/0x8: 0 3bc408212d8ddca3 2c000402080003020800ff000000ff000000
 nht-40u mcs 4/0x8 stbc ldpc: 0 1a9f0ecfcfc02063 2c000402080003020800ff000000ff000000
 nht-40u mcs 4/0x88: 0 c35977df43f4c3b7 2c000402880003028800ff000000ff000000
 nht-40u mcs 4/0x88 stbc ldpc: 0 83ef2f388d3a82e3 2c000402880003028800ff000000ff000000
 nht-40u mcs 4/0x28: 0 65fcc6a0910868fe 2c000402280003022800ff000000ff000000
 nht-40u mcs 4/0x28 stbc ldpc: 0 8d4a5f2100a9bd05 2c000402280003022800ff000000ff000000
-nht-40u mcs 4/0xa8: 0 29e3f5e490fea3fe 2c000402a8000302a800ff000000ff000000
-nht-40u mcs 4/0xa8 stbc ldpc: 0 5ef19a71e8c9e378 2c000402a8000302a800ff000000ff000000
+nht-40u mcs 4/0xa8: 0 65fcc6a0910868fe 2c000402a8000302a800ff000000ff000000
+nht-40u mcs 4/0xa8 stbc ldpc: 0 8d4a5f2100a9bd05 2c000402a8000302a800ff000000ff000000
 nht-40u mcs 7/0x8: 0 8a80e9304f398c38 2c000702080006020800ff000000ff000000
 nht-40u mcs 7/0x8 stbc ldpc: 0 18e8f90ad8698780 2c000702080006020800ff000000ff000000
 nht-40u mcs 7/0x88: 0 d9b08703457bc338 2c000702880006028800ff000000ff000000
 nht-40u mcs 7/0x88 stbc ldpc: 0 0a5241e32fd6f880 2c000702880006028800ff000000ff000000
 nht-40u mcs 7/0x28: 0 62206abd411e2838 2c000702280006022800ff000000ff000000
 nht-40u mcs 7/0x28 stbc ldpc: 0 727f89b5c22f49e0 2c000702280006022800ff000000ff000000
-nht-40u mcs 7/0xa8: 0 83cdeefbdfe92938 2c000702a8000602a800ff000000ff000000
-nht-40u mcs 7/0xa8 stbc ldpc: 0 632f1ed5a5b1f6e0 2c000702a8000602a800ff000000ff000000
+nht-40u mcs 7/0xa8: 0 62206abd411e2838 2c000702a8000602a800ff000000ff000000
+nht-40u mcs 7/0xa8 stbc ldpc: 0 727f89b5c22f49e0 2c000702a8000602a800ff000000ff000000
 nht-40u mcs 8/0x8: 0 862623772cb5b2f2 3c000802080007020800ff000000ff000000
 nht-40u mcs 8/0x88: 0 54b729139b7ebc95 3c000802880007028800ff000000ff000000
 nht-40u mcs 8/0x28: 0 e537f52ff633b3a4 3c000802280007022800ff000000ff000000
-nht-40u mcs 8/0xa8: 0 1d19c1fdd5f563e1 3c000802a8000702a800ff000000ff000000
+nht-40u mcs 8/0xa8: 0 e537f52ff633b3a4 3c000802a8000702a800ff000000ff000000
 nht-40u mcs 11/0x8: 0 d4238568818296b7 2c000b0208000a020800ff000000ff000000
 nht-40u mcs 11/0x88: 0 7eabceb61448f8aa 2c000b0288000a028800ff000000ff000000
 nht-40u mcs 11/0x28: 0 c9138f2769929e1d 2c000b0228000a022800ff000000ff000000
-nht-40u mcs 11/0xa8: 0 e37fbe66818a2e1d 2c000b02a8000a02a800ff000000ff000000
+nht-40u mcs 11/0xa8: 0 c9138f2769929e1d 2c000b02a8000a02a800ff000000ff000000
 nht-40u mcs 15/0x8: 0 43f9eecbe19aef38 2c000f0208000e020800ff000000ff000000
 nht-40u mcs 15/0x88: 0 fc0ba5f8722c2938 2c000f0288000e028800ff000000ff000000
 nht-40u mcs 15/0x28: 0 30371981111c8b88 2c000f0228000e022800ff000000ff000000
-nht-40u mcs 15/0xa8: 0 f41e48c51112c688 2c000f02a8000e02a800ff000000ff000000
+nht-40u mcs 15/0xa8: 0 30371981111c8b88 2c000f02a8000e02a800ff000000ff000000
 nht-40u ht legacy-fb: 0 9ecb77a7d1a4f695 2c000702880004020000ff000000ff000000
 nht-40u ht no-fb: 0 7cf2659c0518fb77 2c000f020800ff000000ff000000ff000000
 nht-40u ht rts: 0 f91eecf7bdb8c0e5 2c000702090003020800ff000000ff000000
@@ -567,9 +567,9 @@ nht-40u spacing mcs 0/0xa8 density 1: 1
 nht-40u spacing mcs 0/0xa8 density 2: 1
 nht-40u spacing mcs 0/0xa8 density 3: 2
 nht-40u spacing mcs 0/0xa8 density 4: 4
-nht-40u spacing mcs 0/0xa8 density 5: 8
-nht-40u spacing mcs 0/0xa8 density 6: 15
-nht-40u spacing mcs 0/0xa8 density 7: 30
+nht-40u spacing mcs 0/0xa8 density 5: 7
+nht-40u spacing mcs 0/0xa8 density 6: 14
+nht-40u spacing mcs 0/0xa8 density 7: 27
 nht-40u fits mcs 3/0x8 len 1500: 1
 nht-40u fits mcs 3/0x8 len 8000: 1
 nht-40u fits mcs 3/0x8 len 30000: 0
@@ -617,11 +617,11 @@ nht-40u fits mcs 3/0xa8 stbc: 1
 nht-40u spacing mcs 3/0xa8 density 0: 0
 nht-40u spacing mcs 3/0xa8 density 1: 2
 nht-40u spacing mcs 3/0xa8 density 2: 4
-nht-40u spacing mcs 3/0xa8 density 3: 8
-nht-40u spacing mcs 3/0xa8 density 4: 15
-nht-40u spacing mcs 3/0xa8 density 5: 30
-nht-40u spacing mcs 3/0xa8 density 6: 60
-nht-40u spacing mcs 3/0xa8 density 7: 120
+nht-40u spacing mcs 3/0xa8 density 3: 7
+nht-40u spacing mcs 3/0xa8 density 4: 14
+nht-40u spacing mcs 3/0xa8 density 5: 27
+nht-40u spacing mcs 3/0xa8 density 6: 54
+nht-40u spacing mcs 3/0xa8 density 7: 108
 nht-40u fits mcs 7/0x8 len 1500: 1
 nht-40u fits mcs 7/0x8 len 8000: 1
 nht-40u fits mcs 7/0x8 len 30000: 1
@@ -668,12 +668,12 @@ nht-40u fits mcs 7/0xa8 len 65535: 1
 nht-40u fits mcs 7/0xa8 stbc: 1
 nht-40u spacing mcs 7/0xa8 density 0: 0
 nht-40u spacing mcs 7/0xa8 density 1: 5
-nht-40u spacing mcs 7/0xa8 density 2: 10
-nht-40u spacing mcs 7/0xa8 density 3: 19
-nht-40u spacing mcs 7/0xa8 density 4: 38
-nht-40u spacing mcs 7/0xa8 density 5: 75
-nht-40u spacing mcs 7/0xa8 density 6: 150
-nht-40u spacing mcs 7/0xa8 density 7: 300
+nht-40u spacing mcs 7/0xa8 density 2: 9
+nht-40u spacing mcs 7/0xa8 density 3: 17
+nht-40u spacing mcs 7/0xa8 density 4: 34
+nht-40u spacing mcs 7/0xa8 density 5: 68
+nht-40u spacing mcs 7/0xa8 density 6: 135
+nht-40u spacing mcs 7/0xa8 density 7: 270
 nht-40u fits mcs 8/0x8 len 1500: 1
 nht-40u fits mcs 8/0x8 len 8000: 1
 nht-40u fits mcs 8/0x8 len 30000: 0
@@ -722,10 +722,10 @@ nht-40u spacing mcs 8/0xa8 density 0: 0
 nht-40u spacing mcs 8/0xa8 density 1: 1
 nht-40u spacing mcs 8/0xa8 density 2: 2
 nht-40u spacing mcs 8/0xa8 density 3: 4
-nht-40u spacing mcs 8/0xa8 density 4: 8
-nht-40u spacing mcs 8/0xa8 density 5: 15
-nht-40u spacing mcs 8/0xa8 density 6: 30
-nht-40u spacing mcs 8/0xa8 density 7: 60
+nht-40u spacing mcs 8/0xa8 density 4: 7
+nht-40u spacing mcs 8/0xa8 density 5: 14
+nht-40u spacing mcs 8/0xa8 density 6: 27
+nht-40u spacing mcs 8/0xa8 density 7: 54
 nht-40u fits mcs 15/0x8 len 1500: 1
 nht-40u fits mcs 15/0x8 len 8000: 1
 nht-40u fits mcs 15/0x8 len 30000: 1
@@ -771,13 +771,13 @@ nht-40u fits mcs 15/0xa8 len 30000: 1
 nht-40u fits mcs 15/0xa8 len 65535: 1
 nht-40u fits mcs 15/0xa8 stbc: 1
 nht-40u spacing mcs 15/0xa8 density 0: 0
-nht-40u spacing mcs 15/0xa8 density 1: 10
-nht-40u spacing mcs 15/0xa8 density 2: 19
-nht-40u spacing mcs 15/0xa8 density 3: 38
-nht-40u spacing mcs 15/0xa8 density 4: 75
-nht-40u spacing mcs 15/0xa8 density 5: 150
-nht-40u spacing mcs 15/0xa8 density 6: 300
-nht-40u spacing mcs 15/0xa8 density 7: 600
+nht-40u spacing mcs 15/0xa8 density 1: 9
+nht-40u spacing mcs 15/0xa8 density 2: 17
+nht-40u spacing mcs 15/0xa8 density 3: 34
+nht-40u spacing mcs 15/0xa8 density 4: 68
+nht-40u spacing mcs 15/0xa8 density 5: 135
+nht-40u spacing mcs 15/0xa8 density 6: 270
+nht-40u spacing mcs 15/0xa8 density 7: 540
 nht-40u rates_ok 0/0: 110110000000001
 nht-40u rates_ok 11/0: 110110000000001
 nht-40u rates_ok 12/0: 000000000000000
@@ -846,44 +846,44 @@ nht-40l mcs 0/0x88: 0 1eeb451b41803718 3c0000028800ff000000ff000000ff000000
 nht-40l mcs 0/0x88 stbc ldpc: 0 16d39f553d7654e8 3c0000028800ff000000ff000000ff000000
 nht-40l mcs 0/0x28: 0 8bd63cbbe6300d4c 3c0000022800ff000000ff000000ff000000
 nht-40l mcs 0/0x28 stbc ldpc: 0 fdda14b0209a5c0c 3c0000022800ff000000ff000000ff000000
-nht-40l mcs 0/0xa8: 0 9ffd881dcd41a354 3c000002a800ff000000ff000000ff000000
-nht-40l mcs 0/0xa8 stbc ldpc: 0 3bd740d297a52f84 3c000002a800ff000000ff000000ff000000
+nht-40l mcs 0/0xa8: 0 8bd63cbbe6300d4c 3c000002a800ff000000ff000000ff000000
+nht-40l mcs 0/0xa8 stbc ldpc: 0 fdda14b0209a5c0c 3c000002a800ff000000ff000000ff000000
 nht-40l mcs 1/0x8: 0 4c7aecd9dc9c6553 30000102080000020800ff000000ff000000
 nht-40l mcs 1/0x8 stbc ldpc: 0 aa9ce39a42d0d30b 30000102080000020800ff000000ff000000
 nht-40l mcs 1/0x88: 0 58c006cec61c39d7 30000102880000028800ff000000ff000000
 nht-40l mcs 1/0x88 stbc ldpc: 0 5927b7f4b9887347 30000102880000028800ff000000ff000000
 nht-40l mcs 1/0x28: 0 7b424f246df8a909 30000102280000022800ff000000ff000000
 nht-40l mcs 1/0x28 stbc ldpc: 0 e3c7032a4c161dde 30000102280000022800ff000000ff000000
-nht-40l mcs 1/0xa8: 0 2d6197a893ede5e1 30000102a8000002a800ff000000ff000000
-nht-40l mcs 1/0xa8 stbc ldpc: 0 4b802e8fd9418c9c 30000102a8000002a800ff000000ff000000
+nht-40l mcs 1/0xa8: 0 7b424f246df8a909 30000102a8000002a800ff000000ff000000
+nht-40l mcs 1/0xa8 stbc ldpc: 0 e3c7032a4c161dde 30000102a8000002a800ff000000ff000000
 nht-40l mcs 4/0x8: 0 fc269536a3bca777 2c000402080003020800ff000000ff000000
 nht-40l mcs 4/0x8 stbc ldpc: 0 4a086c934a81720f 2c000402080003020800ff000000ff000000
 nht-40l mcs 4/0x88: 0 bcf4f0dbdd85d26b 2c000402880003028800ff000000ff000000
 nht-40l mcs 4/0x88 stbc ldpc: 0 775263b29d85cc97 2c000402880003028800ff000000ff000000
 nht-40l mcs 4/0x28: 0 65fcc6a0910868fe 2c000402280003022800ff000000ff000000
 nht-40l mcs 4/0x28 stbc ldpc: 0 8d4a5f2100a9bd05 2c000402280003022800ff000000ff000000
-nht-40l mcs 4/0xa8: 0 29e3f5e490fea3fe 2c000402a8000302a800ff000000ff000000
-nht-40l mcs 4/0xa8 stbc ldpc: 0 5ef19a71e8c9e378 2c000402a8000302a800ff000000ff000000
+nht-40l mcs 4/0xa8: 0 65fcc6a0910868fe 2c000402a8000302a800ff000000ff000000
+nht-40l mcs 4/0xa8 stbc ldpc: 0 8d4a5f2100a9bd05 2c000402a8000302a800ff000000ff000000
 nht-40l mcs 7/0x8: 0 0c006ee7c6831988 2c000702080006020800ff000000ff000000
 nht-40l mcs 7/0x8 stbc ldpc: 0 d17af635ea2af4f0 2c000702080006020800ff000000ff000000
 nht-40l mcs 7/0x88: 0 664bd119b83f8d88 2c000702880006028800ff000000ff000000
 nht-40l mcs 7/0x88 stbc ldpc: 0 898cad627abc2ef0 2c000702880006028800ff000000ff000000
 nht-40l mcs 7/0x28: 0 62206abd411e2838 2c000702280006022800ff000000ff000000
 nht-40l mcs 7/0x28 stbc ldpc: 0 727f89b5c22f49e0 2c000702280006022800ff000000ff000000
-nht-40l mcs 7/0xa8: 0 83cdeefbdfe92938 2c000702a8000602a800ff000000ff000000
-nht-40l mcs 7/0xa8 stbc ldpc: 0 632f1ed5a5b1f6e0 2c000702a8000602a800ff000000ff000000
+nht-40l mcs 7/0xa8: 0 62206abd411e2838 2c000702a8000602a800ff000000ff000000
+nht-40l mcs 7/0xa8 stbc ldpc: 0 727f89b5c22f49e0 2c000702a8000602a800ff000000ff000000
 nht-40l mcs 8/0x8: 0 59ad9a1a3078937a 3c000802080007020800ff000000ff000000
 nht-40l mcs 8/0x88: 0 6a36d6997b13cefd 3c000802880007028800ff000000ff000000
 nht-40l mcs 8/0x28: 0 e537f52ff633b3a4 3c000802280007022800ff000000ff000000
-nht-40l mcs 8/0xa8: 0 1d19c1fdd5f563e1 3c000802a8000702a800ff000000ff000000
+nht-40l mcs 8/0xa8: 0 e537f52ff633b3a4 3c000802a8000702a800ff000000ff000000
 nht-40l mcs 11/0x8: 0 71cb8a3ca70bfd1f 2c000b0208000a020800ff000000ff000000
 nht-40l mcs 11/0x88: 0 96ff9c8b289ff162 2c000b0288000a028800ff000000ff000000
 nht-40l mcs 11/0x28: 0 c9138f2769929e1d 2c000b0228000a022800ff000000ff000000
-nht-40l mcs 11/0xa8: 0 e37fbe66818a2e1d 2c000b02a8000a02a800ff000000ff000000
+nht-40l mcs 11/0xa8: 0 c9138f2769929e1d 2c000b02a8000a02a800ff000000ff000000
 nht-40l mcs 15/0x8: 0 564ae38cd3edea88 2c000f0208000e020800ff000000ff000000
 nht-40l mcs 15/0x88: 0 b09645bec5aa5e88 2c000f0288000e028800ff000000ff000000
 nht-40l mcs 15/0x28: 0 30371981111c8b88 2c000f0228000e022800ff000000ff000000
-nht-40l mcs 15/0xa8: 0 f41e48c51112c688 2c000f02a8000e02a800ff000000ff000000
+nht-40l mcs 15/0xa8: 0 30371981111c8b88 2c000f02a8000e02a800ff000000ff000000
 nht-40l ht legacy-fb: 0 fd0570df1ab7b1e5 2c000702880004020000ff000000ff000000
 nht-40l ht no-fb: 0 d37ce89fcd155bc7 2c000f020800ff000000ff000000ff000000
 nht-40l ht rts: 0 5ca877fa0d03fc3d 2c000702090003020800ff000000ff000000
@@ -955,9 +955,9 @@ nht-40l spacing mcs 0/0xa8 density 1: 1
 nht-40l spacing mcs 0/0xa8 density 2: 1
 nht-40l spacing mcs 0/0xa8 density 3: 2
 nht-40l spacing mcs 0/0xa8 density 4: 4
-nht-40l spacing mcs 0/0xa8 density 5: 8
-nht-40l spacing mcs 0/0xa8 density 6: 15
-nht-40l spacing mcs 0/0xa8 density 7: 30
+nht-40l spacing mcs 0/0xa8 density 5: 7
+nht-40l spacing mcs 0/0xa8 density 6: 14
+nht-40l spacing mcs 0/0xa8 density 7: 27
 nht-40l fits mcs 3/0x8 len 1500: 1
 nht-40l fits mcs 3/0x8 len 8000: 1
 nht-40l fits mcs 3/0x8 len 30000: 0
@@ -1005,11 +1005,11 @@ nht-40l fits mcs 3/0xa8 stbc: 1
 nht-40l spacing mcs 3/0xa8 density 0: 0
 nht-40l spacing mcs 3/0xa8 density 1: 2
 nht-40l spacing mcs 3/0xa8 density 2: 4
-nht-40l spacing mcs 3/0xa8 density 3: 8
-nht-40l spacing mcs 3/0xa8 density 4: 15
-nht-40l spacing mcs 3/0xa8 density 5: 30
-nht-40l spacing mcs 3/0xa8 density 6: 60
-nht-40l spacing mcs 3/0xa8 density 7: 120
+nht-40l spacing mcs 3/0xa8 density 3: 7
+nht-40l spacing mcs 3/0xa8 density 4: 14
+nht-40l spacing mcs 3/0xa8 density 5: 27
+nht-40l spacing mcs 3/0xa8 density 6: 54
+nht-40l spacing mcs 3/0xa8 density 7: 108
 nht-40l fits mcs 7/0x8 len 1500: 1
 nht-40l fits mcs 7/0x8 len 8000: 1
 nht-40l fits mcs 7/0x8 len 30000: 1
@@ -1056,12 +1056,12 @@ nht-40l fits mcs 7/0xa8 len 65535: 1
 nht-40l fits mcs 7/0xa8 stbc: 1
 nht-40l spacing mcs 7/0xa8 density 0: 0
 nht-40l spacing mcs 7/0xa8 density 1: 5
-nht-40l spacing mcs 7/0xa8 density 2: 10
-nht-40l spacing mcs 7/0xa8 density 3: 19
-nht-40l spacing mcs 7/0xa8 density 4: 38
-nht-40l spacing mcs 7/0xa8 density 5: 75
-nht-40l spacing mcs 7/0xa8 density 6: 150
-nht-40l spacing mcs 7/0xa8 density 7: 300
+nht-40l spacing mcs 7/0xa8 density 2: 9
+nht-40l spacing mcs 7/0xa8 density 3: 17
+nht-40l spacing mcs 7/0xa8 density 4: 34
+nht-40l spacing mcs 7/0xa8 density 5: 68
+nht-40l spacing mcs 7/0xa8 density 6: 135
+nht-40l spacing mcs 7/0xa8 density 7: 270
 nht-40l fits mcs 8/0x8 len 1500: 1
 nht-40l fits mcs 8/0x8 len 8000: 1
 nht-40l fits mcs 8/0x8 len 30000: 0
@@ -1110,10 +1110,10 @@ nht-40l spacing mcs 8/0xa8 density 0: 0
 nht-40l spacing mcs 8/0xa8 density 1: 1
 nht-40l spacing mcs 8/0xa8 density 2: 2
 nht-40l spacing mcs 8/0xa8 density 3: 4
-nht-40l spacing mcs 8/0xa8 density 4: 8
-nht-40l spacing mcs 8/0xa8 density 5: 15
-nht-40l spacing mcs 8/0xa8 density 6: 30
-nht-40l spacing mcs 8/0xa8 density 7: 60
+nht-40l spacing mcs 8/0xa8 density 4: 7
+nht-40l spacing mcs 8/0xa8 density 5: 14
+nht-40l spacing mcs 8/0xa8 density 6: 27
+nht-40l spacing mcs 8/0xa8 density 7: 54
 nht-40l fits mcs 15/0x8 len 1500: 1
 nht-40l fits mcs 15/0x8 len 8000: 1
 nht-40l fits mcs 15/0x8 len 30000: 1
@@ -1159,13 +1159,13 @@ nht-40l fits mcs 15/0xa8 len 30000: 1
 nht-40l fits mcs 15/0xa8 len 65535: 1
 nht-40l fits mcs 15/0xa8 stbc: 1
 nht-40l spacing mcs 15/0xa8 density 0: 0
-nht-40l spacing mcs 15/0xa8 density 1: 10
-nht-40l spacing mcs 15/0xa8 density 2: 19
-nht-40l spacing mcs 15/0xa8 density 3: 38
-nht-40l spacing mcs 15/0xa8 density 4: 75
-nht-40l spacing mcs 15/0xa8 density 5: 150
-nht-40l spacing mcs 15/0xa8 density 6: 300
-nht-40l spacing mcs 15/0xa8 density 7: 600
+nht-40l spacing mcs 15/0xa8 density 1: 9
+nht-40l spacing mcs 15/0xa8 density 2: 17
+nht-40l spacing mcs 15/0xa8 density 3: 34
+nht-40l spacing mcs 15/0xa8 density 4: 68
+nht-40l spacing mcs 15/0xa8 density 5: 135
+nht-40l spacing mcs 15/0xa8 density 6: 270
+nht-40l spacing mcs 15/0xa8 density 7: 540
 nht-40l rates_ok 0/0: 110110000000001
 nht-40l rates_ok 11/0: 110110000000001
 nht-40l rates_ok 12/0: 000000000000000
