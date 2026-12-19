@@ -43,6 +43,16 @@ static u8 b43_ampdu_tx_ndelim(unsigned int mpdu, unsigned int spacing)
 	return spacing > start ? min(DIV_ROUND_UP(spacing - start, 4), 63U) : 0;
 }
 
+/* The density between the starts of the members: the peer's, and on the
+ * N-PHY at least wl's 4 us (reverbd, wl 6.37.14.126 on the RT-AC56U). */
+static u8 b43_ampdu_tx_density(struct b43_wldev *dev, struct b43_sta *bsta)
+{
+	if (dev->phy.type == B43_PHYTYPE_N)
+		return max_t(u8, bsta->ampdu_tx_density,
+			     IEEE80211_HT_MPDU_DENSITY_4);
+	return bsta->ampdu_tx_density;
+}
+
 /* Whether a frame of an aggregating TX queue may join an A-MPDU. */
 static bool b43_ampdu_tx_member(struct sk_buff *skb)
 {
@@ -349,7 +359,8 @@ int b43_ampdu_tx(struct b43_wldev *dev, struct ieee80211_txq *txq,
 	/* A rate-control probe goes alone. */
 	if (first->flags & IEEE80211_TX_CTL_RATE_CTRL_PROBE)
 		max_n = 1;
-	spacing = b43_ampdu_tx_spacing(dev, first, bsta->ampdu_tx_density);
+	spacing = b43_ampdu_tx_spacing(dev, first,
+				       b43_ampdu_tx_density(dev, bsta));
 
 	while (n < max_n && (skb = b43_ampdu_tx_peek(wl, txq, t))) {
 		unsigned int mpdu, next_len;

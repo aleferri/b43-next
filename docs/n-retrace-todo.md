@@ -6,6 +6,13 @@ external PA and LNA; wl 7.14.164.18 under DD-WRT r66477); the scores are in
 [`test/phy_n/README.md`](../test/phy_n/README.md). Operation numbers here
 are from `cold-2g6-20`.
 
+## Changed, to confirm
+
+- A-MPDU members at least 4 us apart (`b43_ampdu_tx_density()`), from
+  reverbd's A/B of wl and b43-next on the virtual 43217 only (#54). To
+  confirm: a two-stream client's HT40 upload on the RT-AC56U, and wl's null
+  delimiters in a capture of its TX headers at other rates and lengths.
+
 ## Open
 
 - Inside the RX I/Q calibration (#25240-#26214): b43 writes table 27 at

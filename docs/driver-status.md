@@ -89,7 +89,8 @@ traffic on the HP 2230. The scores are in
   regulatory limits rather than wl's locale.
 - TX A-MPDUs built by b43, as on the LCN-PHY, in the BE FIFO the two share,
   and TX A-MSDUs built by mac80211 on its fast transmit path, as on the
-  BCM43227.
+  BCM43227. Whether the members need the N-PHY's 4 us between their starts
+  (#54) is to be tested.
 - RX A-MSDUs joined from the microcode's pieces as the LCN-PHY's, up to the
   3839 bytes it announces.
 - No Bluetooth coexistence.
