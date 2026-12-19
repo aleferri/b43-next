@@ -112,7 +112,7 @@ MODULE_PARM_DESC(ac_chanspec, "BCM4366c0: the first chanspec of each bus, and wi
 
 static bool modparam_ac_txbf = true;
 module_param_named(ac_txbf, modparam_ac_txbf, bool, 0444);
-MODULE_PARM_DESC(ac_txbf, "BCM4366c0: beamform to one VHT beamformee (default on)");
+MODULE_PARM_DESC(ac_txbf, "BCM4366c0: beamform to one VHT beamformee, if the VASIP files are there (default on)");
 
 static bool b67_ac_20mhz(u16 chanspec)
 {
@@ -840,7 +840,8 @@ static const struct ieee80211_ops b67_ac_ops = {
 };
 
 /* HT and VHT of four streams, both ways; on 2.4 GHz HT only */
-static void b67_ac_band_caps(struct ieee80211_supported_band *band)
+static void b67_ac_band_caps(struct ieee80211_supported_band *band,
+			     bool txbf)
 {
 	struct ieee80211_sta_vht_cap *vht = &band->vht_cap;
 	struct ieee80211_sta_ht_cap *ht = &band->ht_cap;
@@ -866,7 +867,7 @@ static void b67_ac_band_caps(struct ieee80211_supported_band *band)
 		   IEEE80211_VHT_CAP_RXLDPC | IEEE80211_VHT_CAP_SHORT_GI_80 |
 		   IEEE80211_VHT_CAP_MAX_A_MPDU_LENGTH_EXPONENT_MASK;
 	/* An NDP of the four RF cores. mac80211 keeps the beamformees' bit */
-	if (modparam_ac_txbf)
+	if (txbf)
 		vht->cap |= IEEE80211_VHT_CAP_SU_BEAMFORMER_CAPABLE |
 			    (B67_PHY_AC_CORES - 1) <<
 			    IEEE80211_VHT_CAP_SOUNDING_DIMENSIONS_SHIFT;
@@ -911,7 +912,7 @@ static int b67_ac_band_2g(struct b67_wl *wl)
 	band->n_channels = 11;
 	band->bitrates = b67_ac_rates_2g;
 	band->n_bitrates = ARRAY_SIZE(b67_ac_rates_2g);
-	b67_ac_band_caps(band);
+	b67_ac_band_caps(band, modparam_ac_txbf && wl->ac.vasip);
 	wl->hw->wiphy->bands[NL80211_BAND_2GHZ] = band;
 	return 0;
 }
@@ -945,7 +946,7 @@ static int b67_ac_band(struct b67_wl *wl)
 	band->n_channels = n;
 	band->bitrates = b67_ac_rates;
 	band->n_bitrates = ARRAY_SIZE(b67_ac_rates);
-	b67_ac_band_caps(band);
+	b67_ac_band_caps(band, modparam_ac_txbf && wl->ac.vasip);
 	wl->hw->wiphy->bands[NL80211_BAND_5GHZ] = band;
 	return 0;
 }
@@ -1006,14 +1007,22 @@ int b67_ac_probe(struct bcmn_device *core, const struct b67_chip *chip)
 		ether_addr_copy(wl->addr, core->bus->sprom.il0mac);
 	else if (err)
 		eth_random_addr(wl->addr);
+	err = b67_request_all_fw(wl);
+	if (err)
+		goto err_fw;
+	/* The beams need the VASIP program, which the chip's firmware loads */
+	wl->ac.vasip = b67_phy_ac_vasip_ok(wl);
+	if (wl->ac.vasip)
+		dev_info(&core->dev, "VASIP files %s and %s: each up loads them\n",
+			 wl->chip->vasip_prog, wl->chip->vasip_data);
+	else
+		dev_info(&core->dev, "no valid VASIP files: no beamforming\n");
 	if (b67_chanspec_2g(wl->chanspec))
 		err = b67_ac_band_2g(wl);
 	else
 		err = b67_ac_band(wl);
-	if (!err)
-		err = b67_request_all_fw(wl);
 	if (err)
-		goto err_dma;
+		goto err_fw;
 
 	hw->wiphy->interface_modes = BIT(NL80211_IFTYPE_STATION) |
 				     BIT(NL80211_IFTYPE_AP) |
