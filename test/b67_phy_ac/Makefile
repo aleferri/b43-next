@@ -47,6 +47,7 @@ DRIVER := phy_common.c phy_ac.c phy_ac_cal.c radio_20693.c tables_phy_ac.c \
 	  tables_phy_ac_2g.c \
 	  qmath.c fw.c lmac.c
 OBJS := $(addprefix $(B)/,$(DRIVER:.c=.o)) $(B)/bus.o $(B)/kshim.o \
+        $(B)/bcm47xx_sprom.o \
         $(B)/user.o
 
 EFW := $(TRACES)/bcm43664-rev4/askey-rtv1907/traces
@@ -325,8 +326,13 @@ b67-phy-ac: $(OBJS)
 $(B)/%.o: $(REPO)/b67-next/%.c $(wildcard $(REPO)/b67-next/*.h) | $(B)
 	gcc $(KFLAGS) -c $< -o $@
 
+# The parser as a bcma build has it (Kbuild: CONFIG_B43_NEXT_BCMA)
+$(B)/bcm47xx_sprom.o: $(REPO)/nvram/bcm47xx_sprom.c $(REPO)/nvram/bcm47xx_sprom.h | $(B)
+	gcc $(KFLAGS) -DCONFIG_B43_NEXT_BCMA -Wno-error=format-overflow \
+	    -Wno-error=format-truncation -c $< -o $@
+
 $(B)/bus.o: bus.c harness.h | $(B)
-	gcc $(KFLAGS) -I. -c $< -o $@
+	gcc $(KFLAGS) -DCONFIG_B43_NEXT_BCMA -I. -c $< -o $@
 
 $(B)/kshim.o: kshim.c harness.h | $(B)
 	gcc $(KFLAGS) -c $< -o $@

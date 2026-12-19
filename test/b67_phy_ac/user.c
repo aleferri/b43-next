@@ -228,6 +228,27 @@ int main(int argc, char **argv)
 	}
 	load(argv[1]);
 	h_setup();
+	/* B67_NVRAM=FILE:DOMAIN, a board's brcmfmac NVRAM file for its radio in DOMAIN */
+	if (getenv("B67_NVRAM")) {
+		static char text[65536];
+		char path[512];
+		int domain, err;
+		size_t n;
+		FILE *f;
+
+		if (sscanf(getenv("B67_NVRAM"), "%511[^:]:%d", path, &domain) != 2 ||
+		    !(f = fopen(path, "r"))) {
+			fprintf(stderr, "bad B67_NVRAM\n");
+			return 2;
+		}
+		n = fread(text, 1, sizeof(text) - 1, f);
+		fclose(f);
+		err = h_sprom_nvram(text, n, domain);
+		if (err) {
+			fprintf(stderr, "B67_NVRAM: error %d\n", err);
+			return 2;
+		}
+	}
 	if (!strcmp(argv[2], "init"))
 		err = h_init(cs, prev, 0);
 	else if (!strcmp(argv[2], "init-radar"))
@@ -247,4 +268,10 @@ int main(int argc, char **argv)
 	if (err)
 		fprintf(stderr, "%s: %d\n", argv[2], err);
 	return err ? 1 : 0;
+}
+
+/* strtoll for the kernel side's kstrto*() (kshim.c) */
+long long h_strtoll(const char *s, char **end, int base)
+{
+	return strtoll(s, end, base);
 }

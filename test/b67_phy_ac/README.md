@@ -24,8 +24,10 @@ reading of the temperature (`b67_phy_ac_tempsense()`) or the MAC's up from
 the core's reset (`lmac.c`). The MAC's needs
 rev 65's firmware files, which `scripts/b67-fwcutter.py` extracts and the
 tree does not hold: `B67_FW_DIR` names their directory. Its misses are the
-firmware's own state in shared memory, which the driver does not write. An
-init or a switch runs from its chanspec's shared memory write to the MAC's
+firmware's own state in shared memory, which the driver does not write.
+`B67_NVRAM=FILE:DOMAIN` gives the harness a board's brcmfmac NVRAM file, for
+its radio on PCI bus 1 of DOMAIN, so that b67 takes the board's data from it.
+An init or a switch runs from its chanspec's shared memory write to the MAC's
 enable after it, with the chanspec programmed before it; a calibration
 (`b67_phy_ac_calibrate()`) from the TX power control's reads to the MAC's
 enable, after an up as an AP or the way back of the scan. The score is how

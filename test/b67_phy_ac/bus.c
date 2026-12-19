@@ -4,6 +4,8 @@
  * the user side (user.c), which logs them as the firmware tracer does and
  * answers the reads. Compiled with the kernel's flags, as the driver is.
  */
+#include <linux/pci.h>
+#include "nvram/bcm47xx_sprom.h"
 #include <bcma-next/bcmn.h>
 #include <linux/etherdevice.h>
 #include <linux/firmware.h>
@@ -86,6 +88,25 @@ void h_setup(void)
 	h_wl = h_zalloc(sizeof(*h_wl));
 	h_wl->core = &h_core;
 	memcpy(h_wl->addr, h_addr, ETH_ALEN);
+}
+
+/*
+ * A board's brcmfmac NVRAM text, read by bcma-next's parser for a radio on
+ * PCI bus 1 of @domain, as on the AP-344 and the RT-AC86U
+ */
+int h_sprom_nvram(const char *text, unsigned long len, int domain)
+{
+	static struct pci_sysdata sd;
+	static struct pci_bus pb;
+	static struct pci_dev pd;
+
+	sd.domain = domain;
+	pb.number = 1;
+	pb.sysdata = &sd;
+	pd.bus = &pb;
+	h_bus.hosttype = BCMN_HOSTTYPE_PCI;
+	h_bus.host_pci = &pd;
+	return bcm47xx_get_sprom_bcma_text(&h_bus, &h_bus.sprom, text, len);
 }
 
 int h_init(u16 chanspec, u16 prev, int radar)
