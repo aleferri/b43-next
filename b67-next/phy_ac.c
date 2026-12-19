@@ -2971,9 +2971,10 @@ static int b67_phy_ac_board_power(struct b67_wl *wl, u16 chanspec)
  * b43_ppr_load_sprom_r11()): BPSK and QPSK, 16-QAM 1/2 and 3/4, 64-QAM 2/3,
  * 3/4 and 5/6, 256-QAM 3/4 and 5/6, in frames of the width @bw. The board's
  * data has the offset of each class in 0.5 dB; the two highest sub-bands take
- * those of the third one, as struct ssbn_sprom has no others. Without the
- * board's data they are the chanspec's row's, from bit 3 on. The captures have
- * none of the last three classes, which get 64-QAM 3/4's.
+ * those of the third one, as struct ssbn_sprom has no others. It is not above
+ * the chanspec's row's, the powers tested. Without the board's data they are
+ * the row's, from bit 3 on. The captures have none of the last three classes,
+ * which get 64-QAM 3/4's.
  */
 static int b67_phy_ac_class_power(struct b67_wl *wl, unsigned int bw,
 				  unsigned int class)
@@ -2990,10 +2991,12 @@ static int b67_phy_ac_class_power(struct b67_wl *wl, unsigned int bw,
 	const u16 row[] = {
 		c->shm_056e, c->shm_05c6, c->shm_05dc, c->shm_05f2, c->shm_0608,
 	};
+	const int power = c->phy_0646 - (row[min(class, 4)] >> 2);
 
 	if (board)
-		return board - (po[min(sb, 2)][bw] >> 4 * class & 0xf) * 2;
-	return c->phy_0646 - (row[min(class, 4)] >> 2);
+		return min(power,
+			   board - (int)(po[min(sb, 2)][bw] >> 4 * class & 0xf) * 2);
+	return power;
 }
 
 /*
