@@ -8747,6 +8747,21 @@ static const struct b67_chip b67_chips[] = {
 		.lmac		= &b67_lmac_rev65,
 	},
 	{
+		/* The same files, on the RT-AC86U's 2.4 GHz radio */
+		.chip_id	= BCMN_CHIP_ID_BCM43666,
+		.core_rev	= 65,
+		.ucode		= "ucode65",
+		.ucodex		= "ucodex65",
+		.initvals	= "ac33initvals65",
+		.initvalsx	= "ac33initvalsx65",
+		.bsinitvals	= "ac33bsinitvals65",
+		.vasip_prog	= "vasip_pmw65",
+		.vasip_data	= "vasip_dmw65",
+		.chanspec	= { 0x1001, 0x1001 },	/* 1/20 */
+		.ac		= true,
+		.lmac		= &b67_lmac_rev65,
+	},
+	{
 		/* scripts/b67-fwcutter.py's files of the RTV1907's firmware */
 		.chip_id	= BCMN_CHIP_ID_BCM43664,
 		.core_rev	= 65,
