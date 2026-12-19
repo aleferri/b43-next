@@ -703,7 +703,11 @@ static void bcm47xx_fill_sprom_path_r11(struct ssbn_sprom *sprom,
 			       &sprom->pdoffset80ma[i], 0, fallback);
 		nvram_read_u8(prefix, postfix, "pdoffset2g40ma",
 			      &sprom->pdoffset2g40ma[i], 0, fallback);
+	}
 
+	/* Of each of four cores: a BCM4366 has a fourth */
+	for (i = 0; i < ARRAY_SIZE(sprom->rxgains_2g.triso); i++) {
+		snprintf(postfix, sizeof(postfix), "%i", i);
 		for (b = 0; b < ARRAY_SIZE(rxgains); b++) {
 			struct ssbn_sprom_rxgains *rx = rxgains[b].rx;
 
