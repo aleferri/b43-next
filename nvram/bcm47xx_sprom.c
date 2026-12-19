@@ -105,8 +105,8 @@ static bool nvram_read_ ## type ## _array(const char *prefix,		\
 					  const char *name, type *val,	\
 					  int n, bool fallback)		\
 {									\
-	char buf[128], *p = buf, *tok;					\
-	type var[12];							\
+	char buf[160], *p = buf, *tok;					\
+	type var[20];							\
 	int i = 0;							\
 									\
 	if (n > ARRAY_SIZE(var))					\
@@ -672,6 +672,41 @@ static void bcm47xx_fill_sprom_path_r11(struct ssbn_sprom *sprom,
 	sprom->antenna_gain_qdb[1] = ssbn_sprom_antgain_qdb(aga0);
 }
 
+/*
+ * Rev 13's power data of each of four cores: lists of 4 values a 2.4 GHz
+ * width, of 20 (4 a sub-band) a 5 GHz one, and one maxp5gb<sub-band>a<core>
+ * a sub-band, as bcmn_sprom_extract_r13_paths() reads them from a SROM
+ */
+static void bcm47xx_fill_sprom_path_r13(struct ssbn_sprom *sprom,
+					const char *prefix, bool fallback)
+{
+	char postfix[2], name[sizeof("maxp5gb0a")];
+	int i, b;
+
+	for (i = 0; i < ARRAY_SIZE(sprom->core_pwr_info); i++) {
+		struct ssbn_sprom_core_pwr_info *p = &sprom->core_pwr_info[i];
+
+		snprintf(postfix, sizeof(postfix), "%i", i);
+		nvram_read_u8(prefix, postfix, "maxp2ga", &p->maxp2ga, 0,
+			      fallback);
+		nvram_read_u16_array(prefix, postfix, "pa2ga", p->pa2ga, 4,
+				     fallback);
+		nvram_read_u16_array(prefix, postfix, "pa2g40a", p->pa2g40a, 4,
+				     fallback);
+		nvram_read_u16_array(prefix, postfix, "pa5ga", p->pa5ga, 20,
+				     fallback);
+		nvram_read_u16_array(prefix, postfix, "pa5g40a", p->pa5g40a,
+				     20, fallback);
+		nvram_read_u16_array(prefix, postfix, "pa5g80a", p->pa5g80a,
+				     20, fallback);
+		for (b = 0; b < ARRAY_SIZE(p->maxp5ga); b++) {
+			snprintf(name, sizeof(name), "maxp5gb%da", b);
+			nvram_read_u8(prefix, postfix, name, &p->maxp5ga[b], 0,
+				      fallback);
+		}
+	}
+}
+
 static bool bcm47xx_is_valid_mac(u8 *mac)
 {
 	return mac && !(mac[0] == 0x00 && mac[1] == 0x90 && mac[2] == 0x4c);
@@ -779,6 +814,10 @@ void bcm47xx_fill_sprom(struct ssbn_sprom *sprom, const char *prefix,
 		break;
 	case 11:
 		bcm47xx_fill_sprom_path_r11(sprom, prefix, fallback);
+		break;
+	case 13:
+		bcm47xx_fill_sprom_path_r11(sprom, prefix, fallback);
+		bcm47xx_fill_sprom_path_r13(sprom, prefix, fallback);
 		break;
 	}
 

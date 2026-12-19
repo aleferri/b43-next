@@ -52,7 +52,7 @@ static int parse_list(const char *s, uint64_t *out, int max)
 static void check_list(const char *key, const uint64_t *got, int n)
 {
 	const char *raw = nvram_backend_value(key);
-	uint64_t want[16];
+	uint64_t want[20];
 	char detail[160];
 	int i;
 
@@ -61,7 +61,7 @@ static void check_list(const char *key, const uint64_t *got, int n)
 		printf("  SKIP  %s\n", key);
 		return;
 	}
-	if (parse_list(raw, want, 16) != n) {
+	if (parse_list(raw, want, 20) != n) {
 		snprintf(detail, sizeof(detail), "'%s' is not %d values", raw, n);
 		result(key, false, detail);
 		return;
@@ -193,15 +193,28 @@ int main(int argc, char **argv)
 			CHECK(KEY("rxgainerr2ga%d", c), sprom.rxgainerr2ga[c]);
 	}
 
-	for (c = 0; c < 3; c++) {
+	/* Rev 13 has four chains */
+	for (c = 0; c < (sprom.revision == 13 ? 4 : 3); c++) {
 		const struct ssbn_sprom_core_pwr_info *p = &sprom.core_pwr_info[c];
 
 		printf("\n[ Chain %d ]\n", c);
 		CHECK(KEY("maxp2ga%d", c), p->maxp2ga);
-		/* The lists of rev 11 */
-		CHECK_LIST_N(KEY("pa2ga%d", c), p->pa2ga, 3);
-		CHECK_LIST_N(KEY("maxp5ga%d", c), p->maxp5ga, 4);
-		CHECK_LIST_N(KEY("pa5ga%d", c), p->pa5ga, 12);
+		if (sprom.revision == 13) {
+			CHECK_LIST_N(KEY("pa2ga%d", c), p->pa2ga, 4);
+			CHECK_LIST_N(KEY("pa2g40a%d", c), p->pa2g40a, 4);
+			CHECK_LIST_N(KEY("pa5ga%d", c), p->pa5ga, 20);
+			CHECK_LIST_N(KEY("pa5g40a%d", c), p->pa5g40a, 20);
+			CHECK_LIST_N(KEY("pa5g80a%d", c), p->pa5g80a, 20);
+			for (b = 0; b < ARRAY_SIZE(p->maxp5ga); b++)
+				CHECK(KEY("maxp5gb%da%d", b, c), p->maxp5ga[b]);
+			if (c == 3)
+				continue;
+		} else {
+			/* The lists of rev 11 */
+			CHECK_LIST_N(KEY("pa2ga%d", c), p->pa2ga, 3);
+			CHECK_LIST_N(KEY("maxp5ga%d", c), p->maxp5ga, 4);
+			CHECK_LIST_N(KEY("pa5ga%d", c), p->pa5ga, 12);
+		}
 		CHECK(KEY("pdoffset40ma%d", c), sprom.pdoffset40ma[c]);
 		CHECK(KEY("pdoffset80ma%d", c), sprom.pdoffset80ma[c]);
 		for (b = 0; b < ARRAY_SIZE(bands); b++) {
