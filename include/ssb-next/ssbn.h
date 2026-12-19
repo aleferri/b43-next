@@ -294,7 +294,19 @@ struct ssbn_sprom {
 	/* TSSI floor: 0x3ff when the field is not programmed. */
 	u16 tssifloor2g;
 	u16 tssifloor5g[4];
+	/*
+	 * NVRAM swctrlmap4_*_fem3to0: the FEM control lines of each state,
+	 * one nibble a core, by SSBN_SWCTRLMAP4_*. cfg is 0xffff without them.
+	 */
+	u16 swctrlmap4_cfg;
+	u16 swctrlmap4_2g[4];
+	u16 swctrlmap4_5g[4];
 };
+
+#define SSBN_SWCTRLMAP4_TX	0
+#define SSBN_SWCTRLMAP4_RX	1
+#define SSBN_SWCTRLMAP4_RXBYP	2
+#define SSBN_SWCTRLMAP4_MISC	3
 
 /*
  * A SROM rev 11 antenna gain byte, agbg0 or aga0, in quarter dB: whole dB in

@@ -559,6 +559,18 @@ static void bcm47xx_sprom_fill_auto(struct ssbn_sprom *sprom,
 	ENTRY(0x00000700, u8, pre, "noiselvl5gua0", noiselvl5gua[0], 0, fb);
 	ENTRY(0x00000700, u8, pre, "noiselvl5gua1", noiselvl5gua[1], 0, fb);
 	ENTRY(0x00000700, u8, pre, "noiselvl5gua2", noiselvl5gua[2], 0, fb);
+
+	/* Without swctrlmap4_cfg the driver keeps its own FEM control table */
+	sprom->swctrlmap4_cfg = 0xffff;
+	ENTRY(0xfffff800, u16, pre, "swctrlmap4_cfg", swctrlmap4_cfg, 0, fb);
+	ENTRY(0xfffff800, u16, pre, "swctrlmap4_TX2g_fem3to0", swctrlmap4_2g[SSBN_SWCTRLMAP4_TX], 0, fb);
+	ENTRY(0xfffff800, u16, pre, "swctrlmap4_RX2g_fem3to0", swctrlmap4_2g[SSBN_SWCTRLMAP4_RX], 0, fb);
+	ENTRY(0xfffff800, u16, pre, "swctrlmap4_RXByp2g_fem3to0", swctrlmap4_2g[SSBN_SWCTRLMAP4_RXBYP], 0, fb);
+	ENTRY(0xfffff800, u16, pre, "swctrlmap4_misc2g_fem3to0", swctrlmap4_2g[SSBN_SWCTRLMAP4_MISC], 0, fb);
+	ENTRY(0xfffff800, u16, pre, "swctrlmap4_TX5g_fem3to0", swctrlmap4_5g[SSBN_SWCTRLMAP4_TX], 0, fb);
+	ENTRY(0xfffff800, u16, pre, "swctrlmap4_RX5g_fem3to0", swctrlmap4_5g[SSBN_SWCTRLMAP4_RX], 0, fb);
+	ENTRY(0xfffff800, u16, pre, "swctrlmap4_RXByp5g_fem3to0", swctrlmap4_5g[SSBN_SWCTRLMAP4_RXBYP], 0, fb);
+	ENTRY(0xfffff800, u16, pre, "swctrlmap4_misc5g_fem3to0", swctrlmap4_5g[SSBN_SWCTRLMAP4_MISC], 0, fb);
 }
 #undef ENTRY /* It's specific, uses local variable, don't use it (again). */
 

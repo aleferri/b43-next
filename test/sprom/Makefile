@@ -27,7 +27,8 @@ test_nvram: $(NVRAM_OBJS)
 ssbn_sprom_gen.h: $(REPO)/include/ssb-next/ssbn.h
 	awk '/^struct ssbn_sprom(_core_pwr_info|_rxgains)? \{$$/ || \
 	     /^static inline s8 ssbn_sprom_antgain_qdb\(/ { p = 1 } \
-	     p { print } p && /^\}/ { p = 0; print "" }' $< > $@
+	     p { print } p && /^\}/ { p = 0; print "" } \
+	     /^#define SSBN_SWCTRLMAP4_/ { print }' $< > $@
 
 bcm47xx_sprom.o: $(REPO)/nvram/bcm47xx_sprom.c ssbn_sprom_gen.h nvram_shim.h
 	$(CC) $(NVRAM_CFLAGS) -c -o $@ $<

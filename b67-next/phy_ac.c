@@ -635,18 +635,60 @@ static void b67_phy_ac_regs_on_reset(struct b67_wl *wl)
 	b67_phy_rmw(wl, 0x112a, 0x0020, 0x0020);
 }
 
-/* Each core's FEM control table, at its own 0x100 of table 0x0a */
+#define B67_FEM_IDLE	4	/* RX bypass with swctrlmap4_cfg bit 2, else misc */
+
+/*
+ * The state of each of the 16 cells of a band's half of a core's FEM control
+ * table, as the firmware fills it from the NVRAM's swctrlmap4 values: read
+ * from the traces of two boards (AP-344, RT-AC86U), both bands.
+ */
+static const u8 b67_fem_cell_state[16] = {
+	B67_FEM_IDLE, SSBN_SWCTRLMAP4_MISC, SSBN_SWCTRLMAP4_RX, SSBN_SWCTRLMAP4_RXBYP,
+	B67_FEM_IDLE, SSBN_SWCTRLMAP4_MISC, SSBN_SWCTRLMAP4_RX, SSBN_SWCTRLMAP4_RXBYP,
+	B67_FEM_IDLE, SSBN_SWCTRLMAP4_TX, B67_FEM_IDLE, SSBN_SWCTRLMAP4_TX,
+	B67_FEM_IDLE, SSBN_SWCTRLMAP4_TX, B67_FEM_IDLE, SSBN_SWCTRLMAP4_TX,
+};
+
+/* A core's 32 cells: 2.4 GHz first, then 5 GHz */
+static void b67_phy_ac_femctrl_cells(const struct ssbn_sprom *sprom,
+				     unsigned int core, u16 *cells)
+{
+	u8 idle = (sprom->swctrlmap4_cfg & 0x4) ? SSBN_SWCTRLMAP4_RXBYP :
+						   SSBN_SWCTRLMAP4_MISC;
+	unsigned int i;
+
+	for (i = 0; i < 16; i++) {
+		u8 s = b67_fem_cell_state[i] == B67_FEM_IDLE ? idle :
+			b67_fem_cell_state[i];
+
+		/* One nibble a core: an inference, the boards seen have all four equal */
+		cells[i] = (sprom->swctrlmap4_2g[s] >> (4 * core)) & 0xf;
+		cells[16 + i] = (sprom->swctrlmap4_5g[s] >> (4 * core)) & 0xf;
+	}
+}
+
+/*
+ * Each core's FEM control table, at its own 0x100 of table 0x0a: from the
+ * board's NVRAM when it has the swctrlmap4 values, else the table of the
+ * board it was read from
+ */
 static void b67_phy_ac_femctrl_init(struct b67_wl *wl,
 				    const struct b67_phy_ac_tune *t)
 {
-	const u16 *cells = t->is_2g ? b67_actab2g_0a_000 : b67_actab_0a_000;
+	const struct ssbn_sprom *sprom = &wl->core->bus->sprom;
+	const u16 *fixed = t->is_2g ? b67_actab2g_0a_000 : b67_actab_0a_000;
+	bool board = sprom->revision == 13 && sprom->swctrlmap4_cfg != 0xffff;
 	unsigned int core;
+	u16 cells[32];
 	u16 gate;
 
 	gate = b67_phy_ac_tbl_lock(wl);
-	for (core = 0; core < B67_PHY_AC_CORES; core++)
+	for (core = 0; core < B67_PHY_AC_CORES; core++) {
+		if (board)
+			b67_phy_ac_femctrl_cells(sprom, core, cells);
 		b67_actab_write_bulk(wl, B67_ACTAB_FEMCTRL, core * 0x100, 16, 32,
-				     cells);
+				     board ? cells : fixed);
+	}
 	b67_phy_ac_tbl_restore(wl, gate);
 }
 
