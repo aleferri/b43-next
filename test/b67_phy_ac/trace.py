@@ -37,7 +37,9 @@ def decode(lines, out):
         if len(f) < 6:
             continue
         seq, pc, off, op, val = f[0], f[1], f[3], f[4], f[5]
-        off = int(off.split('+')[1], 16)
+        if not off.startswith('d11+'):
+            continue
+        off = int(off[4:], 16)
         rw, w = op[0], int(op[1])
         v = None if val.startswith('-') else int(val, 16)
         pre = f'{seq} {pc} '
