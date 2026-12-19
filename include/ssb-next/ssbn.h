@@ -135,6 +135,7 @@ struct ssbn_sprom {
 	u32 boardflags;
 	u32 boardflags2;
 	u32 boardflags3;
+	u32 boardflags4;	/* NVRAM only: its SROM offset is not known */
 	/* TODO: Switch all drivers to new u32 fields and drop below ones */
 	u16 boardflags_lo;	/* Board flags (bits 0-15) */
 	u16 boardflags_hi;	/* Board flags (bits 16-31) */
@@ -262,6 +263,22 @@ struct ssbn_sprom {
 	u16 pdoffset80ma[3];
 	u8 pdoffset2g40ma[3];	/* 4 bits, signed */
 	u8 pdoffset2g40mvalid;
+	/*
+	 * SROM rev 13's offsets of the estimated TX power, 5 bits signed a
+	 * field: a word a 5 GHz sub-band with cores 0 to 2, and core 3 by
+	 * sub-band in two more words (0 to 2, then 3 and 4)
+	 */
+	u16 pdoffset20in40m5g[5];
+	u16 pdoffset20in80m5g[5];
+	u16 pdoffset40in80m5g[5];
+	u16 pdoffset20in40m5gcore3[2];
+	u16 pdoffset20in80m5gcore3[2];
+	u16 pdoffset40in80m5gcore3[2];
+	/* Cores 0 to 2; core 3: 20-in-40, CCK at 20 MHz, CCK at 40 MHz */
+	u16 pdoffset20in40m2g;
+	u16 pdoffset20in40m2gcore3;
+	u16 pdoffsetcck;	/* CCK at 20 MHz, cores 0 to 2 */
+	u16 pdoffsetcck20m;	/* CCK at 40 MHz, cores 0 to 2 */
 	/* Explicit per-rate-group power offsets of the bonded channels'
 	 * sub-band rows (20-in-40, 20-in-80/160, 40-in-80, duplicate legacy),
 	 * low-rate and high-rate halves, and the MCS 8-9 offsets; nibbles.

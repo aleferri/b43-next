@@ -308,6 +308,7 @@ static void bcm47xx_sprom_fill_auto(struct ssbn_sprom *sprom,
 	ENTRY(0xfffffffe, u32, pre, "boardflags", boardflags, 0, fb);
 	ENTRY(0xfffffff0, u32, pre, "boardflags2", boardflags2, 0, fb);
 	ENTRY(0xfffff800, u32, pre, "boardflags3", boardflags3, 0, fb);
+	ENTRY(0xfffff800, u32, pre, "boardflags4", boardflags4, 0, fb);
 	ENTRY(0x00000002, u16, pre, "boardflags", boardflags_lo, 0, fb);
 	ENTRY(0xfffffffc, u16, pre, "boardtype", board_type, 0, true);
 	ENTRY(0xfffffffe, u16, pre, "boardnum", board_num, 0, fb);
@@ -724,7 +725,7 @@ static void bcm47xx_fill_sprom_path_r11(struct ssbn_sprom *sprom,
 static void bcm47xx_fill_sprom_path_r13(struct ssbn_sprom *sprom,
 					const char *prefix, bool fallback)
 {
-	char postfix[2], name[sizeof("maxp5gb0a")];
+	char postfix[2], name[sizeof("pdoffset20in40m5gb0")];
 	int i, b;
 
 	for (i = 0; i < ARRAY_SIZE(sprom->core_pwr_info); i++) {
@@ -737,10 +738,15 @@ static void bcm47xx_fill_sprom_path_r13(struct ssbn_sprom *sprom,
 				     fallback);
 		nvram_read_u16_array(prefix, postfix, "pa2g40a", p->pa2g40a, 4,
 				     fallback);
-		nvram_read_u16_array(prefix, postfix, "pa5ga", p->pa5ga, 20,
-				     fallback);
-		nvram_read_u16_array(prefix, postfix, "pa5g40a", p->pa5g40a,
-				     20, fallback);
+		/* A 2.4 GHz radio can have 4 here: CCK's coefficients */
+		if (!nvram_read_u16_array(prefix, postfix, "pa5ga", p->pa5ga, 20,
+					  fallback))
+			nvram_read_u16_array(prefix, postfix, "pa5ga", p->pa5ga,
+					     4, fallback);
+		if (!nvram_read_u16_array(prefix, postfix, "pa5g40a",
+					  p->pa5g40a, 20, fallback))
+			nvram_read_u16_array(prefix, postfix, "pa5g40a",
+					     p->pa5g40a, 4, fallback);
 		nvram_read_u16_array(prefix, postfix, "pa5g80a", p->pa5g80a,
 				     20, fallback);
 		for (b = 0; b < ARRAY_SIZE(p->maxp5ga); b++) {
@@ -749,6 +755,38 @@ static void bcm47xx_fill_sprom_path_r13(struct ssbn_sprom *sprom,
 				      fallback);
 		}
 	}
+
+	for (b = 0; b < ARRAY_SIZE(sprom->pdoffset20in40m5g); b++) {
+		snprintf(name, sizeof(name), "pdoffset20in40m5gb%d", b);
+		nvram_read_u16(prefix, NULL, name, &sprom->pdoffset20in40m5g[b],
+			       0, fallback);
+		snprintf(name, sizeof(name), "pdoffset20in80m5gb%d", b);
+		nvram_read_u16(prefix, NULL, name, &sprom->pdoffset20in80m5g[b],
+			       0, fallback);
+		snprintf(name, sizeof(name), "pdoffset40in80m5gb%d", b);
+		nvram_read_u16(prefix, NULL, name, &sprom->pdoffset40in80m5g[b],
+			       0, fallback);
+	}
+	nvram_read_u16(prefix, NULL, "pdoffset20in40m5gcore3",
+		       &sprom->pdoffset20in40m5gcore3[0], 0, fallback);
+	nvram_read_u16(prefix, NULL, "pdoffset20in40m5gcore3_1",
+		       &sprom->pdoffset20in40m5gcore3[1], 0, fallback);
+	nvram_read_u16(prefix, NULL, "pdoffset20in80m5gcore3",
+		       &sprom->pdoffset20in80m5gcore3[0], 0, fallback);
+	nvram_read_u16(prefix, NULL, "pdoffset20in80m5gcore3_1",
+		       &sprom->pdoffset20in80m5gcore3[1], 0, fallback);
+	nvram_read_u16(prefix, NULL, "pdoffset40in80m5gcore3",
+		       &sprom->pdoffset40in80m5gcore3[0], 0, fallback);
+	nvram_read_u16(prefix, NULL, "pdoffset40in80m5gcore3_1",
+		       &sprom->pdoffset40in80m5gcore3[1], 0, fallback);
+	nvram_read_u16(prefix, NULL, "pdoffset20in40m2g",
+		       &sprom->pdoffset20in40m2g, 0, fallback);
+	nvram_read_u16(prefix, NULL, "pdoffset20in40m2gcore3",
+		       &sprom->pdoffset20in40m2gcore3, 0, fallback);
+	nvram_read_u16(prefix, NULL, "pdoffsetcck", &sprom->pdoffsetcck, 0,
+		       fallback);
+	nvram_read_u16(prefix, NULL, "pdoffsetcck20m", &sprom->pdoffsetcck20m,
+		       0, fallback);
 }
 
 static bool bcm47xx_is_valid_mac(u8 *mac)
