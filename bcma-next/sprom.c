@@ -13,10 +13,65 @@
 #include <bcma-next/bcmn_regs.h>
 #include "../nvram/bcm47xx_sprom.h"
 #include <linux/bitfield.h>
+#include <linux/firmware.h>
+#include <linux/of.h>
 #include <linux/pci.h>
 #include <linux/io.h>
 #include <linux/dma-mapping.h>
 #include <linux/slab.h>
+
+/*
+ * The SPROM of a BCM4366c0 on PCI from the NVRAM text that brcmfmac loads
+ * for it: the board's file first, named after the first compatible string
+ * of the device tree's root, then the generic one
+ */
+static int bcmn_sprom_from_file(struct bcmn_bus *bus, struct ssbn_sprom *out)
+{
+	static const char base[] = "brcm/brcmfmac4366c-pcie";
+	const struct firmware *fw = NULL;
+	struct ssbn_sprom *sprom;
+	struct device_node *root;
+	const char *board;
+	char name[96];
+	int err = -ENOENT;
+
+	if (bus->hosttype != BCMN_HOSTTYPE_PCI ||
+	    (bus->chipinfo.id != BCMN_CHIP_ID_BCM43465 &&
+	     bus->chipinfo.id != BCMN_CHIP_ID_BCM43664))
+		return -ENOENT;
+	root = of_find_node_by_path("/");
+	if (root && !of_property_read_string_index(root, "compatible", 0,
+						   &board)) {
+		snprintf(name, sizeof(name), "%s.%s.txt", base, board);
+		strreplace(name + sizeof(base), '/', '-');
+		err = firmware_request_nowarn(&fw, name, bus->dev);
+	}
+	of_node_put(root);
+	if (err) {
+		snprintf(name, sizeof(name), "%s.txt", base);
+		err = firmware_request_nowarn(&fw, name, bus->dev);
+	}
+	/*
+	 * No file: no board data, as before. On the AP-344 the loader returns
+	 * -ENOMEM for a missing file.
+	 */
+	if (err)
+		return -ENOENT;
+	sprom = kzalloc_obj(*sprom);
+	if (!sprom) {
+		release_firmware(fw);
+		return -ENOMEM;
+	}
+	err = bcm47xx_get_sprom_bcma_text(bus, sprom, fw->data, fw->size);
+	if (!err) {
+		*out = *sprom;
+		bcmn_info(bus, "SPROM revision %d from %s\n", out->revision,
+			  name);
+	}
+	kfree(sprom);
+	release_firmware(fw);
+	return err;
+}
 
 static int bcmn_fill_sprom_with_fallback(struct bcmn_bus *bus,
 					 struct ssbn_sprom *out)
@@ -24,11 +79,14 @@ static int bcmn_fill_sprom_with_fallback(struct bcmn_bus *bus,
 	int err;
 
 	err = bcm47xx_get_sprom_bcma(bus, out);
+	if (!err) {
+		bcmn_info(bus, "Using SPROM revision %d provided by platform.\n",
+			  bus->sprom.revision);
+		return 0;
+	}
+	err = bcmn_sprom_from_file(bus, out);
 	if (err)
 		goto fail;
-
-	bcmn_info(bus, "Using SPROM revision %d provided by platform.\n",
-		  bus->sprom.revision);
 	return 0;
 fail:
 	bcmn_warn(bus, "Using fallback SPROM failed (err %d)\n", err);
