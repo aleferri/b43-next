@@ -120,6 +120,7 @@
 #define B43_MMIO_RCMTA_COUNT		0x43C
 #define B43_MMIO_PSM_PHY_HDR		0x492
 #define B43_MMIO_PSM_PC_REG1		0x4D0	/* brcmsmac's psm_pc_reg_1 */
+#define B43_MMIO_PSM_PC_REG3		0x4D4	/* brcmsmac's psm_pc_reg_3 */
 #define B43_MMIO_PSM_CORECTLSTS		0x4F0	/* brcmsmac's psm_corectlsts */
 #define B43_MMIO_RADIO_HWENABLED_LO	0x49A
 #define B43_MMIO_GPIO_CONTROL		0x49C
@@ -382,6 +383,8 @@ enum {
 #define B43_SHM_SH_OFDMBASIC		0x01E0	/* Pointer to OFDM basic rate map */
 #define B43_SHM_SH_CCKDIRECT		0x0200	/* Pointer to CCK direct map */
 #define B43_SHM_SH_CCKBASIC		0x0220	/* Pointer to CCK basic rate map */
+/* Byte offsets in the rate block a direct map points to */
+#define B43_RT_OFDM_PCTL1		18	/* PHY control word 1 (brcmsmac M_RT_OFDM_PCTL1_POS) */
 /* SHM_SHARED microcode soft registers */
 #define B43_SHM_SH_UCODEREV		0x0000	/* Microcode revision */
 #define B43_SHM_SH_UCODEPATCH		0x0002	/* Microcode patchlevel */

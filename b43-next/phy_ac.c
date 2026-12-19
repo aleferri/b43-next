@@ -1156,43 +1156,11 @@ static unsigned int b43_phy_ac_meas_passes(struct b43_wldev *dev)
  */
 #define B43_AC_RT_PLCP		8		/* SIGNAL at +8/+10, duration at +12 */
 #define B43_AC_RT_RATE_PO	14		/* mcsbw*po nibble, << 3 */
-#define B43_AC_RT_OFDM_PCTL1	18		/* M_RT_OFDM_PCTL1_POS */
-
-static const u8 b43_phy_ac_ofdm_rates[8] = {
-	B43_OFDM_RATE_6MB, B43_OFDM_RATE_9MB, B43_OFDM_RATE_12MB,
-	B43_OFDM_RATE_18MB, B43_OFDM_RATE_24MB, B43_OFDM_RATE_36MB,
-	B43_OFDM_RATE_48MB, B43_OFDM_RATE_54MB,
-};
 
 /* The slot of OFDM rate @i in the direct and basic maps. */
 static unsigned int b43_phy_ac_ofdm_slot(unsigned int i)
 {
-	return b43_plcp_get_ratecode_ofdm(b43_phy_ac_ofdm_rates[i]);
-}
-
-/*
- * Read and rewrite OFDM_PCTL1 over the eight OFDM rate blocks.
- *
- * This is brcmsmac's brcms_upd_ofdm_pctl1_table(): it reads
- * entry_ptr + M_RT_OFDM_PCTL1_POS, puts the STF mode bits back and rewrites.
- * On one chain hw_stf_ss_opmode is zero, so the value read goes straight
- * back. The values read are constant (0x44, 0x3c, 0x34, 0x30, 0x2c, 0x2c,
- * 0x28, 0x28 on two D6220 channels and on a BCM4360): microcode defaults.
- *
- * The stock driver runs it twice per attach: in the MAC config block, and
- * after the MHF3 write in channel_setup().
- */
-static void b43_phy_ac_ofdm_pctl1_readback(struct b43_wldev *dev)
-{
-	unsigned int i;
-
-	for (i = 0; i < ARRAY_SIZE(b43_phy_ac_ofdm_rates); i++) {
-		u16 cell = b43_rate_block(dev, b43_phy_ac_ofdm_rates[i]) +
-			   B43_AC_RT_OFDM_PCTL1;
-		u16 cur = b43_shm_read16(dev, B43_SHM_SHARED, cell);
-
-		b43_shm_write16(dev, B43_SHM_SHARED, cell, cur);
-	}
+	return b43_plcp_get_ratecode_ofdm(b43_ofdm_hw_rates[i]);
 }
 
 /*
@@ -1232,7 +1200,7 @@ static void b43_phy_ac_shm_readback_block(struct b43_wldev *dev)
 	b43_shm_write16(dev, B43_SHM_SHARED, B43_SHM_SH_PHYTYPE, dev->phy.type);
 	b43_shm_write16(dev, B43_SHM_SHARED, B43_SHM_SH_PHYVER, dev->phy.rev);
 
-	b43_phy_ac_ofdm_pctl1_readback(dev);
+	b43_ofdm_pctl1_update(dev);
 }
 
 /*
@@ -10913,7 +10881,7 @@ static int b43_phy_ac_op_switch_channel(struct b43_wldev *dev, unsigned int new_
 	b43_phy_ac_afe_gain_regs(dev, !(dev->phy.ac->status_mask &
 				       B43_PHY_AC_STATE_FIRST_BRINGUP));
 	b43_mhf_maskset(dev, 3, (u16)~0x0040, 0x0040);
-	b43_phy_ac_ofdm_pctl1_readback(dev);
+	b43_ofdm_pctl1_update(dev);
 	/*
 	 * No timeout for the firmware's probe response, what b43_chip_init()
 	 * writes. It overrides the 1 that b43_wireless_core_init() writes
