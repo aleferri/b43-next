@@ -75,11 +75,14 @@ aleferri/b43-next-traces#12. With it, `check` also scores its six ups as an
 AP (`UPS_24`) and the calibration after each (`CALS_24`). `EFW24_D` names
 trace D of the same firmware and board: the channels 2 to 10 and the 40 MHz
 centres 5 to 8 that A lacks, and repeats (`UPS_24_D`, `CALS_24_D`). Trace D
-is not public. `make gen24` writes `tables_phy_ac_2g.[ch]` from the ups of
-both (`gen24.py`).
+is not public. `EFW24_E` names trace E: the same firmware as a station, in
+passive scans of 1 to 11; `check` scores its switches (`SWS_24_E`,
+`SCANS_24_E`). Trace E is not public either. `make gen24` writes
+`tables_phy_ac_2g.[ch]` from the ups of A and D (`gen24.py`).
 
 ```sh
-make -C test/b67_phy_ac check EFW24=.../ap-2g.txt.gz EFW24_D=.../D-trace.txt.gz
+make -C test/b67_phy_ac check EFW24=.../ap-2g.txt.gz EFW24_D=.../D-trace.txt.gz \
+	EFW24_E=.../E-trace.txt.gz
 ```
 
 | segment | ops | score |
@@ -88,7 +91,11 @@ make -C test/b67_phy_ac check EFW24=.../ap-2g.txt.gz EFW24_D=.../D-trace.txt.gz
 | ups on the centres 3 to 9 at 40 MHz | 40144-40230 | 95.43% to 96.10% |
 | calibrations at 20 MHz | 29608-30535 | 96.90% to 97.02% |
 | calibrations at 40 MHz | 30342-32073 | 97.03% to 97.19% |
+| switches back to 1 after a scan | 20073-20185 | 94.02% to 94.05% |
+| switches within a scan | 16666-16689 | 92.25% to 92.38% |
 
 The misses are 10.28's own steps and values, which trace C of 10.28 on
 5 GHz has too and which b67 does as 10.10 does: see the Makefile's
-`MIN_24`.
+`MIN_24`. Within a scan the firmware skips the reload of the RX gain
+tables and the AGC's second setting; b67 does the full switch there too
+(`MIN_24_SCAN`).

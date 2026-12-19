@@ -11,7 +11,8 @@
  * 20 MHz, and the ups of traces/efw-sweep and efw-sweep-dfs20). The init on
  * 2.4 GHz, of 1 to 11 at 20 MHz and the centres 3 to 9 at 40, follows the
  * ups of traces A and D of the AP-344's own firmware 10.28.2, where they
- * differ by the band; their rows are in tables_phy_ac_2g.c.
+ * differ by the band; their rows are in tables_phy_ac_2g.c. Its switch at
+ * 20 MHz follows trace E's switch back to channel 1 after a scan.
  *
  * The sequence is the firmware's, op for op, against its captures
  * (test/b67_phy_ac). Its phases are named after b43's AC-PHY rev 1 and the
@@ -2733,11 +2734,12 @@ static void b67_phy_ac_tab30_load(struct b67_wl *wl,
 }
 
 /* What only a switch has at its end: words of the microcode */
-static void b67_phy_ac_switch_shm_words(struct b67_wl *wl)
+static void b67_phy_ac_switch_shm_words(struct b67_wl *wl, bool g)
 {
 	b67_shm_write16(wl, B67_SHM_SHARED, 0x0394, 0x000f);
 	b67_shm_write16(wl, B67_SHM_SHARED, 0x0396, 0x000f);
-	b67_shm_write16(wl, B67_SHM_SHARED, 0x0098, 0x03c5);
+	/* As b67_phy_ac_up_shm() */
+	b67_shm_write16(wl, B67_SHM_SHARED, 0x0098, g ? 0x03c4 : 0x03c5);
 	b67_shm_write16(wl, B67_SHM_SHARED, 0x00a4, 0x0000);
 	b67_shm_write16(wl, B67_SHM_SHARED, 0x00b4, 0x0000);
 	b67_shm_write16(wl, B67_SHM_SHARED, 0x00d6, 0x0000);
@@ -2814,7 +2816,7 @@ static void b67_phy_ac_chanspec_end(struct b67_wl *wl,
 	if (t->sw || t->changed)
 		b67_phy_ac_tab30_load(wl, t);
 	if (t->sw)
-		b67_phy_ac_switch_shm_words(wl);
+		b67_phy_ac_switch_shm_words(wl, t->is_2g);
 	b67_phy_ac_shm_rates(wl);
 	if (!t->sw)
 		b67_phy_ac_up_shm(wl, t->is_2g);
@@ -2930,16 +2932,15 @@ int b67_phy_ac_init_chanspec(struct b67_wl *wl, u16 chanspec)
 }
 
 /*
- * At 20 MHz after an init at 20 MHz, the MAC suspended: the only switches
- * the captures have
+ * At 20 MHz after an init at 20 MHz on the same band, the MAC suspended: the
+ * only switches the captures have
  */
 int b67_phy_ac_switch_chanspec(struct b67_wl *wl, u16 chanspec)
 {
 	B67_REQUIRE_RET(wl, B67_STATE_RUNNING, B67_STATE_MAC_EN, -EIO);
-	/* Trace A of 2.4 GHz has inits only */
 	if (b67_chanspec_bw(chanspec) || !wl->ac.chanspec ||
-	    b67_chanspec_bw(wl->ac.chanspec) || b67_chanspec_2g(chanspec) ||
-	    b67_chanspec_2g(wl->ac.chanspec))
+	    b67_chanspec_bw(wl->ac.chanspec) ||
+	    b67_chanspec_2g(chanspec) != b67_chanspec_2g(wl->ac.chanspec))
 		return -EOPNOTSUPP;
 	return b67_phy_ac_tuned(wl, b67_phy_ac_program(wl, chanspec, true));
 }
