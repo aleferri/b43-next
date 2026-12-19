@@ -878,6 +878,14 @@ int bcmn_sprom_get(struct bcmn_bus *bus)
 	if (!bus->drv_cc.core)
 		return -EOPNOTSUPP;
 
+	/*
+	 * A BCM4366c0 on PCI takes the board's NVRAM file first, as brcmfmac
+	 * does. The RT-AC86U's BCM43666 says it has an SROM, and its read
+	 * through chipcommon aborts the bus (cause not known).
+	 */
+	if (!bcmn_sprom_from_file(bus, &bus->sprom))
+		return 0;
+
 	if (!bcmn_sprom_ext_available(bus)) {
 		bool sprom_onchip;
 
