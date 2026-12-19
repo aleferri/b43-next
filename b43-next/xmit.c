@@ -344,6 +344,15 @@ static bool b43_tx_rate_get(struct b43_wldev *dev,
 		r->ofdm = b43_mcs_ofdm_rate(t->idx % 8);
 	}
 	r->sgi = t->flags & IEEE80211_TX_RC_SHORT_GI;
+	/* The N-PHY sends HT at 40 MHz with the long guard interval, as wl
+	 * does on the BCM43217 (reverbd: MCS15 40 MHz LGI). With the short one
+	 * an A-MPDU of short MPDUs leaves 784.2 too little time per member
+	 * even with the 4 us density floor: a UDP download of 100-byte
+	 * datagrams stalls with PSM watchdogs at 0x0594 (#54).
+	 */
+	if (r->sgi && r->enc == B43_TX_HT && r->bw &&
+	    dev->phy.type == B43_PHYTYPE_N)
+		r->sgi = false;
 	/* One stream as two space-time streams, one per TX core */
 	r->stbc = fh && fh->tx_stbc && r->enc == B43_TX_HT && r->nss == 1 &&
 		  hweight8(dev->txchain) > 1 &&
