@@ -25,11 +25,15 @@
 
 /* OFDM on the four RF cores. The init's 0x0044 makes PHY TX errors */
 #define B67_AC_BEACPHYCTL	0x03c5
+/* On 2.4 GHz CCK, at 1 Mbit/s: the firmware's (trace A) */
+#define B67_AC_BEACPHYCTL_2G	0x03c4
 /*
  * From the start of a frame at 6 Mbit/s to its timestamp, in us, as
- * B67_BTSFOFF_OFDM. The init's 0x183 is that of 1 Mbit/s.
+ * B67_BTSFOFF_OFDM. The init's 0x183 is that of 1 Mbit/s, which the
+ * firmware writes on 2.4 GHz (trace A).
  */
 #define B67_AC_BTSFOFF		0x003a
+#define B67_AC_BTSFOFF_2G	0x0183
 #define B67_AC_HOSTF5_PROBE_REQ	0x8000	/* The microcode keeps them */
 
 /* A template that the microcode does not need, or -1 */
@@ -65,7 +69,9 @@ bool b67_ac_beacon_update(struct b67_wl *wl, struct ieee80211_vif *vif)
 	/* Whole words. It frees the skb when it fails */
 	if (skb_padto(skb, ALIGN(len, sizeof(u32))))
 		return true;
-	put_unaligned_le32(b67_plcp_legacy(len + FCS_LEN, B67_OFDM_RATE_6MB),
+	put_unaligned_le32(b67_plcp_legacy(len + FCS_LEN,
+					   b67_chanspec_2g(wl->chanspec) ?
+					   B67_CCK_RATE_1MB : B67_OFDM_RATE_6MB),
 			   hdr);
 	b67_tpl_write(wl, B67_AC_TPL(tpl), hdr, sizeof(hdr));
 	b67_tpl_write(wl, B67_AC_TPL(tpl) + sizeof(hdr), skb->data, len);
@@ -88,11 +94,14 @@ bool b67_ac_beacon_dtim_next(struct b67_wl *wl)
 /* With a beacon in a template */
 void b67_ac_bss_start(struct b67_wl *wl, const struct ieee80211_bss_conf *conf)
 {
+	const bool g = b67_chanspec_2g(wl->chanspec);
+
 	b67_shm_write16(wl, B67_SHM_SHARED, B67_SHM_SH_DTIMPER,
 			conf->dtim_period);
 	b67_shm_write16(wl, B67_SHM_SHARED, B67_SHM_SH_BEACPHYCTL_AC,
-			B67_AC_BEACPHYCTL);
-	b67_shm_write16(wl, B67_SHM_SHARED, B67_SHM_SH_BTSFOFF, B67_AC_BTSFOFF);
+			g ? B67_AC_BEACPHYCTL_2G : B67_AC_BEACPHYCTL);
+	b67_shm_write16(wl, B67_SHM_SHARED, B67_SHM_SH_BTSFOFF,
+			g ? B67_AC_BTSFOFF_2G : B67_AC_BTSFOFF);
 	/* PHY control word 1: the primary channel, as in the frames */
 	b67_shm_write16(wl, B67_SHM_SHARED, B67_SHM_SH_BEACPWROFF_AC,
 			FIELD_GET(B67_CHANSPEC_SB, wl->chanspec));
