@@ -32,7 +32,39 @@
 #include <linux/err.h>
 #include <linux/etherdevice.h>
 #include <linux/if_ether.h>
+#include <linux/mutex.h>
 #include <ssb-next/ssbn.h>
+
+/*
+ * A board's NVRAM text, lines of name=value, that bcm47xx_get_sprom_bcma_text()
+ * reads instead of the platform's NVRAM
+ */
+static const char *nvram_text;
+static size_t nvram_text_len;
+
+static int nvram_getenv(const char *name, char *val, size_t val_len)
+{
+	const char *p = nvram_text, *end = nvram_text + nvram_text_len;
+	size_t n = strlen(name);
+	const char *eol;
+	int len;
+
+	if (!nvram_text)
+		return bcm47xx_nvram_getenv(name, val, val_len);
+	for (; p < end; p = eol + 1) {
+		eol = memchr(p, '\n', end - p);
+		if (!eol)
+			eol = end;
+		if ((size_t)(eol - p) <= n || memcmp(p, name, n) ||
+		    p[n] != '=')
+			continue;
+		len = eol - p - n - 1;
+		if (p[n + len] == '\r')
+			len--;
+		return snprintf(val, val_len, "%.*s", len, p + n + 1);
+	}
+	return -ENOENT;
+}
 
 static void create_key(const char *prefix, const char *postfix,
 		       const char *name, char *buf, int len)
@@ -55,10 +87,10 @@ static int get_nvram_var(const char *prefix, const char *postfix,
 
 	create_key(prefix, postfix, name, key, sizeof(key));
 
-	err = bcm47xx_nvram_getenv(key, buf, len);
+	err = nvram_getenv(key, buf, len);
 	if (fallback && err == -ENOENT && prefix) {
 		create_key(NULL, postfix, name, key, sizeof(key));
-		err = bcm47xx_nvram_getenv(key, buf, len);
+		err = nvram_getenv(key, buf, len);
 	}
 	return err;
 }
@@ -105,8 +137,8 @@ static bool nvram_read_ ## type ## _array(const char *prefix,		\
 					  const char *name, type *val,	\
 					  int n, bool fallback)		\
 {									\
-	char buf[128], *p = buf, *tok;					\
-	type var[12];							\
+	char buf[160], *p = buf, *tok;					\
+	type var[20];							\
 	int i = 0;							\
 									\
 	if (n > ARRAY_SIZE(var))					\
@@ -672,6 +704,41 @@ static void bcm47xx_fill_sprom_path_r11(struct ssbn_sprom *sprom,
 	sprom->antenna_gain_qdb[1] = ssbn_sprom_antgain_qdb(aga0);
 }
 
+/*
+ * Rev 13's power data of each of four cores: lists of 4 values a 2.4 GHz
+ * width, of 20 (4 a sub-band) a 5 GHz one, and one maxp5gb<sub-band>a<core>
+ * a sub-band, as bcmn_sprom_extract_r13_paths() reads them from a SROM
+ */
+static void bcm47xx_fill_sprom_path_r13(struct ssbn_sprom *sprom,
+					const char *prefix, bool fallback)
+{
+	char postfix[2], name[sizeof("maxp5gb0a")];
+	int i, b;
+
+	for (i = 0; i < ARRAY_SIZE(sprom->core_pwr_info); i++) {
+		struct ssbn_sprom_core_pwr_info *p = &sprom->core_pwr_info[i];
+
+		snprintf(postfix, sizeof(postfix), "%i", i);
+		nvram_read_u8(prefix, postfix, "maxp2ga", &p->maxp2ga, 0,
+			      fallback);
+		nvram_read_u16_array(prefix, postfix, "pa2ga", p->pa2ga, 4,
+				     fallback);
+		nvram_read_u16_array(prefix, postfix, "pa2g40a", p->pa2g40a, 4,
+				     fallback);
+		nvram_read_u16_array(prefix, postfix, "pa5ga", p->pa5ga, 20,
+				     fallback);
+		nvram_read_u16_array(prefix, postfix, "pa5g40a", p->pa5g40a,
+				     20, fallback);
+		nvram_read_u16_array(prefix, postfix, "pa5g80a", p->pa5g80a,
+				     20, fallback);
+		for (b = 0; b < ARRAY_SIZE(p->maxp5ga); b++) {
+			snprintf(name, sizeof(name), "maxp5gb%da", b);
+			nvram_read_u8(prefix, postfix, name, &p->maxp5ga[b], 0,
+				      fallback);
+		}
+	}
+}
+
 static bool bcm47xx_is_valid_mac(u8 *mac)
 {
 	return mac && !(mac[0] == 0x00 && mac[1] == 0x90 && mac[2] == 0x4c);
@@ -780,6 +847,10 @@ void bcm47xx_fill_sprom(struct ssbn_sprom *sprom, const char *prefix,
 	case 11:
 		bcm47xx_fill_sprom_path_r11(sprom, prefix, fallback);
 		break;
+	case 13:
+		bcm47xx_fill_sprom_path_r11(sprom, prefix, fallback);
+		bcm47xx_fill_sprom_path_r13(sprom, prefix, fallback);
+		break;
 	}
 
 	bcm47xx_sprom_fill_auto(sprom, prefix, fallback);
@@ -789,6 +860,8 @@ int bcm47xx_get_sprom_ssb(struct ssbn_bus *bus, struct ssbn_sprom *out)
 {
 	char prefix[10];
 
+	if (!IS_ENABLED(CONFIG_BCM47XX_NVRAM))
+		return -ENOENT;
 	switch (bus->bustype) {
 	case SSBN_BUSTYPE_SSB:
 		bcm47xx_fill_sprom(out, NULL, false);
@@ -829,8 +902,11 @@ static void bcm47xx_sprom_apply_prefix_alias(char *prefix, size_t prefix_size)
 	for (i = 0; i < 3; i++) {
 		if (snprintf(nvram_var, sizeof(nvram_var), "devpath%d", i) <= 0)
 			continue;
-		if (bcm47xx_nvram_getenv(nvram_var, buf, sizeof(buf)) < 0)
+		if (nvram_getenv(nvram_var, buf, sizeof(buf)) < 0)
 			continue;
+		/* brcmfmac's files have pcie/ where routers have pci/ */
+		if (!strncmp(buf, "pcie/", 5))
+			memmove(buf + 3, buf + 4, strlen(buf + 4) + 1);
 		if (!strcmp(buf, prefix) ||
 		    (short_len && strlen(buf) == short_len && !strncmp(buf, prefix, short_len))) {
 			snprintf(prefix, prefix_size, "%d:", i);
@@ -883,6 +959,8 @@ int bcm47xx_sprom_fill_bcma_nvram(struct bcmn_bus *bus, struct ssbn_sprom *out)
 	char *prefix;
 	bool fallback;
 
+	if (!IS_ENABLED(CONFIG_BCM47XX_NVRAM))
+		return -ENOTSUPP;
 	prefix = bcm47xx_sprom_bcma_prefix(bus, buf, sizeof(buf), &fallback);
 	if (IS_ERR(prefix))
 		return PTR_ERR(prefix);
@@ -897,6 +975,8 @@ int bcm47xx_get_sprom_bcma(struct bcmn_bus *bus, struct ssbn_sprom *out)
 	char *prefix;
 	bool fallback;
 
+	if (!IS_ENABLED(CONFIG_BCM47XX_NVRAM))
+		return -ENOENT;
 	prefix = bcm47xx_sprom_bcma_prefix(bus, buf, sizeof(buf), &fallback);
 	if (IS_ERR(prefix)) {
 		pr_warn("Unable to fill SPROM for given bustype.\n");
@@ -912,5 +992,30 @@ int bcm47xx_get_sprom_bcma(struct bcmn_bus *bus, struct ssbn_sprom *out)
 	bcm47xx_fill_sprom(out, prefix, fallback);
 
 	return 0;
+}
+
+static DEFINE_MUTEX(nvram_text_lock);
+
+int bcm47xx_get_sprom_bcma_text(struct bcmn_bus *bus, struct ssbn_sprom *out,
+				const char *text, size_t len)
+{
+	char buf[10];
+	char *prefix;
+	bool fallback;
+	int err = -ENOENT;
+
+	mutex_lock(&nvram_text_lock);
+	nvram_text = text;
+	nvram_text_len = len;
+	prefix = bcm47xx_sprom_bcma_prefix(bus, buf, sizeof(buf), &fallback);
+	if (!IS_ERR_OR_NULL(prefix)) {
+		memset(out, 0, sizeof(*out));
+		bcm47xx_fill_sprom(out, prefix, fallback);
+		if (out->revision)
+			err = 0;
+	}
+	nvram_text = NULL;
+	mutex_unlock(&nvram_text_lock);
+	return err;
 }
 #endif /* CONFIG_B43_NEXT_BCMA */

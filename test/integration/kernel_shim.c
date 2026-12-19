@@ -601,6 +601,12 @@ int request_firmware_nowait(void *mod, int uevent, const char *name,
 
 void release_firmware(const void *fw) { }
 
+/* bcma-next's NVRAM file for a chip without SROM data: none in the suite */
+int firmware_request_nowarn(const void **fw, const char *name, void *dev)
+{
+	return -2;	/* -ENOENT */
+}
+
 /* --- interrupts, skb, rng, rfkill: none of this emits ops ------------- */
 
 /*

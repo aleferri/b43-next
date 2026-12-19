@@ -86,7 +86,8 @@ def main():
     if len(words) != 590 or words[-1] & 0xff != 13:
         sys.exit(f"{sys.argv[2]}: not a 590-word rev 13 image")
 
-    nv = []
+    # The revision is the low byte of the last word, not a variable
+    nv = ["sromrev=13"]
     for nm, r in variables(recs, "G"):
         v = value(words, 0, r)
         if v is not None:

@@ -9,7 +9,8 @@ struct bcmn_bus;
 struct ssbn_bus;
 struct ssbn_sprom;
 
-#if IS_ENABLED(CONFIG_BCM47XX_NVRAM)
+/* Without the platform's NVRAM, bcma builds have this file for the text one */
+#if IS_ENABLED(CONFIG_BCM47XX_NVRAM) || defined(CONFIG_B43_NEXT_BCMA)
 /* The SPROM of the board's variables under prefix */
 void bcm47xx_fill_sprom(struct ssbn_sprom *sprom, const char *prefix,
 			bool fallback);
@@ -24,6 +25,13 @@ int bcm47xx_get_sprom_bcma(struct bcmn_bus *bus, struct ssbn_sprom *out);
  * for.
  */
 int bcm47xx_sprom_fill_bcma_nvram(struct bcmn_bus *bus, struct ssbn_sprom *out);
+
+/*
+ * The SPROM from a board's NVRAM text (brcmfmac's file): the variables of
+ * the bus's device, -ENOENT if it has none
+ */
+int bcm47xx_get_sprom_bcma_text(struct bcmn_bus *bus, struct ssbn_sprom *out,
+				const char *text, size_t len);
 #else
 static inline int bcm47xx_get_sprom_ssb(struct ssbn_bus *bus,
 					struct ssbn_sprom *out)
@@ -41,6 +49,13 @@ static inline int bcm47xx_sprom_fill_bcma_nvram(struct bcmn_bus *bus,
 						struct ssbn_sprom *out)
 {
 	return -ENOTSUPP;
+}
+
+static inline int bcm47xx_get_sprom_bcma_text(struct bcmn_bus *bus,
+					      struct ssbn_sprom *out,
+					      const char *text, size_t len)
+{
+	return -ENOENT;
 }
 #endif
 
