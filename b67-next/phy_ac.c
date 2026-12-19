@@ -2947,7 +2947,8 @@ int b67_phy_ac_switch_chanspec(struct b67_wl *wl, u16 chanspec)
 
 /*
  * The highest power of one RF core by the board's data, in 0.25 dBm, 0 without
- * it: the least of the cores, 1.5 dB less as b43 has it on the AC-PHY.
+ * it: the least of the cores, 1.5 dB less as b43 has it on the AC-PHY. On 2.4
+ * GHz that of maxp2ga (inference: as on 5 GHz).
  */
 static int b67_phy_ac_board_power(struct b67_wl *wl, u16 chanspec)
 {
@@ -2955,13 +2956,18 @@ static int b67_phy_ac_board_power(struct b67_wl *wl, u16 chanspec)
 	const struct ssbn_sprom_core_pwr_info *board;
 	unsigned int core;
 	int power = 0;
+	int maxp;
 
 	for (core = 0; core < B67_PHY_AC_CORES; core++) {
 		board = b67_phy_ac_board(wl, core);
-		if (!board || board->maxp5ga[sb] <= 6)
+		if (!board)
 			return 0;
-		if (!power || board->maxp5ga[sb] - 6 < power)
-			power = board->maxp5ga[sb] - 6;
+		maxp = b67_chanspec_2g(chanspec) ? board->maxp2ga :
+						   board->maxp5ga[sb];
+		if (maxp <= 6)
+			return 0;
+		if (!power || maxp - 6 < power)
+			power = maxp - 6;
 	}
 	return power;
 }
@@ -3000,6 +3006,25 @@ static int b67_phy_ac_class_power(struct b67_wl *wl, unsigned int bw,
 }
 
 /*
+ * On 2.4 GHz, that of the rates of @class at 20 or 40 MHz by the board's
+ * data, as b67_phy_ac_class_power(), at most B67_PHY_AC_TPC_TARGET_MAX_2G
+ */
+static int b67_phy_ac_class_power_2g(struct b67_wl *wl, unsigned int bw,
+				     unsigned int class)
+{
+	const int board = b67_phy_ac_board_power(wl, wl->ac.chanspec);
+	const struct ssbn_sprom *sprom = &wl->core->bus->sprom;
+	const u32 po[B67_PHY_AC_BWS] = {
+		sprom->mcsbw202gpo, sprom->mcsbw402gpo, 0,
+	};
+
+	if (!board)
+		return B67_PHY_AC_TPC_TARGET_MAX_2G;
+	return min(B67_PHY_AC_TPC_TARGET_MAX_2G,
+		   board - (int)(po[bw] >> 4 * class & 0xf) * 2);
+}
+
+/*
  * The TX power, @dbm of all RF cores together, 6 dB over each one's. A rate
  * gets @dbm or the power of its class, whichever is lower, as an offset under
  * the target, which is the highest one. As the firmware, which writes the
@@ -3027,13 +3052,14 @@ void b67_phy_ac_set_power(struct b67_wl *wl, int dbm)
 	for (bw = 0; bw < B67_PHY_AC_BWS; bw++) {
 		for (i = 0; i < B67_PHY_AC_CLASSES; i++) {
 			/*
-			 * 2.4 GHz has no row of the board's power. Over 8 dBm
-			 * a core the firmware turns cores off (shm 0x0394 in
-			 * trace D), which b67 does not do
+			 * Over 8 dBm a core the firmware turns cores off on
+			 * 2.4 GHz (shm 0x0394 in trace D), which b67 does not
+			 * do
 			 */
 			if (wl->ac.band_2g)
-				power[bw][i] = min(max,
-						   B67_PHY_AC_TPC_TARGET_MAX_2G);
+				power[bw][i] =
+					clamp(b67_phy_ac_class_power_2g(wl, bw, i),
+					      B67_PHY_AC_TPC_TARGET_MIN, max);
 			else
 				power[bw][i] =
 					clamp(b67_phy_ac_class_power(wl, bw, i),
