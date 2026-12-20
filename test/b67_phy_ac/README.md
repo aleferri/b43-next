@@ -160,6 +160,8 @@ independent of the fit:
   RT-AC86U, gave the firmware's values on the AP-344's 2.4 and 5 GHz
   traces with the AP-344's NVRAM file, when they were made (their
   commits).
+- The bands from the board's devid: against a boot for each devid from
+  0x4300 to 0x43ff.
 
 Replay defaults that change the result: the harness answers each
 register's reads in their order. So b67 stops in R8's calibrations at a
