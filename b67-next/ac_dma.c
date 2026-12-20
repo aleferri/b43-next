@@ -122,6 +122,7 @@
 #define B67_AC_TXP0_VHT		0x0003
 #define B67_AC_TXP0_NOT_SOUNDING	0x0004
 #define B67_AC_TXP0_BFM		0x0008	/* Beamformed, as b43's AC cores */
+#define B67_AC_TXP0_SHORT_PRE	0x0010	/* CCK's short preamble, as b43's */
 #define B67_AC_TXP0_CORES	0x03C0
 #define B67_AC_TXP0_BW		GENMASK(15, 14)	/* 0 20 MHz, 1 40, 2 80 */
 /* Word 2 of a VHT rate; of an HT one the MCS */
@@ -461,12 +462,14 @@ static const u8 b67_ac_rate_bws[B67_PHY_AC_BWS] = {
  * (B67_SHM_SH_BEACPHYCTL_AC on 2.4 GHz, trace A); no power offset.
  */
 static void b67_ac_rate_legacy(struct b67_wl *wl, struct b67_ac_rate_block *r,
-			       unsigned int idx, unsigned int len)
+			       const struct ieee80211_tx_rate *rate,
+			       unsigned int len)
 {
 	static const u16 cck[] = {
 		B67_CCK_RATE_1MB, B67_CCK_RATE_2MB, B67_CCK_RATE_5MB,
 		B67_CCK_RATE_11MB,
 	};
+	unsigned int idx = rate->idx;
 	const bool g = b67_chanspec_2g(wl->chanspec);
 	const u16 r500k = wl->hw->wiphy->bands[g ? NL80211_BAND_2GHZ :
 					       NL80211_BAND_5GHZ]->bitrates[idx].bitrate / 5;
@@ -474,6 +477,8 @@ static void b67_ac_rate_legacy(struct b67_wl *wl, struct b67_ac_rate_block *r,
 	r->tx_rate = cpu_to_le16(r500k);
 	if (g && idx < ARRAY_SIZE(cck)) {
 		put_unaligned_le32(b67_plcp_legacy(len, cck[idx]), r->plcp);
+		if (rate->flags & IEEE80211_TX_RC_USE_SHORT_PREAMBLE)
+			r->phy_ctl[0] = cpu_to_le16(B67_AC_TXP0_SHORT_PRE);
 		return;
 	}
 	if (g)
@@ -628,7 +633,7 @@ static void b67_ac_txh_rates(struct b67_wl *wl, struct b67_ac_txh *h,
 		else if (rates[i].flags & IEEE80211_TX_RC_MCS)
 			b67_ac_rate_ht(wl, r, &rates[i], ldpc, len);
 		else
-			b67_ac_rate_legacy(wl, r, rates[i].idx, len);
+			b67_ac_rate_legacy(wl, r, &rates[i], len);
 		if (i && !b67_ac_rate_fits(r, len)) {
 			memset(r, 0, sizeof(*r));
 			break;

@@ -39,6 +39,7 @@
 #define B67_AC_IRQ_PHY_TXERR	0x00000800	/* As b43's */
 #define B67_AC_BEACON_MS	10	/* Until a template is free */
 #define B67_AC_POWER_MAX	17	/* dBm, not tested above */
+#define B67_AC_POWER_MAX_2G	14	/* B67_PHY_AC_TPC_TARGET_MAX_2G */
 #define B67_AC_RNG		0x65a	/* Where rev 130 has B67_MMIO_RNG */
 /* The firmware's. With 0 the microcode drops half of the frames as too old */
 #define B67_AC_AGING_THRSH	800
@@ -92,13 +93,12 @@ static struct ieee80211_rate b67_ac_rates[] = {
 	{ .bitrate = 480 }, { .bitrate = 540 },
 };
 
-/*
- * CCK's 1, 2, 5.5 and 11 Mbit/s, then those of b67_ac_rates[]. No short
- * preamble: its bit in the TX header is not known.
- */
+/* CCK's 1, 2, 5.5 and 11 Mbit/s, then those of b67_ac_rates[] */
 static struct ieee80211_rate b67_ac_rates_2g[] = {
-	{ .bitrate = 10 }, { .bitrate = 20 }, { .bitrate = 55 },
-	{ .bitrate = 110 },
+	{ .bitrate = 10 },
+	{ .bitrate = 20, .flags = IEEE80211_RATE_SHORT_PREAMBLE },
+	{ .bitrate = 55, .flags = IEEE80211_RATE_SHORT_PREAMBLE },
+	{ .bitrate = 110, .flags = IEEE80211_RATE_SHORT_PREAMBLE },
 	{ .bitrate = 60 }, { .bitrate = 90 }, { .bitrate = 120 },
 	{ .bitrate = 180 }, { .bitrate = 240 }, { .bitrate = 360 },
 	{ .bitrate = 480 }, { .bitrate = 540 },
@@ -108,7 +108,7 @@ static struct ieee80211_rate b67_ac_rates_2g[] = {
 static ushort modparam_ac_chanspec[2];
 module_param_array_named(ac_chanspec, modparam_ac_chanspec, ushort, NULL,
 			 0444);
-MODULE_PARM_DESC(ac_chanspec, "BCM4366c0: the first chanspec of each bus, and with it its band: 0x1001, 0x1006 or 0x100b for 2.4 GHz (default 0xd024, 36/20)");
+MODULE_PARM_DESC(ac_chanspec, "BCM4366c0: the first chanspec of each bus, and with it its band: 0x1001 to 0x100b for 2.4 GHz (default 0xd024, 36/20)");
 
 static bool modparam_ac_txbf = true;
 module_param_named(ac_txbf, modparam_ac_txbf, bool, 0444);
@@ -887,9 +887,8 @@ static u32 b67_ac_chan_flags(unsigned int chan)
 }
 
 /*
- * Channels 1 to 11 of 2.4 GHz. The PHY has rows of 1, 6 and 11, and at 40
- * MHz of 1+, 6- and 11-: b67_ac_config_chan() refuses the others, which are
- * here for their second channels. cfg80211 sets the HT40 flags of 2.4 GHz.
+ * Channels 1 to 11 of 2.4 GHz, at 20 and 40 MHz: the PHY has rows of all.
+ * cfg80211 sets the HT40 flags of 2.4 GHz.
  */
 static int b67_ac_band_2g(struct b67_wl *wl)
 {
@@ -905,7 +904,7 @@ static int b67_ac_band_2g(struct b67_wl *wl)
 		ch[i].center_freq = ieee80211_channel_to_frequency(i + 1,
 							NL80211_BAND_2GHZ);
 		ch[i].hw_value = 0x1000 | (i + 1);
-		ch[i].max_power = B67_AC_POWER_MAX;
+		ch[i].max_power = B67_AC_POWER_MAX_2G;
 	}
 	band->band = NL80211_BAND_2GHZ;
 	band->channels = ch;

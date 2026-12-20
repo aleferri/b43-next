@@ -3,15 +3,17 @@
 """
 The 2.4 GHz values of b67-next/tables_phy_ac_2g.[ch], from the ups of the
 AP-344's own firmware (10.28.2, ucode 1128.17924) on 2.4 GHz: trace A of
-efw-monitor-dbg, decoded by trace.py.
+efw-monitor-dbg, decoded by trace.py, and trace D of the channels that A lacks.
 
-    gen24.py OPS REPO CHANSPEC:LO:HI ...
+    gen24.py OPS REPO CHANSPEC:LO:HI ... [OPS CHANSPEC:LO:HI ...]
 
-Each CHANSPEC:LO:HI is an up as an AP, from its chanspec's shared memory
-write to the MAC's enable (the Makefile's UPS_24). Each item of SPEC below
-names what the driver writes and where the up writes it: the cells of a
-table write, or the value of a register's write, the Nth of its kind in
-the up. A table must be the same in every up, or the generation fails. A
+Each CHANSPEC:LO:HI is an up as an AP of the OPS before it, from its
+chanspec's shared memory write to the MAC's enable (the Makefile's UPS_24
+and UPS_24_D). Each item of SPEC below names what the driver writes and
+where the up writes it: the cells of a table write, or the value of a
+register's write, the Nth of its kind in the up. A table must be the same
+in every up of the first OPS, or the generation fails: a few bits of six
+tables differ from one boot of the firmware to the next (traces A and D). A
 register is a field of the bandwidth's row or of the chanspec's: where the
 ups of one row differ, the value is measured, and the row gets the value
 most of them have. Values that the driver computes from the centre
@@ -246,6 +248,17 @@ def take(item, runs, regs, bw):
 
 # ---------------------------------------------------------------- output
 
+def scan(ops, cs, lo, hi):
+    """The SPEC items of the up of CS from LO to HI"""
+    runs, regs = writes(segment(ops, lo, hi))
+    for (kind, addr), fn in DERIVED.items():
+        for k, a, v in regs:
+            if k == kind and a == addr and v != fn(cs):
+                sys.exit(f'{cs:#06x}: {kind} {addr:#x} = {v:#x}, '
+                         f'not {fn(cs):#x}')
+    return {key(it): take(it, runs, regs, (cs >> 11 & 7) - 2) for it in SPEC}
+
+
 def c_array(name, width, cells):
     ctype = 'u32' if width == 32 else 'u16'
     per = 4 if width == 32 else 8
@@ -259,26 +272,25 @@ def c_array(name, width, cells):
 
 
 def main():
-    ops_path, repo = sys.argv[1], sys.argv[2]
-    ups = []
-    for a in sys.argv[3:]:
+    repo = sys.argv[2]
+    caps = []
+    for a in sys.argv[1:2] + sys.argv[3:]:
+        if ':' not in a:
+            caps.append((a, []))
+            continue
         cs, lo, hi = (int(x, 16) for x in a.split(':'))
-        ups.append((cs, lo, hi))
-    ops = [l.split() for l in open(ops_path) if not l.startswith('MARK')]
-    got = []
-    for cs, lo, hi in ups:
-        runs, regs = writes(segment(ops, lo, hi))
-        for (kind, addr), fn in DERIVED.items():
-            for k, a, v in regs:
-                if k == kind and a == addr and v != fn(cs):
-                    sys.exit(f'{cs:#06x}: {kind} {addr:#x} = {v:#x}, '
-                             f'not {fn(cs):#x}')
-        got.append({key(it): take(it, runs, regs, (cs >> 11 & 7) - 2)
-                    for it in SPEC})
+        caps[-1][1].append((cs, lo, hi))
+    ups, got, first = [], [], len(caps[0][1])
+    for path, cups in caps:
+        ops = [l.split() for l in open(path) if not l.startswith('MARK')]
+        for cs, lo, hi in cups:
+            ups.append((cs, lo, hi))
+            got.append(scan(ops, cs, lo, hi))
+
 
     c, h = [], []
     for it in SPEC:
-        vals = {g[key(it)] for g in got}
+        vals = {g[key(it)] for g in got[:first]}
         if it[0] in ('bw', 'row'):
             continue
         if it[0] in ('tab', 'cells'):
