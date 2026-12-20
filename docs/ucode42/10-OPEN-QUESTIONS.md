@@ -43,9 +43,10 @@
 
 ## Time
 
-- **PSM clock and cycles per instruction.** Research for a thesis puts it
-  between 80 and 200 MHz; the model assumes one instruction per cycle. The
-  captures are not enough to narrow it (`11`).
+- **Cycles per instruction.** The PSM of corerev 42 runs at 160 MHz, and
+  `add`, `addc`, a `mov` to shared memory and `jmp` take one cycle each
+  ([`../psm-clock.md`](../psm-clock.md)). The model assumes the same of every
+  instruction; shared memory reads, SPR accesses and `mul` are not measured.
 - **A TBTT already past.** When 0x18C is written with an instant already
   gone, the model moves the TBTT to the next multiple of the interval; what
   the hardware does is not checked.

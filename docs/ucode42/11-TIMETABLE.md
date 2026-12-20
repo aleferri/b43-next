@@ -96,8 +96,10 @@ family as in the 0x3A0 one (`07`, MAC suspend).
   `PSM_RUN`, that is a PSM between about 240 and 400 MHz. But between two
   TSF reads the same tracer takes up to about 45 µs per access: the real
   cost of the three accesses is not known and the bound is loose.
-- The model therefore uses the 80–200 MHz estimate of research for a
-  thesis, as a parameter (`--psm-mhz`), with one instruction per cycle.
+- **The `psmclk` probe measures 160 MHz** on corerev 42, at one instruction
+  per cycle ([`../psm-clock.md`](../psm-clock.md)). The model takes the clock
+  as a parameter (`--psm-mhz`); the tables here at 80 and 200 MHz predate the
+  measurement.
 
 ## A beacon at every TBTT
 
