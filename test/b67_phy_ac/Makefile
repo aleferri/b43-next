@@ -10,6 +10,7 @@
 #   make check     every segment of SEGMENTS, scored; fails under MIN
 #   make gen       tables_phy_ac.[ch] and radio_20693.[ch]'s rows from the
 #                  captures, through trace-tools' efw-sites (TRACE_TOOLS)
+#   make gen24     tables_phy_ac_2g.[ch] from the 2.4 GHz capture (EFW24)
 #   make b67-phy-ac
 
 include ../paths.mk
@@ -42,6 +43,7 @@ KFLAGS += $(if $(shell grep -s '^CONFIG_FUNCTION_TRACER=y' $(AUTOCONF)),-DCC_USI
 UFLAGS := -O2 -g -Wall -Werror -std=gnu11
 
 DRIVER := phy_common.c phy_ac.c phy_ac_cal.c radio_20693.c tables_phy_ac.c \
+	  tables_phy_ac_2g.c \
 	  qmath.c fw.c lmac.c
 OBJS := $(addprefix $(B)/,$(DRIVER:.c=.o)) $(B)/bus.o $(B)/kshim.o \
         $(B)/user.o
@@ -143,6 +145,27 @@ SEGMENTS := up-36:init:d024:d024:$(CAPTURE):18426:258ed \
 # Every capture a segment reads, decoded
 OPS := $(sort $(foreach s,$(SEGMENTS),$(B)/$(word 5,$(subst :, ,$(s))).ops))
 
+# 2.4 GHz: the ups as an AP of trace A, the AP-344's own firmware 10.28.2
+# (ucode 1128.17924) on its 2.4 GHz radio, efw-monitor-dbg, of the file
+# EFW24 names; without it, not run. Each is a chanspec, the one before, and
+# the first and last seq, from the chanspec's write to the MAC's enable.
+EFW24 ?=
+UPS_24 := 1001:1001:265a3:32da0 1006:1001:b2601:bed5f 100b:1006:ebdee:f8556 \
+	  1803:100b:12856d:134d22 1904:1803:1637f4:16ffa4 \
+	  1909:1904:19cdda:1a9586
+# Its misses are 10.28's own steps and values, which trace C of 10.28 on 5
+# GHz has too and b67 does as 10.10 does (the clock forced around each RF
+# sequence, 0x1688, the 0x1140 block, 0x01b0, 0x01ce, 0x0313, the RF
+# sequence's words, the layout of tables 0x10 and 0x11, the microcode's
+# counters and words at 0x0082, 0x03f2 and in the PSM-X)
+MIN_24 := 95.5
+# The calibration after each up: the chanspec, the first and last seq, from
+# the MAC's suspend to its enable. Its misses are 10.28's own steps around
+# each RF sequence, as above
+CALS_24 := 1001:34780:411f1 1006:c0742:ccdbb 100b:f9f39:1067b8 \
+	   1803:136760:1433fb 1904:1719ea:17e8af 1909:1aafcd:1b7c6a
+MIN_24_CAL := 96.5
+
 # The least score of a segment, in percent of the capture's ops: an ap's
 # misses are the values an AP that runs has measured, a switch's and a
 # cal's those the firmware derives from its own estimates
@@ -154,8 +177,8 @@ MIN_cal := 99.9
 # memory (lmac.c), 121 ops
 MIN_macup := 95.0
 
-.PHONY: check-guard check gen clean
-check: b67-phy-ac $(OPS) check-guard
+.PHONY: check-guard check-24 check gen gen24 clean
+check: b67-phy-ac $(OPS) check-guard $(if $(EFW24),check-24)
 	@fail=0; for s in $(SEGMENTS); do \
 	    set -- $$(echo $$s | tr : ' '); \
 	    ops=$(B)/$$5.ops; \
@@ -175,6 +198,38 @@ check: b67-phy-ac $(OPS) check-guard
 			*) echo $(MIN_switch);; esac) \
 		|| fail=1; \
 	done; exit $$fail
+
+check-24: b67-phy-ac $(B)/efw24.ops
+	@fail=0; for s in $(UPS_24); do \
+	    set -- $$(echo $$s | tr : ' '); \
+	    python3 trace.py oracle $(B)/efw24.ops $$3 $$4 $(B)/24-$$1.oracle && \
+	    python3 trace.py cut $(B)/efw24.ops $$3 $$4 $(B)/24-$$1.want && \
+	    { ./b67-phy-ac $(B)/24-$$1.oracle init \
+		$$1 $$2 > $(B)/24-$$1.raw || true; } && \
+	    python3 trace.py ops $(B)/24-$$1.raw $(B)/24-$$1.ops && \
+	    python3 trace.py cut $(B)/24-$$1.ops 0 ffffffff $(B)/24-$$1.got && \
+	    printf '%-10s ' up24-$$1 && \
+	    python3 trace.py score $(B)/24-$$1.want $(B)/24-$$1.got \
+		--min $(MIN_24) || fail=1; \
+	done; \
+	for s in $(CALS_24); do \
+	    set -- $$(echo $$s | tr : ' '); \
+	    python3 trace.py oracle $(B)/efw24.ops $$2 $$3 $(B)/cal24-$$1.oracle && \
+	    python3 trace.py cut $(B)/efw24.ops $$2 $$3 $(B)/cal24-$$1.want && \
+	    { ./b67-phy-ac $(B)/cal24-$$1.oracle cal \
+		$$1 $$1 > $(B)/cal24-$$1.raw || true; } && \
+	    python3 trace.py ops $(B)/cal24-$$1.raw $(B)/cal24-$$1.ops && \
+	    python3 trace.py cut $(B)/cal24-$$1.ops 0 ffffffff $(B)/cal24-$$1.got && \
+	    printf '%-10s ' cal24-$$1 && \
+	    python3 trace.py score $(B)/cal24-$$1.want $(B)/cal24-$$1.got \
+		--min $(MIN_24_CAL) || fail=1; \
+	done; exit $$fail
+
+gen24: $(B)/efw24.ops
+	python3 gen24.py $< $(REPO) $(foreach u,$(UPS_24),$(word 1,$(subst :, ,$(u))):$(word 3,$(subst :, ,$(u))):$(word 4,$(subst :, ,$(u))))
+
+$(B)/efw24.ops: $(EFW24) | $(B)
+	python3 trace.py ops $< $@
 
 # The state guards (phy_ac.h): a call in the wrong state touches nothing
 check-guard: b67-phy-ac

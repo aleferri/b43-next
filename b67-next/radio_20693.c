@@ -14,6 +14,7 @@
 #include "b67.h"
 #include "phy_ac.h"
 #include "radio_20693.h"
+#include "tables_phy_ac_2g.h"
 
 /*
  * The radio's defaults, written after its reset: those of each RF core,
@@ -1033,32 +1034,37 @@ void b67_radio_20693_cals(struct b67_wl *wl)
 	b67_radio_clear(wl, 0x803, 0x0200);
 }
 
-/* 2 / 15 of the centre frequency, 16.16 */
-static u32 b67_radio_20693_pll_ratio(unsigned int freq)
+/* 2 / 15 of the centre frequency, 16.16; 3 / 10 on 2.4 GHz */
+static u32 b67_radio_20693_pll_ratio(unsigned int freq, bool g)
 {
+	if (g)
+		return (freq * 3 << 16) / 10;
 	return (freq * 2 << 16) / 15;
 }
 
 /*
  * The PLL's and the LO's values of the channel at @freq MHz: its ratio and
  * its frequency, the others of its row, which are not known to come from a
- * formula of the frequency. The VCO is calibrated after it.
+ * formula of the frequency; on 2.4 GHz those of @g, else NULL. The VCO is
+ * calibrated after it.
  */
 void b67_radio_20693_pll_tune(struct b67_wl *wl,
 			      const struct b67_radio_20693_chan *rc,
-			      unsigned int freq)
+			      const struct b67_ac_chan_2g *g, unsigned int freq)
 {
-	u32 ratio = b67_radio_20693_pll_ratio(freq);
+	u32 ratio = b67_radio_20693_pll_ratio(freq, g);
 
 	static const u16 list1[][2] = {
 		{ 0x805, 0x1525 }, { 0x960, 0x0050 }, { 0x951, 0x0190 },
-		{ 0x952, 0x0014 }, { 0x955, 0x3078 }, { 0x956, 0x0000 },
+		{ 0x952, 0x0014 },
 	};
 	static const u16 list2[][2] = {
 		{ 0x95f, 0x0000 }, { 0x95d, 0x0000 }, { 0x950, 0x0000 },
-		{ 0x966, 0x01b3 }, { 0x968, 0x0c86 }, { 0x967, 0x0000 },
-		{ 0x963, 0x0000 }, { 0x964, 0x0000 }, { 0x965, 0x0000 },
-		{ 0x824, 0x001f },
+		{ 0x966, 0x01b3 },
+	};
+	static const u16 list2b[][2] = {
+		{ 0x967, 0x0000 }, { 0x963, 0x0000 }, { 0x964, 0x0000 },
+		{ 0x965, 0x0000 }, { 0x824, 0x001f },
 	};
 	static const u16 list3[][2] = {
 		{ 0x823, 0x1d00 }, { 0x822, 0x0038 }, { 0x821, 0x0005 },
@@ -1075,39 +1081,73 @@ void b67_radio_20693_pll_tune(struct b67_wl *wl,
 	};
 
 	b67_radio_write_list(wl, 0, list1, ARRAY_SIZE(list1));
-	b67_radio_write(wl, 0x962, rc->radio_962);
+	b67_radio_write(wl, 0x955, g ? g->radio_955 : 0x3078);
+	b67_radio_write(wl, 0x956, g ? g->radio_956 : 0x0000);
+	b67_radio_write(wl, 0x962, g ? g->radio_962 : rc->radio_962);
 	b67_radio_write(wl, 0x94f, 0x5ec1);
-	b67_radio_write(wl, 0x95a, rc->radio_95a);
-	b67_radio_write(wl, 0x95b, rc->radio_95b);
-	b67_radio_write(wl, 0x958, 0x03ce);
-	b67_radio_write(wl, 0x959, 0x0032);
+	b67_radio_write(wl, 0x95a, g ? g->radio_95a : rc->radio_95a);
+	b67_radio_write(wl, 0x95b, g ? g->radio_95b : rc->radio_95b);
+	b67_radio_write(wl, 0x958, g ? g->radio_958 : 0x03ce);
+	b67_radio_write(wl, 0x959, g ? g->radio_959 : 0x0032);
 	b67_radio_write(wl, 0x961, 0x0028);
 	b67_radio_write(wl, 0x954, 0x0000);
-	b67_radio_write(wl, 0x957, rc->radio_957);
+	b67_radio_write(wl, 0x957, g ? g->radio_957 : rc->radio_957);
 	b67_radio_write_list(wl, 0, list2, ARRAY_SIZE(list2));
-	b67_radio_write(wl, 0x81f, rc->radio_81f);
+	b67_radio_write(wl, 0x968, g ? g->radio_968 : 0x0c86);
+	b67_radio_write_list(wl, 0, list2b, ARRAY_SIZE(list2b));
+	b67_radio_write(wl, 0x81f, g ? g->radio_81f : rc->radio_81f);
 	b67_radio_write(wl, B67_RADIO_20693_PLL_INT, ratio >> 16);
 	b67_radio_write(wl, B67_RADIO_20693_PLL_FRAC, ratio & 0xffff);
 	b67_radio_write_list(wl, 0, list3, ARRAY_SIZE(list3));
-	b67_radio_write(wl, 0x818, rc->radio_818);
-	b67_radio_write(wl, 0x813, rc->radio_813);
-	b67_radio_write(wl, 0x814, rc->radio_814);
+	b67_radio_write(wl, 0x818, g ? g->radio_818 : rc->radio_818);
+	b67_radio_write(wl, 0x813, g ? g->radio_813 : rc->radio_813);
+	b67_radio_write(wl, 0x814, g ? g->radio_814 : rc->radio_814);
 	b67_radio_write(wl, 0x80d, 0xe068);
 	b67_radio_write(wl, B67_RADIO_20693_FREQ, freq);
-	b67_radio_write(wl, 0x892, 0x0000);
+	b67_radio_write(wl, 0x892, g ? g->radio_892 : 0x0000);
 	b67_radio_write(wl, 0x89d, 0x3474);
-	b67_radio_write(wl, 0x893, 0x0700);
-	b67_radio_write(wl, 0x8a1, rc->radio_8a1);
-	b67_radio_write(wl, 0x8a2, rc->radio_8a2);
-	b67_radio_write(wl, 0x8a3, rc->radio_8a3);
-	b67_radio_write(wl, 0x8a4, rc->radio_8a4);
-	b67_radio_write_list(wl, 0, list4, ARRAY_SIZE(list4));
-	b67_radio_write(wl, 0xcb1, rc->radio_cb1);
-	b67_radio_write(wl, 0xcbb, 0x0250);
-	b67_radio_write(wl, 0xc52, rc->radio_c52);
-	b67_radio_write(wl, 0xc61, 0x8ccb);
-	b67_radio_rmw(wl, 0x890, 0x0002, 0x0000);
-	b67_radio_rmw(wl, 0x891, 0x0002, 0x0000);
+	b67_radio_write(wl, 0x893, g ? g->radio_893 : 0x0700);
+	b67_radio_write(wl, 0x8a1, g ? g->radio_8a1 : rc->radio_8a1);
+	b67_radio_write(wl, 0x8a2, g ? g->radio_8a2 : rc->radio_8a2);
+	b67_radio_write(wl, 0x8a3, g ? g->radio_8a3 : rc->radio_8a3);
+	b67_radio_write(wl, 0x8a4, g ? g->radio_8a4 : rc->radio_8a4);
+	if (g) {
+		b67_radio_write(wl, 0xcc1, g->radio_cc1);
+		b67_radio_write(wl, 0xcca, g->radio_cca);
+		b67_radio_write(wl, 0xc44, g->radio_c44);
+		b67_radio_write(wl, 0xc47, g->radio_c47);
+		b67_radio_write(wl, 0xc4d, g->radio_c4d);
+	} else {
+		b67_radio_write_list(wl, 0, list4, ARRAY_SIZE(list4));
+	}
+	b67_radio_write(wl, 0xcb1, g ? g->radio_cb1 : rc->radio_cb1);
+	b67_radio_write(wl, 0xcbb, g ? g->radio_cbb : 0x0250);
+	b67_radio_write(wl, 0xc52, g ? g->radio_c52 : rc->radio_c52);
+	b67_radio_write(wl, 0xc61, g ? g->radio_c61 : 0x8ccb);
+	/* 2.4 GHz clears bits of them here, where 5 GHz rewrites them below */
+	if (g) {
+		b67_radio_rmw(wl, 0x89c, 0x0004, 0x0000);
+		b67_radio_rmw(wl, 0x8a1, 0x0004, 0x0000);
+		b67_radio_rewrite(wl, 0x89c);
+		b67_radio_rewrite(wl, 0x8a2);
+		b67_radio_rewrite(wl, 0x8a2);
+		b67_radio_rmw(wl, 0x8a1, 0x0002, 0x0000);
+		b67_radio_rmw(wl, 0x8a2, 0x0004, 0x0000);
+		b67_radio_rmw(wl, 0x8a3, 0x0002, 0x0000);
+		b67_radio_rmw(wl, 0x8a4, 0x0002, 0x0000);
+		b67_radio_rmw(wl, 0x8a3, 0x0001, 0x0000);
+		b67_radio_rewrite(wl, 0x8a3);
+		b67_radio_rmw(wl, 0x8a4, 0x0001, 0x0000);
+		b67_radio_rewrite(wl, 0x8a4);
+		b67_radio_rmw(wl, 0x8a7, 0x8000, 0x0000);
+		b67_radio_rmw(wl, 0x8a9, 0x8000, 0x0000);
+		b67_radio_rmw(wl, 0x8ab, 0x8000, 0x0000);
+		b67_radio_rmw(wl, 0x8ad, 0x8000, 0x0000);
+		b67_radio_rewrite(wl, 0x89c);
+		b67_radio_rewrite(wl, 0x89c);
+	}
+	b67_radio_rmw(wl, 0x890, 0x0002, g ? 0x0002 : 0x0000);
+	b67_radio_rmw(wl, 0x891, 0x0002, g ? 0x0002 : 0x0000);
 	b67_radio_rewrite(wl, 0x891);
 	b67_radio_rewrite(wl, 0x89c);
 	b67_radio_rewrite(wl, 0x89c);
@@ -1115,15 +1155,18 @@ void b67_radio_20693_pll_tune(struct b67_wl *wl,
 	b67_radio_rewrite(wl, 0x89e);
 	b67_radio_rmw(wl, 0x896, 0x0018, 0x0000);
 	b67_radio_rmw(wl, 0x896, 0x0004, 0x0000);
-	b67_radio_rewrite_list(wl, 0, regs_89c, ARRAY_SIZE(regs_89c));
+	if (!g)
+		b67_radio_rewrite_list(wl, 0, regs_89c, ARRAY_SIZE(regs_89c));
 	b67_radio_rmw(wl, 0xe08, 0x0080, 0x0080);
 	b67_radio_rmw(wl, 0xe2c, 0x0020, 0x0020);
 	b67_radio_rmw(wl, 0xe2c, 0x000b, 0x0008);
 	b67_radio_rmw(wl, 0xe2d, 0x000b, 0x0008);
 	b67_radio_rewrite(wl, 0xc2f);
-	b67_radio_rmw(wl, 0xe08, 0x0080, rc->radio_e08);
+	b67_radio_rmw(wl, 0xe08, 0x0080, g ? g->radio_e08 : rc->radio_e08);
 	b67_radio_rmw(wl, 0xe09, 0x0100, 0x0100);
-	b67_radio_rmw(wl, 0xe04, 0x0160, rc->radio_e04);
+	b67_radio_rmw(wl, 0xe04, 0x0160, g ? g->radio_e04 : rc->radio_e04);
+	if (g)
+		b67_radio_rmw(wl, 0xe06, 0x000f, 0x0003);
 }
 
 /*
@@ -1188,6 +1231,7 @@ static const struct b67_radio_20693_lpf_rc b67_radio_20693_lpf_rcs[] = {
 
 static void b67_radio_20693_lpf_20_40(struct b67_wl *wl,
 				      const struct b67_radio_20693_bw *bw,
+				      const struct b67_ac_bw_2g *g,
 				      unsigned int mhz, u16 co)
 {
 	const struct b67_radio_20693_lpf_rc *rc =
@@ -1203,16 +1247,25 @@ static void b67_radio_20693_lpf_20_40(struct b67_wl *wl,
 	b67_radio_rewrite(wl, 0x0e8 + co);
 	b67_radio_rewrite(wl, 0x0e8 + co);
 	b67_radio_rmw(wl, 0x0e1 + co, 0x02b7, bw->radio_0e1);
-	b67_radio_rmw(wl, 0x0e2 + co, 0x007f, rc->r0e2);
-	b67_radio_rmw(wl, 0x0e2 + co, 0x1f80, rc->r0e2_2);
-	b67_radio_rmw(wl, 0x0e3 + co, 0x0033, rc->r0e3);
-	b67_radio_rmw(wl, 0x0ec + co, 0x001f, bw->radio_0ec);
-	b67_radio_rmw(wl, 0x0ec + co, 0x0e80, bw->radio_0ec_2);
-	b67_radio_rmw(wl, 0x0ed + co, 0x001f, bw->radio_0ed);
+	b67_radio_rmw(wl, 0x0e2 + co, 0x007f, g ? g->radio_0e2 : rc->r0e2);
+	b67_radio_rmw(wl, 0x0e2 + co, 0x1f80, g ? g->radio_0e2_2 : rc->r0e2_2);
+	b67_radio_rmw(wl, 0x0e3 + co, 0x0033, g ? g->radio_0e3 : rc->r0e3);
+	b67_radio_rmw(wl, 0x0ec + co, 0x001f, g ? g->radio_0ec : bw->radio_0ec);
+	/* 2.4 GHz changes more bits of three of them */
+	if (g)
+		b67_radio_rmw(wl, 0x0ec + co, 0x0f80, g->radio_0ec_2);
+	else
+		b67_radio_rmw(wl, 0x0ec + co, 0x0e80, bw->radio_0ec_2);
+	b67_radio_rmw(wl, 0x0ed + co, 0x001f, g ? g->radio_0ed : bw->radio_0ed);
 	b67_radio_rmw(wl, 0x0ed + co, 0x0180, 0x0100);
 	b67_radio_rmw(wl, 0x0e4 + co, 0x0fc0, bw->radio_0e4);
-	b67_radio_rmw(wl, 0x0e7 + co, 0x01ac, rc->r0e7);
-	b67_radio_rmw(wl, 0x0e3 + co, 0x1b00, 0x0b00);
+	if (g) {
+		b67_radio_rmw(wl, 0x0e7 + co, 0x01ec, g->radio_0e7);
+		b67_radio_rmw(wl, 0x0e3 + co, 0x1f00, g->radio_0e3_2);
+	} else {
+		b67_radio_rmw(wl, 0x0e7 + co, 0x01ac, rc->r0e7);
+		b67_radio_rmw(wl, 0x0e3 + co, 0x1b00, 0x0b00);
+	}
 	b67_radio_rmw(wl, 0x0ef + co, 0x0002, bw->radio_0ef);
 	b67_radio_rmw(wl, 0x0ef + co, 0x0060, bw->radio_0ef_2);
 }
@@ -1252,7 +1305,8 @@ static void b67_radio_20693_lpf_80(struct b67_wl *wl, u16 co)
  * of 80 MHz are other registers than those of 20 and 40
  */
 void b67_radio_20693_lpf(struct b67_wl *wl,
-			 const struct b67_radio_20693_bw *rbw, unsigned int mhz)
+			 const struct b67_radio_20693_bw *rbw,
+			 const struct b67_ac_bw_2g *g, unsigned int mhz)
 {
 	static const u16 regs_0e0[] = { 0x0e0, 0x0e0, 0x0eb };
 	u16 co;
@@ -1264,7 +1318,7 @@ void b67_radio_20693_lpf(struct b67_wl *wl,
 		if (mhz == 80)
 			b67_radio_20693_lpf_80(wl, co);
 		else
-			b67_radio_20693_lpf_20_40(wl, rbw, mhz, co);
+			b67_radio_20693_lpf_20_40(wl, rbw, g, mhz, co);
 		b67_radio_write_run(wl, 0x0fb + co, rbw->radio_0fb, 82);
 	}
 }
