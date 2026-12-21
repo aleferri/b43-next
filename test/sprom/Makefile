@@ -37,11 +37,11 @@ test_nvram.o: test_nvram.c ssbn_sprom_gen.h nvram_shim.h nvram_backend.h
 
 nvram_backend.o: nvram_backend.c nvram_backend.h data_load.h
 
-# The raw path: the rev 11 extractor of bcma-next/sprom.c as it is in the
-# tree, with the SPOFF/SPEX macros and the rxgains helper it uses.
-extract_r11_gen.c: $(REPO)/bcma-next/sprom.c
+# The raw path: rev 11 and 12 extractors from bcma-next/sprom.c,
+# with their SPOFF/SPEX macros and shared rxgains helper.
+extract_r11_gen.c extract_r12_gen.c: extract_%_gen.c: $(REPO)/bcma-next/sprom.c Makefile
 	awk '/^#define SPOFF\(/ { p = 1 } /^static s8 sprom_extract_antgain\(/ { p = 0 } \
-	     /^static void bcmn_sprom_(unpack_rxgains|extract_r11)\(/ { p = 2 } \
+	     /^static void bcmn_sprom_(unpack_rxgains|extract_$*)\(/ { p = 2 } \
 	     p { print } p == 2 && /^\}/ { p = 0; print "" }' $< > $@
 
 %.o: %.c
@@ -109,7 +109,16 @@ check-nvram: test_nvram
 	./test_nvram vectors/sromrev9-rxgainerr.nvram
 	./test_nvram vectors/sromrev9-rxgainerr-word.nvram
 
+check-r12: test_r12
+	./test_r12
+
+.PHONY: check-r12
+test_r12: test_r12.c extract_r12_gen.c ssbn_sprom_gen.h kernel_shim.h \
+          ssbn_sprom.h $(REPO)/include/ssb-next/ssbn_regs.h
+	$(CC) $(CFLAGS) -o $@ $< $(LDFLAGS)
+
 clean:
-	rm -f $(OBJS) $(NVRAM_OBJS) ssbn_sprom_gen.h extract_r11_gen.c test test_nvram \
+	rm -f test_r12 extract_r12_gen.c \
+	      $(OBJS) $(NVRAM_OBJS) ssbn_sprom_gen.h extract_r11_gen.c test test_nvram \
 	      extract_r8.o decode_r8.o extract_r8_gen.c decode_r8 \
 	      decode_r9.o decode_r9 decode_r10.o decode_r10

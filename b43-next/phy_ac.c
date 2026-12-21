@@ -90,6 +90,16 @@ static void b43_phy_ac_radar_work(struct work_struct *work);
 
 /* Basic PHY ops */
 
+/*
+ * BCM43602: b43_phy_versioning() lets rev 18 through so that the
+ * microcode loads. Nothing here is written for it yet, so the ops that
+ * write PHY or radio registers stop on it.
+ */
+static bool b43_phy_ac_rev_supported(struct b43_wldev *dev)
+{
+	return dev->phy.rev <= 1;
+}
+
 static int b43_phy_ac_op_allocate(struct b43_wldev *dev)
 {
 	struct b43_phy_ac *phy_ac;
@@ -6552,6 +6562,13 @@ static int b43_phy_ac_op_init(struct b43_wldev *dev)
 		return -EOPNOTSUPP;
 	}
 
+	/* BCM43602: no PHY init for rev 18 yet; stop before any PHY write */
+	if (!b43_phy_ac_rev_supported(dev)) {
+		b43err(dev->wl, "AC-PHY rev %u: PHY init not implemented\n",
+		       dev->phy.rev);
+		return -EOPNOTSUPP;
+	}
+
 	if (dev->dev->chip_id != 0x4352 && dev->dev->chip_id != 0x4360) {
 		b43err(dev->wl,
 		       "AC-PHY: chip 0x%04x not in the implemented acphychipid dispatch {0x4352,0x4360}\n",
@@ -6872,6 +6889,9 @@ static void b43_phy_ac_op_switch_analog(struct b43_wldev *dev, bool on)
 	bool attach = on && !dev->phy.ac->attach_preamble_done;
 
 	B43_AC_FN();
+	/* BCM43602: no analog or preamble writes on rev 18 */
+	if (!b43_phy_ac_rev_supported(dev))
+		return;
 	b43_phy_ac_switch_analog_once(dev, on, attach);
 
 	if (attach) {
@@ -6891,6 +6911,9 @@ static void b43_phy_ac_op_switch_analog(struct b43_wldev *dev, bool on)
 static void b43_phy_ac_op_software_rfkill(struct b43_wldev *dev, bool blocked)
 {
 	B43_AC_FN();
+	/* BCM43602: no radio writes on rev 18 */
+	if (!b43_phy_ac_rev_supported(dev))
+		return;
 	if (dev->dev->chip_id != 0x4352 && dev->dev->chip_id != 0x4360) {
 		b43err(dev->wl,	"AC-PHY: chip 0x%04x not in the implemented {0x4352,0x4360}\n",
 			dev->dev->chip_id);

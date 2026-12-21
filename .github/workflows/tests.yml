@@ -33,7 +33,7 @@ jobs:
       - run: make -j4 -C test/unit trace check
       - name: sprom
         run: |
-          make -j4 -C test/sprom check-bcm4360usb test_nvram
+          make -j4 -C test/sprom check-bcm4360usb check-r12 test_nvram
           test/sprom/test_nvram test/sprom/vectors/bcm4360usb.nvram
           test/sprom/test_nvram test/sprom/vectors/sromrev9-rxgainerr.nvram
           test/sprom/test_nvram test/sprom/vectors/sromrev9-rxgainerr-word.nvram
