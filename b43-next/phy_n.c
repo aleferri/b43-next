@@ -155,12 +155,15 @@ bool b43_nphy_2057_rev14_epa(struct b43_wldev *dev)
 	       !dev->phy.n->ipa2g_on;
 }
 
+static bool b43_nphy_2057_rev9(struct b43_wldev *dev)
+{
+	return dev->phy.rev >= 7 && dev->phy.radio_rev == 9;
+}
+
 /* Radio 2057 rev 9 in the 2.4 GHz band */
 static bool b43_nphy_2057_rev9_2g(struct b43_wldev *dev)
 {
-	struct b43_phy *phy = &dev->phy;
-
-	return phy->rev >= 7 && phy->radio_rev == 9 &&
+	return b43_nphy_2057_rev9(dev) &&
 		b43_current_band(dev->wl) == NL80211_BAND_2GHZ;
 }
 
@@ -4266,10 +4269,20 @@ static void b43_nphy_tx_power_fix(struct b43_wldev *dev)
 }
 
 /*
- * The internal TSSI path. Also used on the BCM43217 with an external PA,
- * for the TX gain pre-calibration, with TSSIG at 0x11 as wl 7.14.164.18.
+ * The TSSI gain of radio 2057 the power loop runs with: TSSIG at 2.4 GHz,
+ * TSSIA at 5. With 1 at 2.4 GHz, the loop of rev 9 settles about 2 dB lower.
  */
-static void b43_nphy_internal_tssi_setup(struct b43_wldev *dev)
+static u8 b43_nphy_2057_tssi_gain(struct b43_wldev *dev)
+{
+	bool is_2g = b43_current_band(dev->wl) == NL80211_BAND_2GHZ;
+
+	if (b43_nphy_2057_rev9(dev))
+		return is_2g ? 0x2 : 0x21;
+	return is_2g && dev->phy.rev == 7 ? 0x31 : 0x1;
+}
+
+/* The internal TSSI path; rev7_gain is the TSSI gain on radio 2057 */
+static void b43_nphy_internal_tssi_setup(struct b43_wldev *dev, u8 rev7_gain)
 {
 	struct b43_phy *phy = &dev->phy;
 
@@ -4284,28 +4297,13 @@ static void b43_nphy_internal_tssi_setup(struct b43_wldev *dev)
 			if (b43_current_band(dev->wl) == NL80211_BAND_2GHZ) {
 				b43_radio_write(dev, r + 0x5, 0x5);
 				b43_radio_write(dev, r + 0x9, 0xE);
-				if (phy->rev != 5)
-					b43_radio_write(dev, r + 0xA, 0);
-				/*
-				 * TSSI gain. With 1, the power loop of radio
-				 * 2057 rev 9 settles about 2 dB lower.
-				 */
-				if (b43_nphy_2057_rev14_epa(dev))
-					b43_radio_write(dev, r + 0xB, 0x11);
-				else if (b43_nphy_2057_rev9_2g(dev))
-					b43_radio_write(dev, r + 0xB, 2);
-				else if (phy->rev != 7)
-					b43_radio_write(dev, r + 0xB, 1);
-				else
-					b43_radio_write(dev, r + 0xB, 0x31);
+				b43_radio_write(dev, r + 0xA, 0);
+				b43_radio_write(dev, r + 0xB, rev7_gain);
 			} else {
 				b43_radio_write(dev, r + 0x5, 0x9);
 				b43_radio_write(dev, r + 0x9, 0xC);
 				b43_radio_write(dev, r + 0xB, 0x0);
-				if (phy->rev != 5)
-					b43_radio_write(dev, r + 0xA, 1);
-				else
-					b43_radio_write(dev, r + 0xA, 0x31);
+				b43_radio_write(dev, r + 0xA, rev7_gain);
 			}
 			b43_radio_write(dev, r + 0x6, 0);
 			b43_radio_write(dev, r + 0x7, 0);
@@ -4375,7 +4373,8 @@ static void b43_nphy_tx_power_ctl_idle_tssi(struct b43_wldev *dev)
 
 	b43_cal_begin(dev, B43_CAL_IDLE_TSSI);
 	if (b43_nphy_ipa(dev))
-		b43_nphy_internal_tssi_setup(dev);
+		b43_nphy_internal_tssi_setup(dev,
+					     b43_nphy_2057_tssi_gain(dev));
 
 	if (phy->rev >= 19)
 		b43_nphy_rf_ctl_override_rev19(dev, 0x1000, 0, 3, false, 0);
@@ -5382,29 +5381,136 @@ static bool b43_nphy_precal_2057_rev14_epa(struct b43_wldev *dev)
 	       b43_current_band(dev->wl) == NL80211_BAND_2GHZ;
 }
 
-#define B43_NPHY_PRECAL_GAIN(pad)	(0x1000 | ((pad) << 3) | 0x2)
-#define B43_NPHY_PRECAL_TSSI		20
 #define B43_NPHY_PRECAL_SAMPS		10
+#define B43_NPHY_PRECAL_TSSI_GAIN	0x11
+#define B43_NPHY_PRECAL_PAD		0x00F8
+#define B43_NPHY_PRECAL_PGA		0x0F00
 
 /*
- * The TX gain pre-calibration of radio 2057 rev 14 with an external PA at
- * 2.4 GHz, as wl 7.14.164.18 runs it on the BCM43217 before its TX I/Q-LO
- * calibration (traced on the ASUS RT-AC56U, b43-next-traces
- * bcm43217-rev0/rt-ac56u; docs/n-retrace-todo.md). After an idle TSSI read,
- * each core plays a tone of amplitude 250 with only its baseband
- * multiplier on and the TX gain forced to PAD 24, then to PAD 19 if the
- * TSSI over idle was at least 20 and to PAD 31 if it was less, and keeps
- * the PAD whose TSSI over idle is closer to 20. Returns that gain, with
- * txgm 1, pga 0 and ipa 2 as wl forces them.
+ * A sweep of the TX gain pre-calibration: the gain word with the swept field
+ * at 0, the field, its steps, the step it starts from, the TSSI over idle it
+ * aims at and what table 8 holds meanwhile at 0x0b/0x1b and 0x0f/0x1f.
  */
-static u16 b43_nphy_precal_txgain_2057_rev14_epa(struct b43_wldev *dev)
+struct b43_nphy_precal {
+	u16 gain;
+	u16 field;
+	const u8 *steps;
+	u8 num_steps;
+	u8 first;
+	s8 target;
+	u16 tbl8[2];
+};
+
+static const u8 b43_nphy_precal_pads[] = { 6, 8, 10, 12, 15, 19, 24, 31 };
+static const u8 b43_nphy_precal_pgas[] = { 6, 7, 8, 9, 10, 11, 12, 13, 14 };
+
+static const struct b43_nphy_precal b43_nphy_precal_rev14_epa = {
+	.gain		= 0x1002,
+	.field		= B43_NPHY_PRECAL_PAD,
+	.steps		= b43_nphy_precal_pads,
+	.num_steps	= ARRAY_SIZE(b43_nphy_precal_pads),
+	.first		= 6,
+	.target		= 20,
+	.tbl8		= { 0x019e, 0x0005 },
+};
+
+static const struct b43_nphy_precal b43_nphy_precal_rev9_2g = {
+	.gain		= 0x6007,
+	.field		= B43_NPHY_PRECAL_PAD,
+	.steps		= b43_nphy_precal_pads,
+	.num_steps	= ARRAY_SIZE(b43_nphy_precal_pads),
+	.first		= 4,
+	.target		= 21,
+	.tbl8		= { 0x007c, 0x0001 },
+};
+
+static const struct b43_nphy_precal b43_nphy_precal_rev9_5g = {
+	.gain		= 0x707f,
+	.field		= B43_NPHY_PRECAL_PGA,
+	.steps		= b43_nphy_precal_pgas,
+	.num_steps	= ARRAY_SIZE(b43_nphy_precal_pgas),
+	.first		= 4,
+	.target		= 15,
+	.tbl8		= { 0x0070, 0x0004 },
+};
+
+static u16 b43_nphy_precal_gain(const struct b43_nphy_precal *cal, u8 step)
+{
+	return cal->gain | cal->steps[step] << (ffs(cal->field) - 1);
+}
+
+/* One round: a core's TSSI over idle at a gain, its baseband multiplier only */
+static int b43_nphy_precal_round(struct b43_wldev *dev,
+				 const struct b43_nphy_precal *cal, u8 core,
+				 u8 step, s32 idle, u16 m0m1)
+{
+	u32 freq = b43_is_40mhz(dev) ? 5000 : 2500;
+	u16 mult = core ? m0m1 & 0x00ff : m0m1 & 0xff00;
+	s32 rssi[4];
+	s32 sum;
+
+	b43_nphy_tx_tone(dev, freq, 250, false, false, false);
+	b43_ntab_write(dev, B43_NTAB16(15, 87), mult);
+	b43_ntab_write(dev, B43_NTAB16(15, 95), mult);
+	b43_nphy_rf_ctl_override_rev7(dev, 0x1000,
+				      b43_nphy_precal_gain(cal, step), 3,
+				      false, 0);
+	udelay(50);
+	b43_nphy_poll_rssi(dev, N_RSSI_TSSI_2G, rssi, B43_NPHY_PRECAL_SAMPS);
+	b43_cal_report(dev, N_CAL_TXGAIN_SUMS, core, cal->steps[step], rssi[0],
+		       rssi[1], rssi[2], rssi[3], B43_NPHY_PRECAL_SAMPS);
+	dev->phy.n->bb_mult_save = 0;
+	b43_nphy_stop_playback(dev);
+
+	sum = rssi[core ? 2 : 0];
+	b43_cal_report(dev, N_CAL_TXGAIN_DELTA, core, cal->steps[step],
+		       sum - B43_NPHY_PRECAL_SAMPS * idle);
+	return sum / B43_NPHY_PRECAL_SAMPS - idle;
+}
+
+/*
+ * Walk a core's gain towards the target until the TSSI reaches or crosses it,
+ * and return the closer of the last two steps, the last one if they tie, or
+ * the end of the steps if it never does.
+ */
+static u8 b43_nphy_precal_core(struct b43_wldev *dev,
+			       const struct b43_nphy_precal *cal, u8 core,
+			       s32 idle, u16 m0m1)
+{
+	int dist, prev, step = cal->first;
+	int dir;
+
+	dist = b43_nphy_precal_round(dev, cal, core, step, idle, m0m1) -
+	       cal->target;
+	dir = dist >= 0 ? -1 : 1;
+	do {
+		step += dir;
+		if (step < 0 || step >= cal->num_steps)
+			return step - dir;
+		prev = dist;
+		dist = b43_nphy_precal_round(dev, cal, core, step, idle,
+					     m0m1) - cal->target;
+	} while (dist * dir < 0);
+
+	return abs(prev) < abs(dist) ? step - dir : step;
+}
+
+/*
+ * The TX gain pre-calibration of radio 2057 revs 9 and 14, as wl runs it
+ * before its TX I/Q-LO calibration (docs/n-retrace-todo.md). After an idle
+ * TSSI read, each core plays a tone of amplitude 250 at a forced TX gain and
+ * looks for the gain with the TSSI over idle closest to the target.
+ */
+static void b43_nphy_precal_txgain(struct b43_wldev *dev,
+				   const struct b43_nphy_precal *cal,
+				   u16 gain[2])
 {
 	struct b43_phy_n *nphy = dev->phy.n;
-	u32 freq = b43_is_40mhz(dev) ? 5000 : 2500;
 	s32 rssi[4];
-	s32 idle[2], delta[2], best = 0;
-	u16 m0m1 = 0x4040, mult, tbl8[4], bbcfg, rad[2][4], afe_over[2];
-	u8 pad[2], tried, core, step, pick = 24;
+	s32 idle[2];
+	u16 m0m1 = 0x4040, tbl8[4], bbcfg, rad[2][4], afe_over[2];
+	u16 papd_en[2] = { };
+	u8 core, step;
 	u32 tmp;
 
 	b43_cal_begin(dev, B43_CAL_TXGAIN);
@@ -5429,14 +5535,6 @@ static u16 b43_nphy_precal_txgain_2057_rev14_epa(struct b43_wldev *dev)
 				     ARRAY_SIZE(state));
 	}
 
-	/* The power indices the calibration restores at its end */
-	nphy->cal_orig_pwr_idx[0] =
-		FIELD_GET(B43_NPHY_TXPCTL_STAT_BIDX,
-			  b43_phy_read(dev, B43_NPHY_C1_TXPCTL_STAT));
-	nphy->cal_orig_pwr_idx[1] =
-		FIELD_GET(B43_NPHY_TXPCTL_STAT_BIDX,
-			  b43_phy_read(dev, B43_NPHY_C2_TXPCTL_STAT));
-
 	b43_phy_mask(dev, B43_NPHY_TXPCTL_CMD,
 		     (u16)~(B43_NPHY_TXPCTL_CMD_COEFF |
 			    B43_NPHY_TXPCTL_CMD_HWPCTLEN |
@@ -5444,7 +5542,7 @@ static u16 b43_nphy_precal_txgain_2057_rev14_epa(struct b43_wldev *dev)
 
 	/*
 	 * wl's setup of the TSSI path for the pre-calibration, restored at
-	 * its end: table 8 at 0x0b/0x1b (0x019e) and 0x0f/0x1f (0x0005),
+	 * its end: table 8 at 0x0b/0x1b and 0x0f/0x1f, the PAPD off,
 	 * BBCFG cleared, and the internal TSSI path, with TSSI_VCM,
 	 * TX_SSI_MUX, TSSIG and TSSIA saved first.
 	 */
@@ -5452,6 +5550,12 @@ static u16 b43_nphy_precal_txgain_2057_rev14_epa(struct b43_wldev *dev)
 	afe_over[1] = b43_phy_read(dev, B43_NPHY_AFECTL_OVER);
 	b43_phy_set(dev, B43_NPHY_AFECTL_OVER1, 0x0100);
 	b43_phy_set(dev, B43_NPHY_AFECTL_OVER, 0x0100);
+	if (b43_nphy_ipa(dev)) {
+		papd_en[0] = b43_phy_read(dev, B43_NPHY_PAPD_EN0);
+		papd_en[1] = b43_phy_read(dev, B43_NPHY_PAPD_EN1);
+		b43_phy_mask(dev, B43_NPHY_PAPD_EN0, ~0x0001);
+		b43_phy_mask(dev, B43_NPHY_PAPD_EN1, ~0x0001);
+	}
 	tbl8[0] = b43_ntab_read(dev, B43_NTAB16(8, 0x0b));
 	tbl8[1] = b43_ntab_read(dev, B43_NTAB16(8, 0x0f));
 	tbl8[2] = b43_ntab_read(dev, B43_NTAB16(8, 0x1b));
@@ -5466,11 +5570,11 @@ static u16 b43_nphy_precal_txgain_2057_rev14_epa(struct b43_wldev *dev)
 		rad[core][2] = b43_radio_read(dev, r + R2057_TX0_TSSIG);
 		rad[core][3] = b43_radio_read(dev, r + R2057_TX0_TSSIA);
 	}
-	b43_nphy_internal_tssi_setup(dev);
-	b43_ntab_write(dev, B43_NTAB16(8, 0x0b), 0x019e);
-	b43_ntab_write(dev, B43_NTAB16(8, 0x1b), 0x019e);
-	b43_ntab_write(dev, B43_NTAB16(8, 0x0f), 0x0005);
-	b43_ntab_write(dev, B43_NTAB16(8, 0x1f), 0x0005);
+	b43_nphy_internal_tssi_setup(dev, B43_NPHY_PRECAL_TSSI_GAIN);
+	b43_ntab_write(dev, B43_NTAB16(8, 0x0b), cal->tbl8[0]);
+	b43_ntab_write(dev, B43_NTAB16(8, 0x1b), cal->tbl8[0]);
+	b43_ntab_write(dev, B43_NTAB16(8, 0x0f), cal->tbl8[1]);
+	b43_ntab_write(dev, B43_NTAB16(8, 0x1f), cal->tbl8[1]);
 	/*
 	 * wl reads the TSSI through this setup in every round, without the
 	 * TX SSI mux and IQTEST power-up b43_nphy_rev3_rssi_select() writes:
@@ -5505,40 +5609,9 @@ static u16 b43_nphy_precal_txgain_2057_rev14_epa(struct b43_wldev *dev)
 	b43_ntab_write(dev, B43_NTAB16(15, 95), m0m1);
 
 	for (core = 0; core < 2; core++) {
-		tried = 24;
-		for (step = 0; step < 2; step++) {
-			b43_nphy_tx_tone(dev, freq, 250, false, false, false);
-			mult = core ? m0m1 & 0x00ff : m0m1 & 0xff00;
-			b43_ntab_write(dev, B43_NTAB16(15, 87), mult);
-			b43_ntab_write(dev, B43_NTAB16(15, 95), mult);
-			b43_nphy_rf_ctl_override_rev7(dev, 0x1000,
-						      B43_NPHY_PRECAL_GAIN(tried),
-						      3, false, 0);
-			udelay(50);
-			b43_nphy_poll_rssi(dev, N_RSSI_TSSI_2G, rssi,
-					   B43_NPHY_PRECAL_SAMPS);
-			b43_cal_report(dev, N_CAL_TXGAIN_SUMS, core, tried, rssi[0],
-				       rssi[1], rssi[2], rssi[3],
-				       B43_NPHY_PRECAL_SAMPS);
-			nphy->bb_mult_save = 0;
-			b43_nphy_stop_playback(dev);
-
-			delta[step] = rssi[core ? 2 : 0] -
-				      B43_NPHY_PRECAL_SAMPS * idle[core];
-			pad[step] = tried;
-			b43_cal_report(dev, N_CAL_TXGAIN_DELTA, core, tried,
-				       delta[step]);
-			if (step == 0)
-				tried = delta[0] >= B43_NPHY_PRECAL_TSSI *
-					B43_NPHY_PRECAL_SAMPS ? 19 : 31;
-		}
-		best = abs(delta[0] - B43_NPHY_PRECAL_TSSI * B43_NPHY_PRECAL_SAMPS) <=
-		       abs(delta[1] - B43_NPHY_PRECAL_TSSI * B43_NPHY_PRECAL_SAMPS) ?
-		       0 : 1;
-		b43_cal_report(dev, N_CAL_TXGAIN_BEST, core, pad[best]);
-		/* The cores agree on every capture; core 1's pick is kept */
-		if (core == 0)
-			pick = pad[best];
+		step = b43_nphy_precal_core(dev, cal, core, idle[core], m0m1);
+		b43_cal_report(dev, N_CAL_TXGAIN_BEST, core, cal->steps[step]);
+		gain[core] = b43_nphy_precal_gain(cal, step);
 	}
 
 	b43_nphy_rf_ctl_override_rev7(dev, 0x1000, 0, 3, true, 0);
@@ -5547,7 +5620,8 @@ static u16 b43_nphy_precal_txgain_2057_rev14_epa(struct b43_wldev *dev)
 	/* wl releases the switches without an RF sequence */
 	b43_phy_write(dev, B43_NPHY_RFCTL_INTC1, 0);
 	b43_phy_write(dev, B43_NPHY_RFCTL_INTC2, 0);
-	b43_phy_mask(dev, 0x2ff, ~0x2000);
+	b43_phy_mask(dev, B43_NPHY_REV7_RFCTL_TRSW,
+		     ~B43_NPHY_REV7_RFCTL_TRSW_OVER);
 	b43_nphy_rf_ctl_override_rev7(dev, 0x8, 0, 3, true, 0);
 
 	nphy->tssi_route_kept = false;
@@ -5563,6 +5637,10 @@ static u16 b43_nphy_precal_txgain_2057_rev14_epa(struct b43_wldev *dev)
 	b43_ntab_write(dev, B43_NTAB16(8, 0x0f), tbl8[1]);
 	b43_ntab_write(dev, B43_NTAB16(8, 0x1b), tbl8[2]);
 	b43_ntab_write(dev, B43_NTAB16(8, 0x1f), tbl8[3]);
+	if (b43_nphy_ipa(dev)) {
+		b43_phy_write(dev, B43_NPHY_PAPD_EN0, papd_en[0]);
+		b43_phy_write(dev, B43_NPHY_PAPD_EN1, papd_en[1]);
+	}
 	b43_phy_write(dev, B43_NPHY_BBCFG, bbcfg);
 	b43_phy_write(dev, B43_NPHY_AFECTL_OVER1, afe_over[0]);
 	b43_phy_write(dev, B43_NPHY_AFECTL_OVER, afe_over[1]);
@@ -5572,8 +5650,18 @@ static u16 b43_nphy_precal_txgain_2057_rev14_epa(struct b43_wldev *dev)
 	 * 0x40, this multiplier's byte per core.
 	 */
 	nphy->txcal_bbmult = m0m1;
-	b43_cal_report(dev, N_CAL_TXGAIN_GAIN, B43_NPHY_PRECAL_GAIN(pick));
-	return B43_NPHY_PRECAL_GAIN(pick);
+	b43_cal_report(dev, N_CAL_TXGAIN_GAIN, gain[0]);
+}
+
+/* A TX gain word of table 7 on rev 7+ */
+static void b43_nphy_rev7_tx_gain(struct nphy_txgains *target, u8 core,
+				  u16 gain)
+{
+	target->ipa[core] = gain & 0x0007;
+	target->pad[core] = (gain & 0x00F8) >> 3;
+	target->pga[core] = (gain & 0x0F00) >> 8;
+	target->txgm[core] = (gain & 0x7000) >> 12;
+	target->tx_lpf[core] = (gain & 0x8000) >> 15;
 }
 
 static int b43_nphy_cal_tx_iq_lo(struct b43_wldev *dev,
@@ -5702,23 +5790,35 @@ static int b43_nphy_cal_tx_iq_lo_phases(struct b43_wldev *dev,
 	return err;
 }
 
+static void b43_nphy_init_precal_2057_rev14_epa(struct b43_wldev *dev,
+						struct nphy_txgains *target)
+{
+	struct b43_phy_n *nphy = dev->phy.n;
+	u16 gain[2];
+	u8 core;
+
+	/* The power indices the calibration restores at its end */
+	nphy->cal_orig_pwr_idx[0] =
+		FIELD_GET(B43_NPHY_TXPCTL_STAT_BIDX,
+			  b43_phy_read(dev, B43_NPHY_C1_TXPCTL_STAT));
+	nphy->cal_orig_pwr_idx[1] =
+		FIELD_GET(B43_NPHY_TXPCTL_STAT_BIDX,
+			  b43_phy_read(dev, B43_NPHY_C2_TXPCTL_STAT));
+
+	b43_nphy_precal_txgain(dev, &b43_nphy_precal_rev14_epa, gain);
+	for (core = 0; core < 2; core++)
+		b43_nphy_rev7_tx_gain(target, core, gain[core]);
+}
+
 /* The TX I/Q-LO and RX I/Q calibrations at the pre-calibration's gain, the
  * save and the TX power control coefficients, as wl's periodic calibration
  * (brcmsmac's wlc_phy_cal_perical_nphy_run()) */
-static void b43_nphy_init_cal_2057_rev14_epa(struct b43_wldev *dev, u16 g)
+static void b43_nphy_init_cal_2057_rev14_epa(struct b43_wldev *dev,
+					     struct nphy_txgains target)
 {
 	struct b43_phy_n *nphy = dev->phy.n;
 	bool pctl = nphy->txpwrctrl;
-	struct nphy_txgains target = { };
-	int c;
 
-	for (c = 0; c < 2; c++) {
-		target.ipa[c] = g & 0x0007;
-		target.pad[c] = (g & 0x00F8) >> 3;
-		target.pga[c] = (g & 0x0F00) >> 8;
-		target.txgm[c] = (g & 0x7000) >> 12;
-		target.tx_lpf[c] = (g & 0x8000) >> 15;
-	}
 	if (!b43_nphy_cal_tx_iq_lo_phases(dev, target) &&
 	    b43_nphy_cal_rx_iq(dev, target, 2) == 0) {
 		b43_nphy_save_cal(dev);
@@ -5761,11 +5861,7 @@ static struct nphy_txgains b43_nphy_get_tx_gains(struct b43_wldev *dev)
 
 		for (i = 0; i < 2; ++i) {
 			if (dev->phy.rev >= 7) {
-				target.ipa[i] = curr_gain[i] & 0x0007;
-				target.pad[i] = (curr_gain[i] & 0x00F8) >> 3;
-				target.pga[i] = (curr_gain[i] & 0x0F00) >> 8;
-				target.txgm[i] = (curr_gain[i] & 0x7000) >> 12;
-				target.tx_lpf[i] = (curr_gain[i] & 0x8000) >> 15;
+				b43_nphy_rev7_tx_gain(&target, i, curr_gain[i]);
 			} else if (dev->phy.rev >= 3) {
 				target.ipa[i] = curr_gain[i] & 0x000F;
 				target.pad[i] = (curr_gain[i] & 0x00F0) >> 4;
@@ -6910,7 +7006,8 @@ static void b43_nphy_tx_pwr_index(struct b43_wldev *dev, u8 core_mask,
  * Set the TX gain the TX I/Q and LO calibration runs at, and keep its
  * baseband multipliers: b43_nphy_update_tx_cal_ladder() scales the
  * calibration step ladder by them. brcmsmac: wlc_phy_precal_txgain_nphy(),
- * which on rev 7+ uses a fixed TX power index.
+ * which on rev 7+ uses a fixed TX power index; wl looks for the gain on radio
+ * 2057 rev 9.
  */
 static void b43_nphy_precal_tx_gain(struct b43_wldev *dev)
 {
@@ -6921,6 +7018,16 @@ static void b43_nphy_precal_tx_gain(struct b43_wldev *dev)
 	/* TODO: rev 3-6 (TX gain control loop), rev 19+ */
 	if (phy->rev < 7 || phy->rev >= 19)
 		return;
+
+	if (b43_nphy_2057_rev9(dev)) {
+		u16 gain[2];
+
+		b43_nphy_precal_txgain(dev, b43_nphy_2057_rev9_2g(dev) ?
+				       &b43_nphy_precal_rev9_2g :
+				       &b43_nphy_precal_rev9_5g, gain);
+		b43_ntab_write_bulk(dev, B43_NTAB16(7, 0x110), 2, gain);
+		return;
+	}
 
 	if (phy->radio_rev == 3 || phy->radio_rev == 4 || phy->radio_rev == 6)
 		index = 10;
@@ -8171,7 +8278,7 @@ static enum b43_txpwr_result b43_nphy_op_recalc_txpower(struct b43_wldev *dev,
 	struct b43_ppr *ppr = &nphy->tx_pwr_max_ppr;
 	enum b43_band band;
 	u8 max, maxp; /* qdBm */
-	u16 cal_gain = 0;
+	struct nphy_txgains target = { };
 
 	if (!nphy->init_cal_pending &&
 	    nphy->tx_pwr_last_recalc_freq == channel->center_freq &&
@@ -8245,7 +8352,7 @@ static enum b43_txpwr_result b43_nphy_op_recalc_txpower(struct b43_wldev *dev,
 	b43_mac_suspend(dev);
 	b43_nphy_tx_power_ctl_setup(dev);
 	if (nphy->init_cal_pending)
-		cal_gain = b43_nphy_precal_txgain_2057_rev14_epa(dev);
+		b43_nphy_init_precal_2057_rev14_epa(dev, &target);
 	if (dev->dev->core_rev == 11 || dev->dev->core_rev == 12) {
 		b43_maskset32(dev, B43_MMIO_MACCTL, ~0, B43_MACCTL_PHY_LOCK);
 		b43_read32(dev, B43_MMIO_MACCTL);
@@ -8255,7 +8362,7 @@ static enum b43_txpwr_result b43_nphy_op_recalc_txpower(struct b43_wldev *dev,
 	if (dev->dev->core_rev == 11 || dev->dev->core_rev == 12)
 		b43_maskset32(dev, B43_MMIO_MACCTL, ~B43_MACCTL_PHY_LOCK, 0);
 	if (nphy->init_cal_pending) {
-		b43_nphy_init_cal_2057_rev14_epa(dev, cal_gain);
+		b43_nphy_init_cal_2057_rev14_epa(dev, target);
 		nphy->init_cal_pending = false;
 		nphy->init_cal_freq = channel->center_freq;
 	}
@@ -9627,7 +9734,7 @@ static unsigned int b43_nphy_op_get_default_chan(struct b43_wldev *dev)
 
 /*
  * The calibration statistics. TXGAIN "state" holds the radio registers, then
- * the PHY registers, that b43_nphy_precal_txgain_2057_rev14_epa() reads
+ * the PHY registers, that b43_nphy_precal_txgain() reads
  * before the pre-calibration.
  */
 B43_CAL_TABLE(b43_nphy_cal_entries) = {
