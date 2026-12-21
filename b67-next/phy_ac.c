@@ -48,6 +48,7 @@
 #include <linux/bitfield.h>
 #include <linux/delay.h>
 #include <linux/firmware.h>
+#include <linux/math64.h>
 #include <linux/minmax.h>
 #include <linux/unaligned.h>
 
@@ -635,18 +636,60 @@ static void b67_phy_ac_regs_on_reset(struct b67_wl *wl)
 	b67_phy_rmw(wl, 0x112a, 0x0020, 0x0020);
 }
 
-/* Each core's FEM control table, at its own 0x100 of table 0x0a */
+#define B67_FEM_IDLE	4	/* RX bypass with swctrlmap4_cfg bit 2, else misc */
+
+/*
+ * The state of each of the 16 cells of a band's half of a core's FEM control
+ * table, as the firmware fills it from the NVRAM's swctrlmap4 values: read
+ * from the traces of two boards (AP-344, RT-AC86U), both bands.
+ */
+static const u8 b67_fem_cell_state[16] = {
+	B67_FEM_IDLE, SSBN_SWCTRLMAP4_MISC, SSBN_SWCTRLMAP4_RX, SSBN_SWCTRLMAP4_RXBYP,
+	B67_FEM_IDLE, SSBN_SWCTRLMAP4_MISC, SSBN_SWCTRLMAP4_RX, SSBN_SWCTRLMAP4_RXBYP,
+	B67_FEM_IDLE, SSBN_SWCTRLMAP4_TX, B67_FEM_IDLE, SSBN_SWCTRLMAP4_TX,
+	B67_FEM_IDLE, SSBN_SWCTRLMAP4_TX, B67_FEM_IDLE, SSBN_SWCTRLMAP4_TX,
+};
+
+/* A core's 32 cells: 2.4 GHz first, then 5 GHz */
+static void b67_phy_ac_femctrl_cells(const struct ssbn_sprom *sprom,
+				     unsigned int core, u16 *cells)
+{
+	u8 idle = (sprom->swctrlmap4_cfg & 0x4) ? SSBN_SWCTRLMAP4_RXBYP :
+						   SSBN_SWCTRLMAP4_MISC;
+	unsigned int i;
+
+	for (i = 0; i < 16; i++) {
+		u8 s = b67_fem_cell_state[i] == B67_FEM_IDLE ? idle :
+			b67_fem_cell_state[i];
+
+		/* One nibble a core: an inference, the boards seen have all four equal */
+		cells[i] = (sprom->swctrlmap4_2g[s] >> (4 * core)) & 0xf;
+		cells[16 + i] = (sprom->swctrlmap4_5g[s] >> (4 * core)) & 0xf;
+	}
+}
+
+/*
+ * Each core's FEM control table, at its own 0x100 of table 0x0a: from the
+ * board's NVRAM when it has the swctrlmap4 values, else the table of the
+ * board it was read from
+ */
 static void b67_phy_ac_femctrl_init(struct b67_wl *wl,
 				    const struct b67_phy_ac_tune *t)
 {
-	const u16 *cells = t->is_2g ? b67_actab2g_0a_000 : b67_actab_0a_000;
+	const struct ssbn_sprom *sprom = &wl->core->bus->sprom;
+	const u16 *fixed = t->is_2g ? b67_actab2g_0a_000 : b67_actab_0a_000;
+	bool board = sprom->revision == 13 && sprom->swctrlmap4_cfg != 0xffff;
 	unsigned int core;
+	u16 cells[32];
 	u16 gate;
 
 	gate = b67_phy_ac_tbl_lock(wl);
-	for (core = 0; core < B67_PHY_AC_CORES; core++)
+	for (core = 0; core < B67_PHY_AC_CORES; core++) {
+		if (board)
+			b67_phy_ac_femctrl_cells(sprom, core, cells);
 		b67_actab_write_bulk(wl, B67_ACTAB_FEMCTRL, core * 0x100, 16, 32,
-				     cells);
+				     board ? cells : fixed);
+	}
 	b67_phy_ac_tbl_restore(wl, gate);
 }
 
@@ -2581,81 +2624,200 @@ static unsigned int b67_phy_ac_subband(u16 chanspec)
 	return chan < 149 ? 3 : 4;
 }
 
-/*
- * The estimated power of each TSSI, in 0.25 dBm, from the four coefficients of
- * the sub-band and width, with x the index squared. Found on an Aruba AP-344
- * from its NVRAM and the tables that the chip's own firmware loads there: all
- * cells of 24 tables are the same. A cell has the power three times. False if
- * @pa is not of a detector.
- */
-static bool b67_phy_ac_estpwr(const u16 *pa, u32 *cells)
-{
-	const s32 p0 = (s16)pa[0], p1 = (s16)pa[1], p2 = (s16)pa[2];
-	const s32 p3 = (s16)pa[3];
-	s32 i, x, power;
+/* boardflags4: the estimated power tables come from the board's data */
+#define B67_BFL4_ESTPWR		BIT(3)
+/* boardflags4: their rational form on 2.4 GHz, on 5 GHz */
+#define B67_BFL4_RATIONAL_2G	BIT(1)
+#define B67_BFL4_RATIONAL_5G	BIT(2)
 
-	for (i = 0; i < B67_PHY_AC_ESTPWR_CELLS; i++) {
-		x = i * i;
-		if (2 * p3 <= x)
-			return false;
-		power = p0 * 16 + p1 * x / 4096 - p2 * x / (2 * p3 - x);
-		cells[i] = clamp(power / 1024, 0, 0x7f) * 0x010101;
-	}
-	return true;
+/*
+ * The board's flags for the estimated power, if it has its data. Without
+ * B67_BFL4_ESTPWR the chip's firmware loads zeros on 5 GHz and the rational
+ * form on 2.4 GHz (not known why), so b67 keeps the rows then, as it does
+ * for a SROM (boardflags4 not read).
+ */
+static bool b67_phy_ac_estpwr_board(struct b67_wl *wl, u32 *flags)
+{
+	const struct ssbn_sprom *sprom = &wl->core->bus->sprom;
+
+	*flags = sprom->boardflags4;
+	return sprom->revision == 13 && (sprom->boardflags4 & B67_BFL4_ESTPWR);
 }
 
-/* Each core's estimated power table, of the board or, without, of the row */
+/* Field @n of 5 bits, signed, of an SROM rev 13 offset word */
+static int b67_phy_ac_pdoffset(u16 word, unsigned int n)
+{
+	return sign_extend32(word >> (5 * n), 4);
+}
+
+/*
+ * The estimated power of TSSI @i, in 0.25 dBm, from the four coefficients @pa
+ * of the board (b43's B43_ACTAB_ESTPWR). Found with the chip's firmware on an
+ * Aruba AP-344 and an ASUS RT-AC86U, from their NVRAM and the tables that the
+ * firmware loads, also with changed NVRAM values: the rational form has x the
+ * index squared, the other one a pole at 128. C division, toward 0.
+ */
+static int b67_phy_ac_estpwr(const u16 *pa, bool rational, int i)
+{
+	const s64 p0 = (s16)pa[0], p1 = (s16)pa[1], p2 = (s16)pa[2];
+	const s64 p3 = (s16)pa[3];
+	s64 x, q = 0;
+
+	if (rational) {
+		x = i * i;
+		/* With p3 = 0 at index 0 the firmware takes 0 for 0/0 */
+		if (2 * p3 != x)
+			q = div_s64(p2 * x, 2 * p3 - x);
+		return div_s64(p0 * 16 + div_s64(p1 * x, 4096) - q, 1024);
+	}
+	return div_s64(p0 * 16384 + p1 * i * 64 + p2 * i * i -
+		       div_s64(p3 * 128 * i, 128 - i), 1 << 20);
+}
+
+static u32 b67_phy_ac_estpwr_byte(int power, int offset, unsigned int n)
+{
+	return (u32)clamp(power + offset, 0, 0x7f) << (8 * n);
+}
+
+/*
+ * A 5 GHz offset of core @core and sub-band @sb. Core 3 by sub-band: seen on
+ * sub-band 0 only
+ */
+static int b67_phy_ac_pdoffset5g(const u16 *bands, const u16 *core3,
+				 unsigned int sb, unsigned int core)
+{
+	if (core < 3)
+		return b67_phy_ac_pdoffset(bands[sb], core);
+	return sb < 3 ? b67_phy_ac_pdoffset(core3[0], sb) :
+			b67_phy_ac_pdoffset(core3[1], sb - 3);
+}
+
+/*
+ * A 5 GHz cell has the power of a 20 MHz part of the channel, of a 40 MHz
+ * part, and of the whole channel, the first two with their offsets
+ */
+static void b67_phy_ac_estpwr_5g(const struct ssbn_sprom *sprom,
+				 const struct b67_phy_ac_tune *t, bool rational,
+				 unsigned int core, u32 *cells)
+{
+	const struct ssbn_sprom_core_pwr_info *board =
+		&sprom->core_pwr_info[core];
+	const unsigned int sb = b67_phy_ac_subband(t->chanspec);
+	const u16 *pa;
+	int o20 = 0, o40 = 0;
+	int i, power;
+
+	if (t->mhz == 80) {
+		pa = board->pa5g80a;
+		o20 = b67_phy_ac_pdoffset5g(sprom->pdoffset20in80m5g,
+					    sprom->pdoffset20in80m5gcore3,
+					    sb, core);
+		o40 = b67_phy_ac_pdoffset5g(sprom->pdoffset40in80m5g,
+					    sprom->pdoffset40in80m5gcore3,
+					    sb, core);
+	} else if (t->mhz == 40) {
+		pa = board->pa5g40a;
+		o20 = b67_phy_ac_pdoffset5g(sprom->pdoffset20in40m5g,
+					    sprom->pdoffset20in40m5gcore3,
+					    sb, core);
+	} else {
+		pa = board->pa5ga;
+	}
+	for (i = 0; i < B67_PHY_AC_ESTPWR_CELLS; i++) {
+		power = b67_phy_ac_estpwr(&pa[4 * sb], rational, i);
+		cells[i] = b67_phy_ac_estpwr_byte(power, o20, 0) |
+			   b67_phy_ac_estpwr_byte(power, o40, 1) |
+			   b67_phy_ac_estpwr_byte(power, 0, 2);
+	}
+}
+
+/*
+ * A 2.4 GHz cell has the power of a 20 MHz part of the channel with its offset,
+ * that of the 40 MHz channel (0 on 20 MHz), and that of CCK. With pdgain2g 2
+ * CCK has its own coefficients, in the radio's pa5ga (20 MHz) and pa5g40a (40
+ * MHz), without offsets; other values (0 to 7 traced) take those of OFDM.
+ */
+static void b67_phy_ac_estpwr_2g(const struct ssbn_sprom *sprom,
+				 const struct b67_phy_ac_tune *t, bool rational,
+				 unsigned int core, u32 *cells)
+{
+	const struct ssbn_sprom_core_pwr_info *board =
+		&sprom->core_pwr_info[core];
+	const u16 core3 = sprom->pdoffset20in40m2gcore3;
+	const bool w40 = t->mhz == 40;
+	const u16 *pa = w40 ? board->pa2g40a : board->pa2ga;
+	const u16 *cck = pa;
+	int o20 = 0, occk = 0;
+	int i, power;
+
+	if (w40)
+		o20 = core < 3 ? b67_phy_ac_pdoffset(sprom->pdoffset20in40m2g,
+						     core) :
+				 b67_phy_ac_pdoffset(core3, 0);
+	if (sprom->pdgain2g == 2)
+		cck = w40 ? board->pa5g40a : board->pa5ga;
+	else if (core < 3)
+		occk = b67_phy_ac_pdoffset(w40 ? sprom->pdoffsetcck20m :
+						 sprom->pdoffsetcck, core);
+	else
+		occk = b67_phy_ac_pdoffset(core3, w40 ? 2 : 1);
+	for (i = 0; i < B67_PHY_AC_ESTPWR_CELLS; i++) {
+		power = b67_phy_ac_estpwr(pa, rational, i);
+		cells[i] = b67_phy_ac_estpwr_byte(power, o20, 0) |
+			   (w40 ? b67_phy_ac_estpwr_byte(power, 0, 1) : 0) |
+			   b67_phy_ac_estpwr_byte(b67_phy_ac_estpwr(cck,
+							rational, i),
+						  occk, 2);
+	}
+}
+
+/*
+ * Each core's estimated power table (b43's B43_ACTAB_ESTPWR), of the board or,
+ * without its data, of the row
+ */
 static void b67_phy_ac_estpwr_load(struct b67_wl *wl,
 				   const struct b67_phy_ac_tune *t)
 {
-	const u32 *row[B67_PHY_AC_CORES] = {
-		t->c->tab_40_000, t->c->tab_60_000,
-		t->c->tab_80_000, t->c->tab_a0_000,
-	};
-	const unsigned int sb = b67_phy_ac_subband(t->chanspec);
-	const struct ssbn_sprom_core_pwr_info *board;
+	const struct ssbn_sprom *sprom = &wl->core->bus->sprom;
+	const u32 *row[B67_PHY_AC_CORES];
 	u32 cells[B67_PHY_AC_ESTPWR_CELLS];
 	unsigned int core;
-	const u16 *pa;
-	bool own;
+	bool board;
+	u32 flags;
 
+	board = b67_phy_ac_estpwr_board(wl, &flags);
+	if (t->is_2g) {
+		const unsigned int bw = t->bw2g - b67_ac_bws_2g;
+
+		row[0] = b67_actab2g_40_000[bw];
+		row[1] = b67_actab2g_60_000[bw];
+		row[2] = b67_actab2g_80_000[bw];
+		row[3] = b67_actab2g_a0_000[bw];
+	} else {
+		row[0] = t->c->tab_40_000;
+		row[1] = t->c->tab_60_000;
+		row[2] = t->c->tab_80_000;
+		row[3] = t->c->tab_a0_000;
+	}
 	for (core = 0; core < B67_PHY_AC_CORES; core++) {
-		board = b67_phy_ac_board(wl, core);
-		own = false;
-		if (board) {
-			pa = t->mhz == 80 ? board->pa5g80a :
-			     t->mhz == 40 ? board->pa5g40a : board->pa5ga;
-			own = b67_phy_ac_estpwr(&pa[4 * sb], cells);
-		}
+		if (board && t->is_2g)
+			b67_phy_ac_estpwr_2g(sprom, t,
+					     flags & B67_BFL4_RATIONAL_2G,
+					     core, cells);
+		else if (board)
+			b67_phy_ac_estpwr_5g(sprom, t,
+					     flags & B67_BFL4_RATIONAL_5G,
+					     core, cells);
 		b67_actab_write_bulk(wl, B67_ACTAB_ESTPWR(core), 0x000, 32,
 				     B67_PHY_AC_ESTPWR_CELLS,
-				     own ? cells : row[core]);
+				     board ? cells : row[core]);
 	}
-}
-
-/*
- * Each core's estimated power table on 2.4 GHz, of the width: b67's formula
- * does not give the bytes of trace A here
- */
-static void b67_phy_ac_estpwr_load_2g(struct b67_wl *wl,
-				      const struct b67_phy_ac_tune *t)
-{
-	const unsigned int bw = t->bw2g - b67_ac_bws_2g;
-	const u32 *row[B67_PHY_AC_CORES] = {
-		b67_actab2g_40_000[bw], b67_actab2g_60_000[bw],
-		b67_actab2g_80_000[bw], b67_actab2g_a0_000[bw],
-	};
-	unsigned int core;
-
-	for (core = 0; core < B67_PHY_AC_CORES; core++)
-		b67_actab_write_bulk(wl, B67_ACTAB_ESTPWR(core), 0x000, 32,
-				     B67_PHY_AC_ESTPWR_CELLS, row[core]);
 }
 
 /*
  * The TX power control: the microcode's power words of each rate, of the
- * row; each core's loop start and target; each core's estimated power table
- * of the 5 GHz sub-band (b43's B43_ACTAB_ESTPWR); table 0x71
+ * row; each core's loop start and target; each core's estimated power table;
+ * table 0x71
  */
 static void b67_phy_ac_txpwrctrl_setup(struct b67_wl *wl,
 				       const struct b67_phy_ac_tune *t)
@@ -2742,10 +2904,7 @@ static void b67_phy_ac_txpwrctrl_setup(struct b67_wl *wl,
 		b67_phy_rmw(wl, 0x0646 + co, 0x007e,
 			    g ? B67_PHY_AC_TPC_TARGET_MIN : t->c->phy_0646);
 	}
-	if (g)
-		b67_phy_ac_estpwr_load_2g(wl, t);
-	else
-		b67_phy_ac_estpwr_load(wl, t);
+	b67_phy_ac_estpwr_load(wl, t);
 	b67_actab_write_bulk(wl, 0x71, 0x000, 32, 40, b67_actab_71_000);
 	b67_phy_ac_tbl_unlock(wl);
 	for_each_core(co)
