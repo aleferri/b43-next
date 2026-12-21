@@ -514,6 +514,9 @@ enum {
 #define B43_SHM_SH_MBSS_MASK		0x064C
 #define B43_AMT_MBSS(i)			(B43_AMT_BSSID - 1 - (i))
 #define B43_AMT_F_MBSS			(B43_AMT_F_SELF | B43_AMT_F_BSSID)
+/* A station beside the APs: its address, and the BSSID of its AP */
+#define B43_AMT_STA_SELF		(B43_AMT_MBSS(B43_MBSS_MAX - 1))
+#define B43_AMT_STA_BSSID		(B43_AMT_STA_SELF - 1)
 
 /* PowerControl */
 #define B43_PCTL_IN			0xB0
@@ -1226,6 +1229,14 @@ struct b43_wl {
 	 * these wait here for the DTIM beacon of their own BSS.
 	 */
 	struct sk_buff_head mbss_bc[B43_MBSS_MAX - 1];
+	/*
+	 * A station beside the APs (AC, wide address match table). vif is then
+	 * an AP, and the radio runs as one: the station has only its rows in
+	 * the address match table. NULL when the station is alone, as vif.
+	 */
+	struct ieee80211_vif *sta_vif;
+	/* The BSSID of its AP, or zero */
+	u8 sta_bssid[ETH_ALEN] __aligned(2);
 	/* BCM4331: the factory address, then the further APs' block */
 	struct mac_address mbss_addrs[B43_MBSS_MAX];
 	/* The MAC address of the operating interface. */
@@ -1384,6 +1395,16 @@ static inline bool b43_nphy_ht_enabled(struct b43_wldev *dev)
 }
 
 /* Is the device operating in a specified mode (NL80211_IFTYPE_XXX). */
+/* The station interface, alone or beside APs, or NULL */
+static inline struct ieee80211_vif *b43_sta_vif(struct b43_wl *wl)
+{
+	if (wl->sta_vif)
+		return wl->sta_vif;
+	if (wl->vif && wl->vif->type == NL80211_IFTYPE_STATION)
+		return wl->vif;
+	return NULL;
+}
+
 static inline int b43_is_mode(struct b43_wl *wl, int type)
 {
 	return (wl->operating && wl->if_type == type);
