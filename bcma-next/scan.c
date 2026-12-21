@@ -152,11 +152,23 @@ static const char *bcmn_device_name(const struct bcmn_device_id *id)
 	return "UNKNOWN";
 }
 
+/*
+ * What the scan reads, at the address bcmn_scan_switch_core() selected. An
+ * SDIO host has no MMIO area: the pointers into it are offsets from NULL.
+ */
+static u32 bcmn_scan_readl(struct bcmn_bus *bus, void __iomem *ptr)
+{
+	if (bus->hosttype == BCMN_HOSTTYPE_SDIO)
+		return bcmn_sdio_bp_read32(bus, bus->scan_addr +
+						(ptr - bus->mmio));
+	if (bus->big_endian)
+		return ioread32be(ptr);
+	return readl(ptr);
+}
+
 static u32 bcmn_scan_read32(struct bcmn_bus *bus, u16 offset)
 {
-	if (bus->big_endian)
-		return ioread32be(bus->mmio + offset);
-	return readl(bus->mmio + offset);
+	return bcmn_scan_readl(bus, bus->mmio + offset);
 }
 
 /*
@@ -175,6 +187,7 @@ static u32 bcmn_scan_cpu_addr(struct bcmn_bus *bus, u32 addr)
 
 static void bcmn_scan_switch_core(struct bcmn_bus *bus, u32 addr)
 {
+	bus->scan_addr = addr;
 	if (bus->hosttype == BCMN_HOSTTYPE_PCI)
 		pci_write_config_dword(bus->host_pci, BCMN_PCI_BAR0_WIN,
 				       addr);
@@ -182,7 +195,8 @@ static void bcmn_scan_switch_core(struct bcmn_bus *bus, u32 addr)
 
 static u32 bcmn_erom_get_ent(struct bcmn_bus *bus, u32 __iomem **eromptr)
 {
-	u32 ent = bus->big_endian ? ioread32be(*eromptr) : readl(*eromptr);
+	u32 ent = bcmn_scan_readl(bus, *eromptr);
+
 	(*eromptr)++;
 	return ent;
 }

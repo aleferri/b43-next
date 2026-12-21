@@ -76,11 +76,17 @@ b43n-buses := $(foreach b,$(b43n-buses),$(if $(filter $(b43n-on-$(b)),$(b43n-phy
 b43n-opts += $(b43n-buses) \
 	     $(addprefix PHY_,$(shell echo $(b43n-phys-built) | tr a-z A-Z))
 
-# b43's SDIO cores are on SSB.
+# b43's SDIO cores are on SSB. bcma-next's SDIO host is for the BCM4330's
+# LCN-PHY, which the kernel's bcma has no SDIO host for.
 ifneq ($(CONFIG_MMC),)
 ifneq ($(filter SSB,$(b43n-buses)),)
 ssbn-opts += SDIOHOST
 b43n-opts += SDIO
+endif
+ifneq ($(B43_NEXT_KERNEL_BUS),y)
+ifneq ($(filter lcn,$(b43n-phys-built)),)
+bcmn-opts += HOST_SDIO
+endif
 endif
 endif
 ifneq ($(CONFIG_BMIPS_GENERIC),)
@@ -163,6 +169,7 @@ b43-next-y += $(addprefix bcma-next/, \
 	driver_chipcommon.o driver_chipcommon_pmu.o driver_chipcommon_b.o)
 b43-next-$(CONFIG_BCMN_DRIVER_PCI) += bcma-next/driver_pci.o bcma-next/driver_pcie2.o
 b43-next-$(CONFIG_BCMN_HOST_PCI) += bcma-next/host_pci.o
+b43-next-$(CONFIG_BCMN_HOST_SDIO) += bcma-next/host_sdio.o bcma-next/host_sdio_nvram.o
 b43-next-$(CONFIG_BCMN_HOST_SOC_BCM6362) += bcma-next/host_soc_bcm6362.o
 b43-next-$(CONFIG_BCMN_HOST_SOC_BCA) += bcma-next/host_soc_bca.o
 endif

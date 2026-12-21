@@ -237,7 +237,8 @@ void bcmn_prepare_core(struct bcmn_bus *bus, struct bcmn_device *core)
 	core->dev.bus = &bcmn_bus_type;
 	dev_set_name(&core->dev, "bcmn%d:%d", bus->num, core->core_index);
 	core->dev.parent = bus->dev;
-	if (bus->dev)
+	/* No DMA and no interrupt of its own behind SDIO */
+	if (bus->dev && bus->hosttype != BCMN_HOSTTYPE_SDIO)
 		bcmn_of_fill_device(bus->dev, core);
 
 	switch (bus->hosttype) {
