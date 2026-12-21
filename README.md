@@ -22,7 +22,7 @@ integrated WLAN.
 | LP | yes | legacy rates on 2.4 GHz, about 19 Mbit/s both ways on the BCM4312 |
 | N | yes | HT, A-MPDUs and A-MSDUs both ways on the BCM43227, BCM43217 and BCM4716/4718; legacy rates on the others, as upstream |
 | HT | yes | HT at 20 and 40 MHz on both bands, A-MPDUs both ways, RX A-MSDUs |
-| LCN | yes | HT20, A-MPDUs both ways, RX A-MSDUs |
+| LCN | yes | HT20, A-MPDUs both ways, RX A-MSDUs on the BCM4313; the BCM4330 behind SDIO: HT20 and A-MPDUs both ways on 5 GHz, about 50 Mbit/s of TCP either way, see [below](#the-bcm4330) |
 | LCN40 | yes | 2.4 GHz, HT at 20 and 40 MHz (40 MHz TBT), A-MPDUs and A-MSDUs both ways |
 | AC | yes | VHT up to 80 MHz on both bands, A-MPDUs and A-MSDUs both ways; radar channels with `B43_NEXT_DFS=y` |
 
@@ -47,7 +47,7 @@ on both, and ssb-next or bcma-next is left out when no family built is on
 it. So `B43_NEXT_PHYS=ac` or `lp` builds one bus, `lcn40,n` or `ht,n` both.
 
 The kernel must be 6.18 or later and have PCI, mac80211 and the CORDIC
-library; MMC adds the SDIO host, MAC80211_LEDS with LEDS_CLASS the LEDs,
+library; MMC adds the SDIO hosts, MAC80211_LEDS with LEDS_CLASS the LEDs,
 HW_RANDOM the RNG, BMIPS_GENERIC with OF the host of the BCM6362's integrated
 WLAN, OF with `ax` the host of the BCA SoCs' integrated WLAN, and
 BCM47XX_NVRAM, on the Broadcom routers, the board data of boards
@@ -107,6 +107,11 @@ also drives, the BCM4313 and the BCM4322x, are handed to b43-next too, and
 b43-next drives them whether the kernel has brcmsmac or not
 (`allhwsupport=1`).
 
+The BCM4330 behind SDIO is the kernel's `brcmfmac`'s as well, and nothing
+here decides between the two: the one loaded first takes the card. Blacklist
+`brcmfmac` by hand to try b43-next on it, whose microcode is not cut by
+`b43-fwcutter` (below).
+
 `psmclk=1` loads a probe of the PSM's clock before the microcode, at the
 first core init of each device; it takes about 0.2 s. `psmclk=2` loads it in
 the microcode's place and stops every core init there. The results are in
@@ -124,7 +129,8 @@ start.
 ```
 b43-next/            b43
 b67-next/            b67, the 802.11ax cores of the BCA SoCs
-bcma-next/           the bcma files a PCI, BCM6362 or BCA host needs, renamed
+bcma-next/           the bcma files a PCI, BCM6362 or BCA host needs, renamed,
+                     and the SDIO host
 ssb-next/            the ssb files a PCI or SDIO host needs, renamed
 nvram/               the SPROM from the board's NVRAM, for both buses
 include/             the two buses' headers
@@ -153,6 +159,67 @@ board's variants, with a FEM among them, score within a point of it: see
 
 - HT20 with A-MPDUs both ways and RX A-MSDUs, as brcmsmac on the same TX
   header and status.
+
+### The BCM4330
+
+A FullMAC chip, which its own firmware drives from the ARM core behind
+`brcmfmac`. Here the host drives its 802.11 core (core rev 25, LCN-PHY rev 3,
+radio 2066) over SDIO, and the ARM core stays in reset. The PHY is from the
+register traffic of the stock firmware, run in an emulator against the chip:
+see [`test/phy_lcn/README.md`](test/phy_lcn/README.md).
+
+- The bus (`bcma-next/host_sdio.c`): the core scan, the clocks and the PMU for
+  the 26 MHz crystal, the board's data from the file `brcmfmac` takes.
+- The PHY's bring-up runs on the chip of a Tanix TX6s, on channels 8, 48, 100,
+  149 and 165: 0.3 s on 2.4 GHz, 0.6 to 1 s on 5 GHz, whose PAPD looks for its
+  gain index. A change of channel within the band calibrates again, as the
+  firmware does (tried from 8 to 1 and back, from 48 to 36 and 149): 0.2 s on
+  2.4 GHz, 0.6 to 0.7 s on 5 GHz. A scan's visits go without: 6.5 s for a
+  scan of both bands.
+- Tried without the microcode: the core's interrupts reach the driver's handler
+  over SDIO (100 timer interrupts of 100) and the interrupt is freed without a
+  hang, block transfers fill and read the microcode's memory (it keeps the low
+  18 bits of every second word; the upload of 10240 words, in blocks, takes
+  2.6 ms rather than 0.26 s), the six transmit FIFOs of the PIO take data and
+  the receive FIFO answers.
+- The microcode is the stock firmware's, 727.317: `brcmfmac4330-sdio.bin`
+  uploads it to the core when it starts, and its initial values are two tables
+  of the image. Nothing here makes the files yet, and they are not here:
+  `ucode25_lcn.fw`, `lcn0initvals25.fw` and `lcn0bsinitvals25.fw` in
+  `/lib/firmware/b43/`, in b43's format.
+- With it, on the TX6s: 5 GHz, from the core's dual-band bit; WPA2-PSK with
+  CCMP keys in the core, on channel 48; HT20 at MCS 7 with A-MPDUs both ways.
+  The interface's down and up, and the module's unload and load without a
+  power cycle, keep the microcode running.
+- DMA, with the rings in the chip's RAM (`b43-next/dma.c`, "The rings in the
+  chip's RAM"): over SDIO the engines cannot reach the host's memory, and the
+  ARM core, in reset, leaves the RAM to them. With `pio=1` the frames go
+  through the FIFOs instead, at a fifth of the throughput up and a third
+  down.
+- TCP with iperf3, 10 s each way, between the TX6s's Wi-Fi and its own wired
+  port through the AP, on channel 48 at HT20; each run after a power cycle,
+  b43-next at `3cce630` and `brcmfmac` with the stock firmware in turn, three
+  rounds with three downloads each, in Mbit/s, and the average round trip
+  of 40 pings:
+
+  | | up | down | ping, 1400 bytes |
+  |---|---|---|---|
+  | b43-next | 47.9-51.0 | 47.8-55.4 | 2.9-3.3 ms |
+  | `brcmfmac` | 45.9 | 23.1-47.9 | 2.5-2.7 ms |
+
+  `brcmfmac`'s two slowest downloads, 23.1 and 34.9, were in its first round;
+  the other seven gave 46.1 to 47.9.
+  Both drivers are at 20 MHz, the stock firmware's association request
+  offering the AP, which has 80, no more; MCS 7 there carries 65 Mbit/s on the
+  air. Function 1 moves b43-next's frames in 64-byte blocks, about 17 MB/s
+  written and 20 MB/s read at 50 MHz. b43-next joins in 6 s, mac80211's
+  scan of both bands included, `brcmfmac` in 2 s.
+- One antenna, without diversity, as the board file has it (`aa2g=1`, no
+  `aa5g`), on both bands.
+- On 2.4 GHz the test AP, at -21 dBm, overloads the receiver: its CCK frames
+  come in, its OFDM ones do not, so the four-way handshake times out. The stock
+  firmware misses it as well, in a passive scan. Not tried with an AP farther
+  away.
 
 ## The LCN40-PHY
 
