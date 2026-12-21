@@ -132,10 +132,10 @@ The scores of 2026-12-20, on this tree:
 | segment | windows (boots) | ops | score |
 |---|---|---|---|
 | 2.4 GHz ups, 1001 three times and 1803 | 68 (17) | 39200-40187 | 90.21% to 92.95% |
-| 2.4 GHz short up after 1803 (run as a full init) | 16 (16) | 20973-21444 | 84.71% to 85.06% |
-| 5 GHz ups at 20 MHz (d024) | 27 (9) | 42539-42968 | 89.77% to 92.24% |
-| 5 GHz ups at 40 MHz (d826) | 18 (9) | 42532-43027 | 89.22% to 91.41% |
-| 5 GHz ups at 80 MHz (e02a) | 9 (9) | 42847-43148 | 88.94% to 91.09% |
+| 2.4 GHz short up after 1803 (run as a full init) | 16 (16) | 20973-21444 | 84.86% to 85.06% |
+| 5 GHz ups at 20 MHz (d024) | 27 (9) | 42539-42968 | 89.78% to 92.25% |
+| 5 GHz ups at 40 MHz (d826) | 18 (9) | 42532-43027 | 89.27% to 91.50% |
+| 5 GHz ups at 80 MHz (e02a) | 9 (9) | 42847-43148 | 88.98% to 91.13% |
 | 2.4 GHz calibrations, R4 and R8 apart | 20 (10) | 29293-32059 | 96.19% to 97.15% |
 | R4's calibrations | 2 (1) | 33490-36169 | 77.74% to 79.17% |
 | R8's calibrations | 4 (1) | 12355-62339 | 32.36% to 51.60% |
@@ -148,9 +148,9 @@ steps, as on the AP-344 (`MIN_24`), and the open items of
 not counted one by one).
 
 These captures guided the implementation. The board data rules (the FEM
-control table and the estimated TX power tables) were fitted on these
-boots, so the table above shows the fit, not an independent test. Checks
-independent of the fit:
+control table, the estimated TX power tables, 0x06f9 and both AGC
+settings' 0x06e2/0x06e4) were fitted on these boots, so the table above
+shows the fit, not an independent test. Checks independent of the fit:
 
 - `check`, and `check` with the AP-344's trace A (its six ups and
   calibrations), give the same results as before the RT-AC86U changes
@@ -160,6 +160,10 @@ independent of the fit:
   RT-AC86U, gave the firmware's values on the AP-344's 2.4 and 5 GHz
   traces with the AP-344's NVRAM file, when they were made (their
   commits).
+- 0x06f9 (trisoa + 4) was found on 5 GHz, then traced on 2.4 GHz for all
+  16 values (G1-G4), before b67 used it there.
+- The bands from the board's devid: against a boot for each devid from
+  0x4300 to 0x43ff.
 
 Replay defaults that change the result: the harness answers each
 register's reads in their order. So b67 stops in R8's calibrations at a
