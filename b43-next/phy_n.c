@@ -9498,6 +9498,15 @@ static int b43_nphy_op_switch_channel(struct b43_wldev *dev,
 	return 0;
 }
 
+static bool b43_nphy_op_radio_tunes(struct b43_wldev *dev, u16 freq)
+{
+	const struct b43_nphy_chantabent_rev7 *e;
+	const struct b43_nphy_chantabent_rev7_2g *e_2g;
+
+	r2057_get_chantabent_rev7(dev, freq, &e, &e_2g);
+	return e || e_2g;
+}
+
 static void b43_nphy_op_channel_calibrate(struct b43_wldev *dev,
 					  bool cac_done)
 {
@@ -9733,6 +9742,7 @@ const struct b43_phy_operations b43_phyops_n = {
 	.software_rfkill	= b43_nphy_op_software_rfkill,
 	.switch_analog		= b43_nphy_op_switch_analog,
 	.switch_channel		= b43_nphy_op_switch_channel,
+	.radio_tunes		= b43_nphy_op_radio_tunes,
 	.get_default_chan	= b43_nphy_op_get_default_chan,
 	.recalc_txpower		= b43_nphy_op_recalc_txpower,
 	.pwork_15sec		= b43_nphy_op_pwork_15sec,
