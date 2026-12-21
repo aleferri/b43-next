@@ -847,18 +847,17 @@ void b43_tsf_write(struct b43_wldev *dev, u64 tsf)
 /* Whether the address match table has the wide layout: 64 rows with a flags
  * half-word, rather than the plain address rows the older cores take.
  *
- * 42 is the revision the captures report, on all three boards they come from,
- * and the one on which the stock driver's MACFILTER writer is never entered. 41
- * has not been seen and lower revisions are untested, so they keep the old
- * path: getting this boundary wrong downwards would leave the receive filter
- * unprogrammed, while getting it wrong upwards only leaves things as they are
- * today.
+ * The R6200 vboard with BCM4360 rev 0, AC PHY 0 and D11 40 also
+ * receives through AMT row 63, as does rev 3 with D11 42. Keep the
+ * previous boundary elsewhere, including the unobserved revision 41.
  *
  * The number is comparable with what the captures show directly: the value the
  * driver puts in B43_SHM_SH_WLCOREREV is this same field. */
 static bool b43_amt_wide(struct b43_wldev *dev)
 {
-	return dev->dev->core_rev >= 42;
+	return dev->dev->core_rev >= 42 ||
+	       (dev->dev->core_rev == 40 && dev->dev->chip_id == 0x4360 &&
+		dev->phy.type == B43_PHYTYPE_AC);
 }
 
 /*
@@ -3467,10 +3466,12 @@ static void b43_adjust_opmode(struct b43_wldev *dev)
 	/*
 	 * Beacon TSF offset. Both the 6.30 and the 7.14 AC microcode start from
 	 * 0x183, the band initvals' value; 7.14 moves it to 0x3a in the BSS
-	 * setup of an AP, and the 6.30 station keeps 0x183. IBSS, which also
-	 * beacons, has no capture and takes the AP value.
+	 * setup of an AP, and the 6.30 station keeps 0x183. The R6200
+	 * vboard AP also switches SHM 0x1c to 0x3a on D11 40 and 42
+	 * with 802.208. IBSS has no capture and takes the AP value.
 	 */
-	if (dev->dev->core_rev >= 42) {
+	if (dev->dev->core_rev >= 42 ||
+	    (b43_amt_wide(dev) && dev->fw.rev == 802)) {
 		bool sta = (ctl & B43_MACCTL_INFRA) && !(ctl & B43_MACCTL_AP);
 
 		/* A beaconing BSS restarts its DTIM count, as on the agcombo. */
@@ -3677,17 +3678,17 @@ static void b43_mgmtframe_txantenna(struct b43_wldev *dev, int antenna)
 
 
 /*
- * TX FIFO geometry of the 802.11 core revision 42.
+ * TX FIFO geometry of the 802.11 core revisions 40 and 42.
  *
  * The stock driver programs it right after the initvals and before touching
  * the PHY: it flushes the FIFO block pool, allocates blocks to the template
  * FIFO (selector 0x17) and to FIFOs 0-5 (selectors 0x10-0x15), then chains
- * the 42 blocks of the pool, each entry naming a block and the two after it.
+ * the 42 blocks of the pool. The span depends on the firmware.
  * Nothing in this block is documented for this core; the register names are
  * the ones b43.h carries for the same offsets on the older layout, and the
- * values are the stock driver's, the same on every bring-up of a BCM4352 and a
- * BCM4360. The microcode does not size the FIFOs by itself, so without this
- * they keep whatever geometry the previous driver left in the hardware.
+ * values come from the stock drivers on the BCM4352 and BCM4360. The
+ * microcode does not size the FIFOs by itself, so without this they keep
+ * whatever geometry the previous driver left in the hardware.
  *
  * Both waits are the stock driver's, as the bus shows them on the agcombo. The
  * flush polls the command's busy bit and reads it once more to check it.
@@ -3713,8 +3714,20 @@ static void b43_txfifo_alloc(struct b43_wldev *dev, u16 rqpri, u16 txptr,
 	b43_write16(dev, B43_MMIO_XMTFIFOPRIRDY, sel);
 }
 
-static int b43_txfifo_init_rev42(struct b43_wldev *dev)
+/*
+ * wl 6.30.163.2002 on the BCM4360 vboard, 36/80, ucode 802.208.
+ * The six data FIFO allocations use 0x600. Only core 40 has 0x8
+ * at 0x54c for FIFO 5. Both chain pairs of blocks, ending in 41/41.
+ * DD-WRT 7.14 on the BCM4360 vboard keeps FIFO 5's core-specific
+ * pointer on 928, with 0x5d6 and three-block chains on both cores.
+ * [capture-ref: Northstar ch36-80 rev0-d1140/access.log, 25922-28375]
+ * [capture-ref: Northstar ch36-80 rev3-d1142/access.log, 26394-28863]
+ * [capture-ref: R6200 vboard rev0-clean/access.log, 13736-15674]
+ * [capture-ref: R6200 vboard rev3-clean/access.log, 13476-15414]
+ */
+static int b43_txfifo_init_ac(struct b43_wldev *dev, bool fw802)
 {
+	const unsigned int span = fw802 ? 2 : 3;
 	const unsigned int n = B43_TXFIFO_BLOCKS_REV42;
 	unsigned int i, fifo;
 	u16 v;
@@ -3727,13 +3740,18 @@ static int b43_txfifo_init_rev42(struct b43_wldev *dev)
 		return -ETIMEDOUT;
 
 	b43_txfifo_alloc(dev, 0x002a, 0x002a, 0x002a, 0x262a, 0x17);
-	for (fifo = 0; fifo < 6; fifo++)
-		b43_txfifo_alloc(dev, 0x05d6, 0x0020, 0x000b, 0x1216, 0x10 | fifo);
+	for (fifo = 0; fifo < 6; fifo++) {
+		u16 txptr = dev->dev->core_rev == 40 && fifo == 5 ?
+			    0x0008 : 0x0020;
+
+		b43_txfifo_alloc(dev, fw802 ? 0x0600 : 0x05d6, txptr,
+				 0x000b, 0x1216, 0x10 | fifo);
+	}
 
 	for (i = 0; i < n; i++) {
 		b43_write16(dev, B43_MMIO_AGGFIFODATA2, i);
-		b43_write16(dev, B43_MMIO_AGGFIFODATA3, min(i + 2, n - 1));
-		b43_write16(dev, B43_MMIO_AGGFIFODATA1, min(3u, n - i));
+		b43_write16(dev, B43_MMIO_AGGFIFODATA3, min(i + span - 1, n - 1));
+		b43_write16(dev, B43_MMIO_AGGFIFODATA1, min(span, n - i));
 		b43_write16(dev, B43_MMIO_AGGFIFODATA0,
 			    B43_TXFIFO_CHAIN_GO | (i << 4) | B43_TXFIFO_CHAIN_CMD);
 		if (read_poll_timeout_atomic(b43_read16, v,
@@ -4035,12 +4053,19 @@ static int b43_chip_init(struct b43_wldev *dev)
 	if (err)
 		goto err_gpio_clean;
 
-	if (dev->dev->core_rev == 42) {
+	if (dev->dev->core_rev == 42 || dev->dev->core_rev == 40) {
+		bool fw802 = dev->dev->chip_id == 0x4360 && dev->fw.rev == 802;
+
 		b43dbg(dev->wl, "init: TX FIFOs\n");
-		err = b43_txfifo_init_rev42(dev);
+		err = b43_txfifo_init_ac(dev, fw802);
 		if (err)
 			goto err_gpio_clean;
-		b43_aqm_init_rev42(dev);
+		/*
+		 * Rev 40's initvals have 0x800 = 3/13/23/33 and the 0x802 pair
+		 * selections, which these values would overwrite.
+		 */
+		if (dev->dev->core_rev == 42 && !fw802)
+			b43_aqm_init_rev42(dev);
 		b43_mac_switch_freq(dev, 0);
 	}
 
@@ -6845,6 +6870,18 @@ static void b43_set_pretbtt(struct b43_wldev *dev)
 	b43_write16(dev, B43_MMIO_TSF_CFP_PRETBTT, pretbtt);
 }
 
+/* The core back in reset, as the attach leaves it: the next init resets a
+ * core only if it finds it disabled.
+ */
+static void b43_wireless_core_disable(struct b43_wldev *dev)
+{
+	dev->phy.ops->switch_analog(dev, 0);
+	if (dev->dev->chip_id == BCMN_CHIP_ID_BCM43142)
+		b43_bcm43142_phy_pll_ctl(dev, false);
+	b43_device_disable(dev, 0);
+	b43_bus_may_powerdown(dev);
+}
+
 /* Shutdown a wireless core */
 /* Locking: wl->mutex */
 static void b43_wireless_core_exit(struct b43_wldev *dev)
@@ -6885,13 +6922,8 @@ static void b43_wireless_core_exit(struct b43_wldev *dev)
 	b43_pio_free(dev);
 	if (dev->phy.type != B43_PHYTYPE_AC)
 		b43_chip_exit(dev);
-	dev->phy.ops->switch_analog(dev, 0);
 	b43_beacon_release(dev->wl);
-
-	if (dev->dev->chip_id == BCMN_CHIP_ID_BCM43142)
-		b43_bcm43142_phy_pll_ctl(dev, false);
-	b43_device_disable(dev, 0);
-	b43_bus_may_powerdown(dev);
+	b43_wireless_core_disable(dev);
 }
 
 static bool b43_txfifo_set(struct b43_wldev *dev,
@@ -7390,7 +7422,7 @@ err_chip_exit:
 	else
 		b43_chip_exit(dev);
 err_busdown:
-	b43_bus_may_powerdown(dev);
+	b43_wireless_core_disable(dev);
 	B43_WARN_ON(b43_status(dev) != B43_STAT_UNINIT);
 	return err;
 }
@@ -8532,11 +8564,7 @@ static int b43_wireless_core_attach(struct b43_wldev *dev)
 		wl->current_dev = dev;
 	INIT_WORK(&dev->restart_work, b43_chip_reset);
 
-	dev->phy.ops->switch_analog(dev, 0);
-	if (dev->dev->chip_id == BCMN_CHIP_ID_BCM43142)
-		b43_bcm43142_phy_pll_ctl(dev, false);
-	b43_device_disable(dev, 0);
-	b43_bus_may_powerdown(dev);
+	b43_wireless_core_disable(dev);
 
 out:
 	return err;

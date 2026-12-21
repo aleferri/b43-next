@@ -73,3 +73,18 @@ $(B):
 
 clean:
 	rm -rf $(B) txhdr
+
+.PHONY: check-ac802
+check-ac802: $(B)/ac802
+	./$(B)/ac802
+
+$(B)/ac802: $(B)/ac802.o $(B)/fw_layout.o $(B)/xmit.o $(B)/kstubs.o
+	gcc -no-pie -Wl,--gc-sections -o $@ $^
+
+$(B)/ac802.o: ac802.c | $(B)
+	gcc -c $< -o $@ $(KFLAGS)
+
+$(B)/fw_layout.o: $(REPO)/b43-next/fw_layout.c | $(B)
+	gcc -c $< -o $@ $(KFLAGS)
+
+-include $(B)/ac802.d $(B)/fw_layout.d
