@@ -913,6 +913,7 @@ void b43_macfilter_set(struct b43_wldev *dev, u16 offset, const u8 *mac)
 {
 	static const u8 zero_addr[ETH_ALEN] = { 0 };
 	u16 data;
+	int i;
 
 	if (!mac)
 		mac = zero_addr;
@@ -940,6 +941,16 @@ void b43_macfilter_set(struct b43_wldev *dev, u16 offset, const u8 *mac)
 			return;
 		}
 		b43_amt_write(dev, index, mac, flags);
+		return;
+	}
+
+	/* Without the step: a 16-bit write is two there (bcma-next/host_sdio.c) */
+	if (b43_bus_16bit_twice(dev->dev)) {
+		for (i = 0; i < ETH_ALEN / 2; i++) {
+			b43_write16(dev, B43_MMIO_MACFILTER_CONTROL, offset + i);
+			b43_write16(dev, B43_MMIO_MACFILTER_DATA,
+				    get_unaligned_le16(mac + i * 2));
+		}
 		return;
 	}
 

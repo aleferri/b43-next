@@ -82,6 +82,7 @@
 #define bcmn_host_pci_irq_ctl bcma_host_pci_irq_ctl
 #define bcmn_host_pci_up bcma_host_pci_up
 #define BCMN_HOSTTYPE_PCI BCMA_HOSTTYPE_PCI
+#define BCMN_HOSTTYPE_SDIO BCMA_HOSTTYPE_SDIO
 #define BCMN_IOCTL BCMA_IOCTL
 #define BCMN_IOCTL_FGC BCMA_IOCTL_FGC
 #define BCMN_IOST BCMA_IOST
