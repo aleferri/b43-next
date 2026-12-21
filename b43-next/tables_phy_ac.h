@@ -66,6 +66,7 @@ extern const u16 b43_actab_rfseq_rx2tx_cmd[16];
 extern const u16 b43_actab_rfseq_tx2rx_cmd[16];
 extern const u16 b43_actab_rfseq_reset2rx_cmd[16];
 extern const u16 b43_actab_rfseq_reset2rx_dly[16];
+extern const u16 b43_actab_txgain_2g_rev0[128][3];
 extern const u16 b43_actab_txgain_2g_rev1[128][3];
 extern const u16 b43_actab_txgain_2g_rev18[128][3];
 extern const u16 b43_actab_rfseq_rx2tx_cmd_rev18[16];
@@ -103,7 +104,7 @@ struct b43_actab_nshp {
 };
 
 extern const struct b43_actab_nshp b43_actab_nshp_5g;
-extern const struct b43_actab_nshp b43_actab_nshp_2g;
+const struct b43_actab_nshp *b43_actab_get_nshp(struct b43_wldev *dev);
 extern const u16 b43_actab_glim_a[6];
 extern const u16 b43_actab_glim_b[7];
 

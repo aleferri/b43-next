@@ -83,6 +83,7 @@ struct b43_phy_ac_channeltab_e_radio2069 {
 const struct b43_phy_ac_channeltab_e_radio2069 *
 b43_phy_ac_get_channeltab_e_r2069(struct b43_wldev *dev, u16 freq);
 
+bool r2069_is_rev3(struct b43_wldev *dev);
 void r2069_upload_inittabs(struct b43_wldev *dev);
 void r2069_upload_chantab(struct b43_wldev *dev,
 			  const struct b43_phy_ac_channeltab_e_radio2069 *e);

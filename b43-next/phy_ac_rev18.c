@@ -2229,5 +2229,6 @@ const struct b43_phy_ac_rev b43_phy_ac_rev18 = {
 	.cca_pulse		= b43_phy_ac_rev18_reset_cca,
 	.idle_tssi_meas		= b43_phy_ac_rev18_idle_tssi_meas,
 	.txpwr_index		= b43_phy_ac_rev18_txpwr_index,
+	.gain_word		= b43_phy_ac_rev18_txpwr_index,
 	.est_pwr_lut		= b43_phy_ac_rev18_est_pwr_lut,
 };
