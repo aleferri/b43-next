@@ -131,15 +131,15 @@ The scores of 2026-12-20, on this tree:
 
 | segment | windows (boots) | ops | score |
 |---|---|---|---|
-| 2.4 GHz ups, 1001 three times and 1803 | 68 (17) | 39200-40187 | 90.21% to 92.95% |
-| 2.4 GHz short up after 1803 (run as a full init) | 16 (16) | 20973-21444 | 84.86% to 85.06% |
-| 5 GHz ups at 20 MHz (d024) | 27 (9) | 42539-42968 | 89.78% to 92.25% |
-| 5 GHz ups at 40 MHz (d826) | 18 (9) | 42532-43027 | 89.27% to 91.50% |
-| 5 GHz ups at 80 MHz (e02a) | 9 (9) | 42847-43148 | 88.98% to 91.13% |
-| 2.4 GHz calibrations, R4 and R8 apart | 20 (10) | 29293-32059 | 96.19% to 97.15% |
+| 2.4 GHz ups, 1001 three times and 1803 | 68 (17) | 39200-40187 | 92.04% to 93.73% |
+| 2.4 GHz short up after 1803 (run as a full init) | 16 (16) | 20973-21444 | 84.81% to 85.00% |
+| 5 GHz ups at 20 MHz (d024) | 27 (9) | 42539-42968 | 91.34% to 93.42% |
+| 5 GHz ups at 40 MHz (d826) | 18 (9) | 42532-43027 | 90.69% to 92.70% |
+| 5 GHz ups at 80 MHz (e02a) | 9 (9) | 42847-43148 | 90.85% to 92.32% |
+| 2.4 GHz calibrations, R4 and R8 apart | 20 (10) | 29293-32059 | 96.20% to 97.16% |
 | R4's calibrations | 2 (1) | 33490-36169 | 77.74% to 79.17% |
 | R8's calibrations | 4 (1) | 12355-62339 | 32.36% to 51.60% |
-| 5 GHz calibrations, 20, 40 and 80 MHz | 15 (5) | 29603-58721 | 97.61% to 98.52% |
+| 5 GHz calibrations, 20, 40 and 80 MHz | 15 (5) | 29603-58721 | 97.62% to 98.52% |
 
 The boots are: 2.4 GHz A0, A0r, A7, A12, G1, R0-R4 and R6-R12; 5 GHz
 R0a, R5, Q0, Q6, Q15, F1, Y1, E1 and E2. The misses include 10.28's own
@@ -148,9 +148,10 @@ steps, as on the AP-344 (`MIN_24`), and the open items of
 not counted one by one).
 
 These captures guided the implementation. The board data rules (the FEM
-control table, the estimated TX power tables, 0x06f9 and both AGC
-settings' 0x06e2/0x06e4) were fitted on these boots, so the table above
-shows the fit, not an independent test. Checks independent of the fit:
+control table, the estimated TX power tables, 0x06f9, the chain masks and
+both AGC settings' 0x06e2/0x06e4) were fitted on these boots, so the
+table above shows the fit, not an independent test. Checks independent
+of the fit:
 
 - `check`, and `check` with the AP-344's trace A (its six ups and
   calibrations), give the same results as before the RT-AC86U changes
@@ -166,5 +167,7 @@ shows the fit, not an independent test. Checks independent of the fit:
   0x4300 to 0x43ff.
 
 Replay defaults that change the result: the harness answers each
-register's reads in their order. So b67 stops in R8's calibrations at a
-0x0403 poll that has no more reads. The short up is run as a full init.
+register's reads in their order. So a change in how often b67 reads
+0x019e moves the score of the short up after 1803, which has no gate
+init, by up to 0.2%, and b67 stops in R8's calibrations at a 0x0403 poll
+that has no more reads. The short up is run as a full init.
