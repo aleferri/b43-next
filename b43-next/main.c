@@ -164,6 +164,7 @@ static const struct bcmn_device_id b43_bcma_tbl[] = {
 	BCMN_CORE(BCMN_MANUF_BCM, BCMN_CORE_80211, 0x21, BCMN_ANY_CLASS),
 	BCMN_CORE(BCMN_MANUF_BCM, BCMN_CORE_80211, 0x28, BCMN_ANY_CLASS),
 	BCMN_CORE(BCMN_MANUF_BCM, BCMN_CORE_80211, 0x2A, BCMN_ANY_CLASS),
+	BCMN_CORE(BCMN_MANUF_BCM, BCMN_CORE_80211, 0x31, BCMN_ANY_CLASS),
 	{},
 };
 #endif
@@ -6525,8 +6526,10 @@ static int b43_phy_versioning(struct b43_wldev *dev)
 #endif
 #ifdef CONFIG_B43_NEXT_PHY_AC
 	case B43_PHYTYPE_AC:
-		if (phy_rev > 1)
-			unsupported = 1;
+		if (core_rev == 49)
+			unsupported = phy_rev != 18;
+		else
+			unsupported = phy_rev > 1;
 		break;
 #endif
 	default:

@@ -44,6 +44,10 @@ struct ssbn_sprom_core_pwr_info {
 	u8 maxp5ga[4];
 	u16 pa2ga[3];
 	u16 pa5ga[12];
+
+	u8 maxp5gb4a;		/* SROM rev 12 fifth sub-band */
+	u16 pa5ga_r12[20];
+	u16 pa5ga_r12_bw80[2][4];
 };
 
 /* Per-band rx gain context, one value per RF chain. SROM rev 11. */
@@ -242,6 +246,7 @@ struct ssbn_sprom {
 	/* Antenna gain in quarter dB, per band: agbg0 for 2.4 GHz, aga0 for
 	 * 5 GHz, decoded by ssbn_sprom_antgain_qdb(). */
 	s8 antenna_gain_qdb[2];
+	s8 antenna_gain_r12_qdb[2][3]; /* band, chain */
 	u16 dot11agofdmhrbw202gpo;
 	u16 ofdmlrbw202gpo;
 	u32 mcsbw805glpo;

@@ -5,8 +5,30 @@ the LCN40-PHY, the LP-, LCN-, N- and HT-PHY retraces, b67) is derived from
 what Broadcom's drivers do on the hardware: the accesses `wl`, and `dhd` with
 its firmware on the BCA boards, make to the chip, captured on real boards
 and on b43-tools' simulated one, and the tables and ucode read out of the
-`wl` objects. No Broadcom source code was used. The captures and the tools
-that took and decode them are public.
+`wl` objects. The captures and the tools that took and decode them are
+public. The BCM43602 format and symbol references are listed below.
+
+## BCM43602 (core rev 49)
+
+The reference is Broadcom's 43602 tree at
+[afeng11/43602, ccf6c7adde7f218242dcb312d6a0f09247e2a221](https://github.com/afeng11/43602/tree/ccf6c7adde7f218242dcb312d6a0f09247e2a221/43602/src).
+Paths below are relative to `43602/src`.
+
+- `include/bcmsrom_fmt.h` and `include/bcmsrom_tbl.h` give word offsets,
+  masks and field order. Rev 12 has 512 words. Paths start at 256, 328
+  and 400. Words 81–83 hold agbg0–2 and aga0–2, high byte first.
+  Path words 6 and 7 hold maxp5gb0a through maxp5gb3a, low byte first.
+  Word 0 holds maxp2ga and maxp5gb4a. The extractor keeps b4 separate.
+  It reads the 20 MHz PA table and the first and last 80 MHz groups.
+  The 5gm and 5gh RX entries are commented out in the vendor table.
+- `shared/bcmsrom.c` handles `SRFL_ETHADDR` high byte first in words
+  72–74. The synthetic vector (`make -C test/sprom check-r12`) checks
+  this order. The [public MacBook capture](https://github.com/aleferri/b43-next-traces/tree/main/bcm43602-rev1/macbook-pro-2015#redaction)
+  zeros those words, so matching the card's address remains unverified.
+- `wl/sys/d11ucode.h` and `wl/sys/d11ucode_ge40.c` name
+  `d11ucode49`, `d11ac9initvals49` and `d11ac9bsinitvals49`.
+  The driver drops the `d11` prefix and appends `.fw` for its requests.
+  These names establish neither availability nor successful loading.
 
 ## Captures
 
@@ -20,6 +42,7 @@ command lines.
 |---|---|---|
 | `mmio-*` | `wl`'s BAR0 accesses | `wl-mmio-trap` on the routers, the kernel's mmiotrace on x86 |
 | `vfio-attach` | `wl` in a QEMU guest on the card passed through | QEMU's VFIO trace events |
+| `vfio-<phase>-redacted-ops` (`bcm43602-rev1/macbook-pro-2015`) | the stock macOS driver of the MacBook Pro (Early 2015) in a QEMU Recovery guest, the BCM43602 passed through; four cells of channel and width, six phases each | QEMU's VFIO trace events, decoded by `b43trace mmio2ops --format qemu-vfio` |
 | `cold-*`, `hot-*`, `sta-*`, `txrx-*` | `wl` at its hardware accessors | `wl-diag`, `wl-capture-scripts` |
 | `efw-*`, `bpdump` | the BCM43664's firmware and backplane | trace-tools' `efw-*` |
 | `read-perturbation` | which of `wl`'s writes follow which read | b43-tools' `pmap` |
