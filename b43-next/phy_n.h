@@ -964,6 +964,8 @@ struct b43_phy_n {
 	u16 mphase_txcal_bestcoeffs[11];
 	struct nphy_txgains cal_target_gain;
 	unsigned long perical_last;
+	/* The periodic calibration that runs is the first on its channel */
+	bool perical_first;
 
 	bool txpwrctrl;
 	bool pwg_gain_5ghz;

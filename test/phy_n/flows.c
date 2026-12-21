@@ -315,6 +315,19 @@ int n_run_flow(const char *name)
 	} else if (!strcmp(name, "switch")) {
 		/* A channel switch on a PHY already up, as mac80211's config */
 		b43_nphy_op_switch_channel(dev, chan.hw_value);
+	} else if (!strcmp(name, "perical")) {
+		/*
+		 * Every phase of the multi-phase periodic calibration, on a
+		 * PHY already up
+		 */
+		struct b43_phy_n *nphy = dev->phy.n;
+
+		nphy->txpwrctrl = true;
+		nphy->use_int_tx_iq_lo_cal = true;
+		dev->phy.radio_on = true;
+		nphy->mphase_cal_phase_id = 1;
+		while (nphy->mphase_cal_phase_id)
+			b43_nphy_perical_run(dev);
 	} else if (!strcmp(name, "noise")) {
 		/*
 		 * A link quality round of the core
