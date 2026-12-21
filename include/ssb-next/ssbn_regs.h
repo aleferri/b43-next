@@ -560,9 +560,9 @@
 #define SSBN_SPROM11_GPIOA		0x009A	/* ledbh0 low byte, ledbh1 high */
 #define SSBN_SPROM11_GPIOB		0x009C	/* ledbh2 low byte, ledbh3 high */
 #define SSBN_SPROM11_ANTAVAIL		0x00A0
-#define SSBN_SPROM11_AGBG10		0x00A2	/* agbg0 low byte, agbg1 high */
-#define SSBN_SPROM11_AGBG2A0		0x00A4	/* agbg2 low byte, aga0 high */
-#define SSBN_SPROM11_AGA21		0x00A6	/* aga1 low byte, aga2 high */
+#define SSBN_SPROM11_AGBG10		0x00A2	/* agbg0 high byte, agbg1 low */
+#define SSBN_SPROM11_AGBG2A0		0x00A4	/* agbg2 high byte, aga0 low */
+#define SSBN_SPROM11_AGA21		0x00A6	/* aga1 high byte, aga2 low */
 #define SSBN_SPROM11_TXRXC		0x00A8
 /* FEM / PA control block. Layout from bcmsrom_tbl.h (SROM11_FEM_CFG1/2);
  * offsets verified on the DSL-3580L and D6220 raw dumps, where the two

@@ -642,9 +642,9 @@ static void bcmn_sprom_extract_r11(struct bcmn_bus *bus, const u16 *sprom)
 	     SSBN_SPROM8_TEMPDELTA_HYSTERESIS);
 
 	bus->sprom.antenna_gain_qdb[0] =
-		ssbn_sprom_antgain_qdb(sprom[SPOFF(SSBN_SPROM11_AGBG10)] & 0xff);
+		ssbn_sprom_antgain_qdb(sprom[SPOFF(SSBN_SPROM11_AGBG10)] >> 8);
 	bus->sprom.antenna_gain_qdb[1] =
-		ssbn_sprom_antgain_qdb(sprom[SPOFF(SSBN_SPROM11_AGBG2A0)] >> 8);
+		ssbn_sprom_antgain_qdb(sprom[SPOFF(SSBN_SPROM11_AGBG2A0)] & 0xff);
 }
 
 /* The common fields retain their rev 11 offsets. In particular,

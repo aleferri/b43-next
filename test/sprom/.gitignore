@@ -7,5 +7,6 @@ decode_r8
 decode_r9
 decode_r10
 extract_r8_gen.c
+test_antgain
 test_r12
 extract_r12_gen.c
