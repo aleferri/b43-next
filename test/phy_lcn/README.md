@@ -166,6 +166,30 @@ noise measurement's operations sit between them): the runs are not in
 `LCN_NVRAM` (the board's nvram), `LCN_CHANNEL` (1-14, default 1), `LCN_DEBUG=1`
 (each read past the window on stderr).
 
+The chip is the BCM4313 unless `LCN_CHIP`, `LCN_CHIP_REV`, `LCN_CORE_REV`,
+`LCN_PHY_REV`, `LCN_RADIO` and `LCN_RADIO_REV` say another, and its crystal's
+20 MHz unless `LCN_XTAL` does (Hz). The BCM4330 (LCN-PHY rev 3, radio 2066):
+
+```sh
+LCN_CHIP=0x4330 LCN_CHIP_REV=4 LCN_CORE_REV=25 LCN_PHY_REV=3 LCN_RADIO=0x2066 \
+	LCN_XTAL=26000000 LCN_NVRAM=board.txt ./lcn-trace full OPS FIRST LAST -o TRACE
+```
+
+Its board file is the one its SDIO firmware takes, whose `maxp2ga0` stands for
+`pa0maxpwr`; rev 3 also reads `swctrlmap_2g`, `swctrlmap_5g`, `cckPwrIdxCorr`
+and `rfreg033` from it. `LCN_CHANNEL` takes the 5 GHz channels there too.
+
+The captures are the stock firmware's, run in an emulator whose accesses go to
+the chip: no capture of it exists otherwise, as it runs on the chip's own ARM
+core. The share of the driver's operations of its init that are the
+firmware's, with the reads only one of them makes taken out of the queues:
+99.4 to 99.6% on channels 1, 8, 36, 48, 64, 100, 140, 149 and 165, 98.9% on
+14. They are 89 to 90% of the firmware's, which repeats writes without
+an effect, reads the temperature and sets up the noise measurement in between.
+The `switch` flow within a band, which calibrates again on rev 3: 88% from 8 to
+1, 97% from 48 to 36 and from 36 to 149. Most of the rest is the TX gain table,
+which the driver first loads with the last channel's results.
+
 The shared memory's reads are served from the window's `OBJ.RD`, without
 ops: they are the core's.
 
