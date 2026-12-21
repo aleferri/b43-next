@@ -114,6 +114,9 @@
 	for ((co) = 0; (co) < B67_PHY_AC_CORES * B67_PHY_AC_CORE_STRIDE; \
 	     (co) += B67_PHY_AC_CORE_STRIDE)
 
+/* Table 0x30's control cell: 0 while the VASIP program goes in, then 4 */
+#define B67_PHY_AC_VASIP_CTL			0x8000
+
 struct b67_wl;
 
 struct b67_phy_ac {
@@ -135,6 +138,8 @@ struct b67_phy_ac {
 	u16 ucode_patch;
 	/* The band of the chanspec being programmed, or of the last one */
 	bool band_2g;
+	/* Both VASIP files are there: each up loads them (and it beamforms) */
+	bool vasip;
 	/*
 	 * Of each OFDM rate, from 6 Mbit/s on: its power under the target, as
 	 * PHY TX control word 1 has it (b43's B43_TXH_AC_PHY1_TXPWR_OFFSET)
@@ -153,6 +158,7 @@ bool b67_phy_ac_chanspec_known(u16 chanspec);
 int b67_phy_ac_init_chanspec(struct b67_wl *wl, u16 chanspec);
 int b67_phy_ac_switch_chanspec(struct b67_wl *wl, u16 chanspec);
 void b67_phy_ac_set_power(struct b67_wl *wl, int dbm);
+bool b67_phy_ac_vasip_ok(struct b67_wl *wl);
 
 /*
  * phy_ac.c's, for phy_ac_cal.c and radio_20693.c: a poll of a PHY or radio

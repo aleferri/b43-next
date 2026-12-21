@@ -47,6 +47,7 @@
 
 #include <linux/bitfield.h>
 #include <linux/delay.h>
+#include <linux/firmware.h>
 #include <linux/minmax.h>
 #include <linux/unaligned.h>
 
@@ -2370,6 +2371,88 @@ static void b67_phy_ac_shm_counters(struct b67_wl *wl, u16 off, unsigned int n)
 	}
 }
 
+/* @n big-endian words of a VASIP file into table 0x30 from @cell */
+static void b67_phy_ac_vasip_words(struct b67_wl *wl, u16 cell,
+				   const __be32 *w, size_t n)
+{
+	u32 buf[64];
+	size_t i, k;
+
+	while (n) {
+		k = min(n, ARRAY_SIZE(buf));
+		for (i = 0; i < k; i++)
+			buf[i] = be32_to_cpu(w[i]);
+		b67_actab_write_bulk_locked(wl, 0x30, cell, 32, k, buf);
+		cell += k;
+		w += k;
+		n -= k;
+	}
+}
+
+/* The data file's records: a count, a cell of table 0x30 and the words */
+static bool b67_phy_ac_vasip_data(struct b67_wl *wl, bool load)
+{
+	const struct firmware *fw = wl->fw[B67_FW_VASIP_DATA];
+	const __be32 *w = (const __be32 *)(fw->data +
+					   sizeof(struct b67_fw_header));
+	size_t len = (fw->size - sizeof(struct b67_fw_header)) / sizeof(*w);
+	size_t pos = 0;
+	u32 count, cell;
+
+	while (pos + 2 <= len) {
+		count = be32_to_cpu(w[pos]);
+		cell = be32_to_cpu(w[pos + 1]);
+		if (count > len - pos - 2 || cell + count > B67_PHY_AC_VASIP_CTL)
+			return false;
+		if (load)
+			b67_phy_ac_vasip_words(wl, cell, w + pos + 2, count);
+		pos += 2 + count;
+	}
+	return pos == len;
+}
+
+/*
+ * Whether both VASIP files are there and fit table 0x30 below its control
+ * cell. Else the AC-PHY does not beamform: see ac.c's ac_txbf.
+ */
+bool b67_phy_ac_vasip_ok(struct b67_wl *wl)
+{
+	const struct firmware *prog = wl->fw[B67_FW_VASIP_PROG];
+
+	return prog && wl->fw[B67_FW_VASIP_DATA] &&
+	       (prog->size - sizeof(struct b67_fw_header)) / sizeof(u32) <=
+	       B67_PHY_AC_VASIP_CTL &&
+	       b67_phy_ac_vasip_data(wl, false);
+}
+
+/*
+ * The VASIP's program and data (scripts/b67-fwcutter.py), as the chip's
+ * firmware loads them once at its attach between the two writes of table
+ * 0x29: control cell 0 and the program from cell 0, then control cell 4 and
+ * the data. Here at each up: b67's resets keep table 0x30 (the firmware's
+ * program served b67 after brcmfmac), so once would do, but each time
+ * needs no state.
+ */
+static void b67_phy_ac_vasip_load(struct b67_wl *wl)
+{
+	const struct firmware *prog = wl->fw[B67_FW_VASIP_PROG];
+
+	if (!wl->ac.vasip)
+		return;
+	b67_phy_ac_tbl_lock(wl);
+	b67_actab_write_locked(wl, 0x30, B67_PHY_AC_VASIP_CTL, 32, 0);
+	b67_phy_ac_vasip_words(wl, 0,
+			       (const __be32 *)(prog->data +
+						sizeof(struct b67_fw_header)),
+			       (prog->size - sizeof(struct b67_fw_header)) /
+			       sizeof(u32));
+	b67_phy_ac_tbl_unlock(wl);
+	b67_phy_ac_tbl_lock(wl);
+	b67_actab_write_locked(wl, 0x30, B67_PHY_AC_VASIP_CTL, 32, 4);
+	b67_phy_ac_vasip_data(wl, true);
+	b67_phy_ac_tbl_unlock(wl);
+}
+
 /*
  * What an up sets once at its end: 0x1030, 0x05a0 to 0x05cb, the MAC's
  * interframe slot and words of the microcode, and table 0x29 (the AX-PHY's
@@ -2421,6 +2504,7 @@ static void b67_phy_ac_up_regs(struct b67_wl *wl)
 	b67_phy_ac_tbl_lock(wl);
 	b67_actab_write_locked(wl, 0x29, 0x0e4, 32, 0x1);
 	b67_phy_ac_tbl_unlock(wl);
+	b67_phy_ac_vasip_load(wl);
 	b67_phy_ac_tbl_lock(wl);
 	b67_actab_write_locked(wl, 0x29, 0x0e0, 32, 0x1);
 	b67_phy_ac_tbl_unlock(wl);

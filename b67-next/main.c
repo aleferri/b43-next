@@ -8739,6 +8739,9 @@ static const struct b67_chip b67_chips[] = {
 		.initvals	= "ac33initvals65",
 		.initvalsx	= "ac33initvalsx65",
 		.bsinitvals	= "ac33bsinitvals65",
+		/* Optional on the AC-PHY: without them it does not beamform */
+		.vasip_prog	= "vasip_pmw65",
+		.vasip_data	= "vasip_dmw65",
 		.chanspec	= { 0xd024, 0xd024 },	/* 36/20 */
 		.ac		= true,
 		.lmac		= &b67_lmac_rev65,
@@ -8803,7 +8806,8 @@ static bool b67_iv_ok(const struct firmware *fw)
 
 /* @unit: the size of the file's words, 0 for initvals */
 static int b67_request_fw(struct b67_wl *wl, const char *name,
-			  enum b67_fw_file file, u8 type, unsigned int unit)
+			  enum b67_fw_file file, u8 type, unsigned int unit,
+			  bool optional)
 {
 	struct device *dev = &wl->core->dev;
 	const struct b67_fw_header *hdr;
@@ -8812,7 +8816,14 @@ static int b67_request_fw(struct b67_wl *wl, const char *name,
 	int err;
 
 	snprintf(fwname, sizeof(fwname), "b67/%s.fw", name);
-	err = request_firmware(&blob, fwname, dev);
+	if (optional) {
+		/* Absent, it says -ENOMEM on the AP-344's kernel: any error */
+		err = firmware_request_nowarn(&blob, fwname, dev);
+		if (err)
+			return 0;
+	} else {
+		err = request_firmware(&blob, fwname, dev);
+	}
 	if (err == -ENOENT) {
 		dev_err(dev, "Firmware file \"%s\" not found\n", fwname);
 		return err;
@@ -8912,7 +8923,9 @@ int b67_request_all_fw(struct b67_wl *wl)
 	for (i = 0; i < B67_NR_FW && !err; i++)
 		if (files[i].name)
 			err = b67_request_fw(wl, files[i].name, i,
-					     files[i].type, files[i].unit);
+					     files[i].type, files[i].unit,
+					     n->ac && (i == B67_FW_VASIP_PROG ||
+						       i == B67_FW_VASIP_DATA));
 	if (!err)
 		err = b67_iv_rev_check(wl, wl->fw[B67_FW_INITVALS],
 				       B67_SHM_SHARED, B67_SHM_SH_WLCOREREV);
