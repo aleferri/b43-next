@@ -49,14 +49,18 @@ static unsigned int b43_sdio_get_quirks(u16 vendor, u16 device)
 static void b43_sdio_interrupt_dispatcher(struct sdio_func *func)
 {
 	struct b43_sdio *sdio = sdio_get_drvdata(func);
+	void (*handler)(struct b43_wldev *dev) = sdio->irq_handler;
 	struct b43_wldev *dev = sdio->irq_handler_opaque;
 
-	if (unlikely(b43_status(dev) < B43_STAT_STARTED))
+	if (unlikely(!handler || b43_status(dev) < B43_STAT_STARTED))
 		return;
 
+	WRITE_ONCE(sdio->irq_running, true);
 	sdio_release_host(func);
-	sdio->irq_handler(dev);
+	handler(dev);
 	sdio_claim_host(func);
+	WRITE_ONCE(sdio->irq_running, false);
+	wake_up(&sdio->irq_wait);
 }
 
 int b43_sdio_request_irq(struct b43_wldev *dev,
@@ -82,11 +86,20 @@ void b43_sdio_free_irq(struct b43_wldev *dev)
 	struct sdio_func *func = bus->host_sdio;
 	struct b43_sdio *sdio = sdio_get_drvdata(func);
 
+	/*
+	 * sdio_release_irq() waits for the interrupt's thread with the host
+	 * claimed, and a handler still running claims it for its accesses:
+	 * let that one end first, and no other start.
+	 */
+	sdio_claim_host(func);
+	sdio->irq_handler = NULL;
+	sdio_release_host(func);
+	wait_event(sdio->irq_wait, !READ_ONCE(sdio->irq_running));
+
 	sdio_claim_host(func);
 	sdio_release_irq(func);
 	sdio_release_host(func);
 	sdio->irq_handler_opaque = NULL;
-	sdio->irq_handler = NULL;
 }
 
 static int b43_sdio_probe(struct sdio_func *func,
@@ -145,6 +158,7 @@ static int b43_sdio_probe(struct sdio_func *func,
 		dev_err(&func->dev, "failed to allocate ssb bus\n");
 		goto err_disable_func;
 	}
+	init_waitqueue_head(&sdio->irq_wait);
 	error = ssbn_bus_sdiobus_register(&sdio->ssb, func,
 					 b43_sdio_get_quirks(vendor, device));
 	if (error) {

@@ -2,6 +2,7 @@
 #ifndef B43_SDIO_H_
 #define B43_SDIO_H_
 
+#include <linux/wait.h>
 #include <ssb-next/ssbn.h>
 
 struct b43_wldev;
@@ -13,6 +14,9 @@ struct b43_sdio {
 	struct ssbn_bus ssb;
 	void *irq_handler_opaque;
 	void (*irq_handler)(struct b43_wldev *dev);
+	/* The handler runs, which it does without the host claimed */
+	bool irq_running;
+	wait_queue_head_t irq_wait;
 };
 
 int b43_sdio_request_irq(struct b43_wldev *dev,
