@@ -55,8 +55,6 @@
 #include "beacon.h"
 #include "lo.h"
 #include "sdio.h"
-#include "radio_2057.h"
-#include "radio_2059.h"
 #include <linux/mmc/sdio_func.h>
 #ifdef CONFIG_B43_NEXT_PHY_AX
 #include "../b67-next/driver.h"
@@ -8718,35 +8716,10 @@ static void b43_wireless_exit(struct b43_bus_dev *dev, struct b43_wl *wl)
 #endif
 
 /*
- * The radio 2059 of the HT-PHY and the radio 2057 rev 9 of the N-PHY tune
- * only the channels and 40 MHz centres of their tables
- * (b43_phy_ht_get_channeltab_e_r2059(), r2057_get_chantabent_rev7()).
- */
-static bool b43_radio_tunes(struct b43_wldev *dev, u16 freq)
-{
-	switch (dev->phy.type) {
-#ifdef CONFIG_B43_NEXT_PHY_HT
-	case B43_PHYTYPE_HT:
-		return b43_phy_ht_get_channeltab_e_r2059(dev, freq);
-#endif
-#ifdef CONFIG_B43_NEXT_PHY_N
-	case B43_PHYTYPE_N: {
-		const struct b43_nphy_chantabent_rev7 *e;
-		const struct b43_nphy_chantabent_rev7_2g *e_2g;
-
-		r2057_get_chantabent_rev7(dev, freq, &e, &e_2g);
-		return e || e_2g;
-	}
-#endif
-	}
-	return true;
-}
-
-/*
  * cfg80211 allows 40 MHz on any two adjacent channels, such as 40 and 44
  * (centre 5210 MHz), and sets the HT40 flags again on each regulatory
  * change, before it calls the notifier: keep the 5 GHz channels of the
- * radios above to their tables' channels and pairs here.
+ * radios with a table (the radio_tunes op) to its channels and pairs here.
  */
 static void b43_restrict_5ghz(struct b43_wl *wl)
 {
@@ -8756,17 +8729,17 @@ static void b43_restrict_5ghz(struct b43_wl *wl)
 	struct ieee80211_channel *c;
 	unsigned int i;
 
-	if (!dev || !band ||
+	if (!dev || !dev->phy.ops || !dev->phy.ops->radio_tunes || !band ||
 	    (band->channels != b43_5ghz_htphy_chantable &&
 	     band->channels != b43_5ghz_nphy_chantable_r2057_rev9))
 		return;
 	for (i = 0; i < band->n_channels; i++) {
 		c = &band->channels[i];
-		if (!b43_radio_tunes(dev, c->center_freq))
+		if (!dev->phy.ops->radio_tunes(dev, c->center_freq))
 			c->flags |= IEEE80211_CHAN_DISABLED;
-		if (!b43_radio_tunes(dev, c->center_freq + 10))
+		if (!dev->phy.ops->radio_tunes(dev, c->center_freq + 10))
 			c->flags |= IEEE80211_CHAN_NO_HT40PLUS;
-		if (!b43_radio_tunes(dev, c->center_freq - 10))
+		if (!dev->phy.ops->radio_tunes(dev, c->center_freq - 10))
 			c->flags |= IEEE80211_CHAN_NO_HT40MINUS;
 	}
 }
