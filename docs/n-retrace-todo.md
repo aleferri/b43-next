@@ -97,10 +97,7 @@ Open:
   chip, reads its SROM and starts hostapd on channel 36 at 40 MHz. The MAC
   suspends its ucode left unanswered waited on the N-PHY's RX I/Q estimate,
   which the chip models now. A station (`boardd.py --station`, MCS 7 at
-  40 MHz) authenticates, associates and uploads 20 A-MPDUs, 324 frames,
-  when the chip's FRAMELEN counts every byte (`--framelen-short 0`); with
-  b43-tools' default for corerev 30, 2 bytes never counted, hostapd drops
-  its authentication ("too short payload").
+  40 MHz) authenticates, associates and uploads 20 A-MPDUs, 324 frames.
 
 ## wl's calibration at `up`, as measured
 
