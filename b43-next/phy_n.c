@@ -7836,6 +7836,17 @@ static const u32 b43_nphy_papd_scalar[] = {
 	0x005805d7, 0x0053062f, 0x004e068d, 0x004a06f1,
 };
 
+/* The TX to RX coupler the calibration measures through, by band and core */
+static const u16 b43_nphy_papd_atten[2][2] = {
+	{ R2057_TX0_TXRXCOUPLE_2G_ATTEN, R2057_TX1_TXRXCOUPLE_2G_ATTEN },
+	{ R2057_TX0_TXRXCOUPLE_5G_ATTEN, R2057_TX1_TXRXCOUPLE_5G_ATTEN },
+};
+
+static const u16 b43_nphy_papd_pwrup[2][2] = {
+	{ R2057_TX0_TXRXCOUPLE_2G_PWRUP, R2057_TX1_TXRXCOUPLE_2G_PWRUP },
+	{ R2057_TX0_TXRXCOUPLE_5G_PWRUP, R2057_TX1_TXRXCOUPLE_5G_PWRUP },
+};
+
 struct nphy_papd_restore_state {
 	u16 afectl[2];
 	u16 afe_override[2];
@@ -7872,12 +7883,9 @@ static void b43_nphy_papd_cal_setup(struct b43_wldev *dev,
 	static const u16 afe_override[] = {
 		B43_NPHY_AFECTL_OVER1, B43_NPHY_AFECTL_OVER
 	};
-	static const u16 atten[] = {
-		R2057_TX0_TXRXCOUPLE_2G_ATTEN, R2057_TX1_TXRXCOUPLE_2G_ATTEN
-	};
-	static const u16 pwrup[] = {
-		R2057_TX0_TXRXCOUPLE_2G_PWRUP, R2057_TX1_TXRXCOUPLE_2G_PWRUP
-	};
+	bool ghz5 = b43_current_band(dev->wl) == NL80211_BAND_5GHZ;
+	const u16 *atten = b43_nphy_papd_atten[ghz5];
+	const u16 *pwrup = b43_nphy_papd_pwrup[ghz5];
 	u8 off_core = core ^ 1;
 	int i;
 
@@ -7910,6 +7918,8 @@ static void b43_nphy_papd_cal_setup(struct b43_wldev *dev,
 	b43_phy_set(dev, afe_override[off_core], 0x4);
 
 	b43_radio_write(dev, pwrup[core], 0xC);
+	if (ghz5)
+		b43_radio_write(dev, atten[core], 0xF0);
 	b43_radio_write(dev, pwrup[off_core], 0);
 	b43_radio_write(dev, atten[off_core], 0xFF);
 
@@ -7920,12 +7930,16 @@ static void b43_nphy_papd_cal_setup(struct b43_wldev *dev,
 static void b43_nphy_papd_cal_cleanup(struct b43_wldev *dev,
 				      struct nphy_papd_restore_state *state)
 {
+	bool ghz5 = b43_current_band(dev->wl) == NL80211_BAND_5GHZ;
+	int i;
+
 	b43_nphy_stop_playback(dev);
 
-	b43_radio_write(dev, R2057_TX0_TXRXCOUPLE_2G_PWRUP, 0);
-	b43_radio_write(dev, R2057_TX0_TXRXCOUPLE_2G_ATTEN, state->atten[0]);
-	b43_radio_write(dev, R2057_TX1_TXRXCOUPLE_2G_PWRUP, 0);
-	b43_radio_write(dev, R2057_TX1_TXRXCOUPLE_2G_ATTEN, state->atten[1]);
+	for (i = 0; i < 2; i++) {
+		b43_radio_write(dev, b43_nphy_papd_pwrup[ghz5][i], 0);
+		b43_radio_write(dev, b43_nphy_papd_atten[ghz5][i],
+				state->atten[i]);
+	}
 
 	b43_nphy_rf_ctl_override_one_to_many(dev, N_RF_CTL_OVER_CMD_TX_PU, 0,
 					     3, true);
@@ -7951,19 +7965,54 @@ static void b43_nphy_papd_cal_cleanup(struct b43_wldev *dev,
 	b43_nphy_rf_ctl_override_rev7(dev, 0x80, 0, 0, true, 1);
 }
 
-/* Returns whether the last epsilon of the calibration saturated */
-static bool b43_nphy_papd_cal_core(struct b43_wldev *dev, u8 core, u8 pad,
+/*
+ * Average the epsilons 0-35 of a core over 5 entries: brcmsmac's
+ * wlc_phy_a1_nphy(), at 5 GHz after the calibration.
+ */
+static void b43_nphy_papd_smooth(struct b43_wldev *dev, u8 core)
+{
+	u32 tab = B43_NTAB32(31 + 2 * core, 0);
+	u32 in[64], out[36];
+	int i, j;
+
+	b43_ntab_read_bulk(dev, tab, ARRAY_SIZE(in), in);
+	for (i = 0; i < ARRAY_SIZE(out); i++) {
+		int first = max(i - 2, 0), n = i + 2 - first + 1;
+		s32 eps_i = 0, eps_q = 0;
+
+		for (j = first; j <= i + 2; j++) {
+			eps_i += sign_extend32(in[j], 12);
+			eps_q += sign_extend32(in[j] >> 13, 12);
+		}
+		out[i] = ((u32)(eps_q / n) << 13) | ((eps_i / n) & 0x1FFF);
+	}
+	b43_ntab_write_bulk(dev, tab, ARRAY_SIZE(out), out);
+}
+
+/*
+ * One calibration of a core, at @gain: the PAD's at 2.4 GHz, the PGA's at 5.
+ * Returns whether its last epsilon saturated.
+ */
+static bool b43_nphy_papd_cal_core(struct b43_wldev *dev, u8 core, u8 gain,
 				   bool gain_search)
 {
 	struct nphy_txgains gains = b43_nphy_get_tx_gains(dev);
+	bool ghz5 = b43_current_band(dev->wl) == NL80211_BAND_5GHZ;
 	u8 off_core = core ^ 1;
 	u16 bbmult = b43_is_40mhz(dev) ? 45 : 64;
 	u16 txgain, cmd;
 	s32 eps_i, eps_q;
 	u32 eps;
 
+	if (ghz5) {
+		gains.pga[core] = gain;
+		bbmult = b43_is_40mhz(dev) ? 75 : 107;
+	} else {
+		gains.pad[core] = gain;
+	}
 	txgain = (gains.tx_lpf[core] << 15) | (gains.txgm[core] << 12) |
-		 (gains.pga[core] << 8) | (pad << 3) | gains.ipa[core];
+		 (gains.pga[core] << 8) | (gains.pad[core] << 3) |
+		 gains.ipa[core];
 	b43_nphy_rf_ctl_override_one_to_many(dev, N_RF_CTL_OVER_CMD_TX_GAIN,
 					     txgain, BIT(core), false);
 
@@ -7975,7 +8024,7 @@ static bool b43_nphy_papd_cal_core(struct b43_wldev *dev, u8 core, u8 pad,
 	b43_phy_maskset(dev, core ? B43_NPHY_PAPD_CAL_SHIFTS1 :
 				    B43_NPHY_PAPD_CAL_SHIFTS0,
 			0xF000, 0x0BB3);
-	b43_phy_write(dev, 0x2E5, 0x20);
+	b43_phy_write(dev, 0x2E5, ghz5 && gain_search ? 0x10 : 0x20);
 	b43_phy_maskset(dev, B43_NPHY_PAPD_CAL_YREFEPSILON, ~0x003F, 25);
 	b43_phy_maskset(dev, B43_NPHY_PAPD_CAL_ADDRESS, ~0x3F3F,
 			(63 << 8) | (gain_search ? 55 : 25));
@@ -7992,6 +8041,8 @@ static bool b43_nphy_papd_cal_core(struct b43_wldev *dev, u8 core, u8 pad,
 
 	b43_ntab_write(dev, B43_NTAB32(31 + 2 * core, 25), 0);
 	eps = b43_ntab_read(dev, B43_NTAB32(31 + 2 * core, 63));
+	if (ghz5 && !gain_search)
+		b43_nphy_papd_smooth(dev, core);
 
 	b43_nphy_rf_ctl_override_one_to_many(dev, N_RF_CTL_OVER_CMD_TX_GAIN,
 					     txgain, BIT(core), true);
@@ -8002,8 +8053,8 @@ static bool b43_nphy_papd_cal_core(struct b43_wldev *dev, u8 core, u8 pad,
 	       eps_q == 4095 || eps_q == -4096;
 }
 
-/* Step the PAD gain down from 15 to the lowest one at which the PA saturates */
-static u8 b43_nphy_papd_find_pad(struct b43_wldev *dev, u8 core)
+/* Step the gain down from 15 to the lowest one at which the PA saturates */
+static u8 b43_nphy_papd_find_gain(struct b43_wldev *dev, u8 core)
 {
 	bool saturated, prev = false;
 	int i, step = 0;
@@ -8039,11 +8090,12 @@ static void b43_nphy_papd_cal(struct b43_wldev *dev)
 {
 	struct b43_phy_n *nphy = dev->phy.n;
 	struct nphy_papd_restore_state state;
-	const s16 *pad_gain_delta = b43_ntab_get_rf_pwr_offset_table(dev);
+	/* Of each PAD gain at 2.4 GHz, of each PGA gain at 5 */
+	const s16 *gain_delta = b43_ntab_get_rf_pwr_offset_table(dev);
 	bool txpwrctrl = nphy->txpwrctrl;
+	int i, offset;
 	u16 bbcfg;
-	u8 core, pad[2];
-	int i;
+	u8 core, gain[2];
 
 	b43_cal_begin(dev, B43_CAL_PAPD);
 	b43_nphy_stay_in_carrier_search(dev, true);
@@ -8075,15 +8127,16 @@ static void b43_nphy_papd_cal(struct b43_wldev *dev)
 	state.bbmult = b43_ntab_read(dev, B43_NTAB16(15, 87));
 	for (core = 0; core < 2; core++) {
 		b43_nphy_papd_cal_setup(dev, &state, core);
-		pad[core] = b43_nphy_papd_find_pad(dev, core);
-		b43_nphy_papd_cal_core(dev, core, pad[core], false);
+		gain[core] = b43_nphy_papd_find_gain(dev, core);
+		b43_nphy_papd_cal_core(dev, core, gain[core], false);
 		b43_nphy_papd_cal_cleanup(dev, &state);
 	}
 
+	offset = b43_current_band(dev->wl) == NL80211_BAND_2GHZ ? -1 : 2 - 9;
 	for (core = 0; core < 2; core++) {
 		nphy->papd_epsilon_offset[core] =
-			-60 + 27 - 1 - (pad_gain_delta[pad[core]] + 1) / 2;
-		b43_cal_report(dev, N_CAL_PAPD_EPS, core, pad[core],
+			-60 + 27 + offset - (gain_delta[gain[core]] + 1) / 2;
+		b43_cal_report(dev, N_CAL_PAPD_EPS, core, gain[core],
 			       (s16)nphy->papd_epsilon_offset[core]);
 		b43_phy_maskset(dev, core ? B43_NPHY_EPS_TABLE_ADJ1 :
 					    B43_NPHY_EPS_TABLE_ADJ0,
@@ -8543,6 +8596,7 @@ static void b43_nphy_perical_run(struct b43_wldev *dev)
 	switch (nphy->mphase_cal_phase_id) {
 	case 1:
 		nphy->perical_last = jiffies;
+		nphy->perical_first = full;
 		nphy->txiqlocal_chanspec.center_freq =
 			dev->phy.chandef->chan->center_freq;
 		nphy->txiqlocal_chanspec.channel_type =
@@ -8576,6 +8630,10 @@ static void b43_nphy_perical_run(struct b43_wldev *dev)
 	case 10:
 		b43_nphy_tx_pwr_ctrl_coef_setup(dev);
 		b43_nphy_rssi_cal(dev);
+		if (nphy->perical_first) {
+			b43_nphy_tx_power_ctl_idle_tssi(dev);
+			b43_nphy_tx_power_ctl_setup(dev);
+		}
 		/* TODO: the VCO calibration of radio 2056 */
 		if (dev->phy.rev >= 7)
 			b43_radio_2057_vcocal(dev);
@@ -8626,7 +8684,7 @@ static void b43_nphy_perical_work(struct work_struct *work)
 	if (!nphy->mphase_cal_phase_id)
 		return;
 	if (b43_status(dev) < B43_STAT_STARTED || !dev->phy.radio_on ||
-	    !b43_nphy_2057_rev9_2g(dev)) {
+	    !b43_nphy_2057_rev9(dev)) {
 		b43_nphy_perical_mphase_reset(dev);
 		return;
 	}
@@ -8653,7 +8711,7 @@ static void b43_nphy_perical(struct b43_wldev *dev,
 {
 	struct b43_phy_n *nphy = dev->phy.n;
 
-	if (nphy->perical != 2 || !b43_nphy_2057_rev9_2g(dev))
+	if (nphy->perical != 2 || !b43_nphy_2057_rev9(dev))
 		return;
 
 	switch (reason) {
@@ -8900,7 +8958,7 @@ static int b43_phy_initn(struct b43_wldev *dev)
 				 */
 				nphy->init_cal_pending = true;
 			} else if (nphy->mphase_cal_phase_id == 0 &&
-				   b43_nphy_2057_rev9_2g(dev)) {
+				   b43_nphy_2057_rev9(dev)) {
 				b43_nphy_perical(dev, B43_NPHY_PERICAL_PHYINIT);
 			} else if (nphy->mphase_cal_phase_id == 0) {
 				/*
@@ -9648,7 +9706,7 @@ static void b43_nphy_txpwr_papd_cal(struct b43_wldev *dev)
 	u8 rxchain = nphy->phyrxchain;
 	u8 core;
 
-	if (!b43_nphy_2057_rev9_2g(dev) || !b43_nphy_ipa(dev) ||
+	if (!b43_nphy_2057_rev9(dev) || !b43_nphy_ipa(dev) ||
 	    !nphy->txpwrctrl || nphy->mphase_cal_phase_id ||
 	    !dev->phy.radio_on ||
 	    dev->wl->hw->conf.flags & IEEE80211_CONF_OFFCHANNEL)
