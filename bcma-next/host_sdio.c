@@ -48,23 +48,32 @@
 #define BCMN_SDIO_BLOCK_SIZE		64
 #define BCMN_SDIO_BUF_SIZE		2048
 
-/* host claimed */
+/*
+ * Host claimed. Of the window's address, only the bytes that change are
+ * written, a request each.
+ */
 static int bcmn_sdio_set_window(struct bcmn_bus *bus, u32 addr)
 {
+	static const u32 reg[] = {
+		BCMN_SDIO_SBADDRLOW, BCMN_SDIO_SBADDRMID, BCMN_SDIO_SBADDRHIGH,
+	};
 	struct sdio_func *func = bus->host_sdio;
 	u32 win = addr & BCMN_SDIO_WIN_MASK;
-	int err = 0;
+	u32 old = bus->sdio_window;
+	int err = 0, i;
 
-	if (likely(win == bus->sdio_window))
+	if (likely(win == old))
 		return 0;
 
 	bus->sdio_window = BCMN_SDIO_WIN_NONE;
-	sdio_writeb(func, (win >> 8) & 0xff, BCMN_SDIO_SBADDRLOW, &err);
-	if (!err)
-		sdio_writeb(func, (win >> 16) & 0xff, BCMN_SDIO_SBADDRMID,
-			    &err);
-	if (!err)
-		sdio_writeb(func, win >> 24, BCMN_SDIO_SBADDRHIGH, &err);
+	for (i = 0; i < ARRAY_SIZE(reg) && !err; i++) {
+		unsigned int shift = 8 * (i + 1);
+
+		if (old != BCMN_SDIO_WIN_NONE &&
+		    ((old ^ win) >> shift & 0xff) == 0)
+			continue;
+		sdio_writeb(func, (win >> shift) & 0xff, reg[i], &err);
+	}
 	if (!err)
 		bus->sdio_window = win;
 	return err;
