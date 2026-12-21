@@ -2800,6 +2800,10 @@ static void b43_nphy_gain_ctl_workarounds_2057_rev9_5g(struct b43_wldev *dev)
 
 	b43_phy_set(dev, B43_NPHY_RXCTL, 0x2000);
 	b43_phy_mask(dev, B43_NPHY_RXCTL, ~0x2000);
+
+	b43_phy_write(dev, B43_NPHY_BPHY_CTL1, 0);
+	b43_phy_write(dev, B43_NPHY_CRSHIGHPOWTHRESHOLD1U, 0xa580);
+	b43_phy_write(dev, B43_NPHY_CRSHIGHPOWTHRESHOLD1L, 0xa580);
 }
 
 static void b43_nphy_gain_ctl_workarounds_rev7(struct b43_wldev *dev)
@@ -8992,14 +8996,14 @@ static void b43_nphy_channel_setup(struct b43_wldev *dev,
 			/* TODO: Off for channels 1-11, but check 12-14! */
 		} else if (phy->rev >= 16) {
 			/*
-			 * wl on the HP BCM43228: off on channels 1-13 and on
-			 * every 5 GHz channel at 20 MHz but 128, off on the 40
-			 * MHz centres 38 and 46, on at 151.
+			 * wl on the BCM43228: on at channel 128 at 20 MHz and
+			 * at the 40 MHz centres 102 and 151, off elsewhere.
 			 */
 			u16 freq = dev->phy.chandef->center_freq1;
 
-			spuravoid = b43_is_40mhz(dev) ? freq == 5755 :
-							freq == 5640;
+			spuravoid = b43_is_40mhz(dev) ?
+					freq == 5510 || freq == 5755 :
+					freq == 5640;
 		} else if (phy->rev >= 7) {
 			if (!b43_is_40mhz(dev)) { /* 20MHz */
 				if (ch == 13 || ch == 14 || ch == 153)
