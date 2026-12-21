@@ -8178,11 +8178,15 @@ static enum b43_txpwr_result b43_nphy_op_recalc_txpower(struct b43_wldev *dev,
 					 phy->rev >= 5, phy->rev >= 3);
 	}
 	/*
-	 * Radio 2057 rev 9: lower limits, then the N-PHY's 6 quarter-dB, both
-	 * before the regulatory and user limits, which stay the power sent.
+	 * Radio 2057 rev 9: at 2.4 GHz lower limits, at 5 GHz the rates of the
+	 * width in use, then the N-PHY's 6 quarter-dB, all before the
+	 * regulatory and user limits, which stay the power sent.
 	 */
-	if (b43_nphy_2057_rev9_2g(dev)) {
-		b43_nphy_2057_rev9_limit_txpower(dev, ppr);
+	if (phy->rev >= 7 && phy->radio_rev == 9) {
+		if (band == B43_BAND_2G)
+			b43_nphy_2057_rev9_limit_txpower(dev, ppr);
+		else
+			b43_nphy_ppr_width_in_use(dev, ppr);
 		b43_ppr_add(ppr, -6);
 	}
 
