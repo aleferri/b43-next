@@ -661,25 +661,10 @@
 #define SSBN_SPROM11_DOT11AGDUPHRPO	0x01B2
 #define SSBN_SPROM11_DOT11AGDUPLRPO	0x01B4
 
-#define SSBN_SPROM12_AGBG10		0x00A2
-#define SSBN_SPROM12_AGBG2A0		0x00A4
-#define SSBN_SPROM12_AGA21		0x00A6
-
-#define SSBN_SPROM12_PWR_INFO_CORE0	0x0200
-#define SSBN_SPROM12_PWR_INFO_CORE1	0x0290
-#define SSBN_SPROM12_PWR_INFO_CORE2	0x0320
-
-#define SSBN_SPROM12_PWR_MAXP2GA		0x0000
-#define SSBN_SPROM12_PWR_RXGAINS1	0x000A
-#define SSBN_SPROM12_PWR_MAXP5GA		0x000C
-#define SSBN_SPROM12_PWR_PA5GA		0x0010
-#define SSBN_SPROM12_PWR_PA5GA_BW80	0x0068
-#define SSBN_SPROM12_PWR_PA5GA_BW80HI	0x0088
-
 /*
- * SROM rev 13 keeps every rev 11 field outside the per-chain blocks where rev
- * 11 has it. The blocks move, one more chain, and grow to 0x90 bytes; the 5
- * GHz mid and high rx gains leave them.
+ * SROM revs 12 and 13 keep every rev 11 field outside the per-chain blocks
+ * where rev 11 has it. The blocks move and grow to 0x90 bytes; the 5 GHz mid
+ * and high rx gains leave them. Core 3 is rev 13's alone.
  */
 #define SSBN_SPROM13_PWR_INFO_CORE0	0x0200
 #define SSBN_SPROM13_PWR_INFO_CORE1	0x0290

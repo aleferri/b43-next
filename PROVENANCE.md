@@ -18,9 +18,9 @@ Paths below are relative to `43602/src`.
   masks and field order. Rev 12 has 512 words. Paths start at 256, 328
   and 400. Words 81–83 hold agbg0–2 and aga0–2, high byte first.
   Path words 6 and 7 hold maxp5gb0a through maxp5gb3a, low byte first.
-  Word 0 holds maxp2ga and maxp5gb4a. The extractor keeps b4 separate.
-  It reads the 20 MHz PA table and the first and last 80 MHz groups.
-  The 5gm and 5gh RX entries are commented out in the vendor table.
+  Word 0 holds maxp2ga and maxp5gb4a. The paths are laid out as rev 13's
+  first three. Words 483–485 hold the 5gm and 5gh RX gains of each chain;
+  the vendor table's per-path entries for them are commented out.
 - `shared/bcmsrom.c` handles `SRFL_ETHADDR` high byte first in words
   72–74. The synthetic vector (`make -C test/sprom check-r12`) checks
   this order. The [public MacBook capture](https://github.com/aleferri/b43-next-traces/tree/main/bcm43602-rev1/macbook-pro-2015#redaction)
