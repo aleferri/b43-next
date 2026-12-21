@@ -78,8 +78,8 @@ says.
   as wl does.
 - The TX power at 5 GHz: the SROM's rates less 6 quarter-dB, of the width in
   use. The target (0x1ea) and tables 26/27 at 0x044-0x093 are wl
-  7.14.89.14's without a locale's limits, but MCS 7 and 15 on the centre
-  151, 1 dB lower in both wl.
+  7.14.89.14's without a locale's limits, MCS 7 and 15 1 dB lower on the
+  centre 151 included.
 - The band init's tail at 5 GHz, as `b43_nphy_channel_setup_2057_rev9()`:
   0x09f, `NONPAYDECODETIMEOUTLEN`, `TISRC_TLEN` at 40 MHz, `TIMEOUTEN`,
   0x30b, the XTAL sizes (radio 0x00e, 0x00f, 0x030, 0x0ce, on both bands),
@@ -90,14 +90,25 @@ says.
   gain at 5 GHz, the 5 GHz TX gain table (the harness lacked the SROM's 5 GHz
   values) and the RF power offsets at 5 GHz.
 
+- The periodic calibration at 5 GHz too, after each channel change and every
+  two minutes: `b43_nphy_perical_run()` leaves what wl's run on the centre 38
+  does (#1569500-#1598420). On a channel's first run, as wl, the idle TSSI
+  and the power control's setup come between the RSSI and VCO calibrations.
+- The TX gain pre-calibration, in both bands: see below.
+- The PAPD at 5 GHz: the gain search on the PGA, the 5G coupler, baseband
+  multiplier 107 at 20 MHz and 75 at 40, epsilon entries 0-35 smoothed over
+  5. The writes are wl's at both widths; wl 7.14.89.14 starts the full pass at
+  17 (0x29f), wl 6.30.223.248 and b43 at 25.
+- `TSSIA` 0x21 at 5 GHz, the TSSI gain the power loop runs with.
+- On N-PHY rev 7 and later, the T/R switch forced to 2 on both cores in the
+  TX I/Q-LO calibration, and 0x2ff bit 13 released after it and after the RX
+  I/Q one; on revs 16 and 17, the carrier search off until the samples play.
+
 Open:
 
-- The PAPD calibration at 5 GHz: wl runs it on the channels it associates on
-  (0x2be, 16 starts, then `EPS_TABLE_ADJ`), b43 on this radio at 2.4 GHz
-  only (`b43_nphy_papd_cal()`: the 2G coupler, the 2.4 GHz PAD search).
-- The periodic calibration at 5 GHz: `b43_nphy_perical()` is 2.4 GHz only
-  on this radio, so that the I/Q calibrations of the PHY init stay after a
-  channel change in the band; wl runs them again.
+- wl's interference mitigation: once associated it lowers the initial RX gain
+  (0x020/0x021, 0x2a7/0x2a8, table 7 at 0x106) and moves the CRS threshold
+  (0x27d, 0x280, 0x283) with the noise it measures.
 - wl 6.30.223.248 caps the capture's 5 GHz powers further, below channel 149
   most, by its locale; b43 has cfg80211's limits.
 - After the band inits these still differ: the TX power control (0x1e7,
@@ -107,8 +118,6 @@ Open:
   9 at 0x010-0x038; at 40 MHz also 0x08f, 0x091/0x092, 0x0a5, radio
   0x17a/0x17b and 0x19a/0x19b, and table 17 (zero in wl, b43's calibration
   tone); at 2.4 GHz 0x340/0x341, 0x343 and table 7 at 0x090.
-- wl writes table 30 at 0x002 (0x44444444) on every switch; b43 does not.
-- At a spur channel wl sets `BBCFG_RSTRX` twice; b43 once.
 - wl 6.30.223.248 differs from the BCM43227's wl that b43's 2.4 GHz code
   follows: it writes the band init's tail at band inits only (b43 on every
   switch), never 0x324, on every 2.4 GHz switch table 16 at 0x12-0x15 and
@@ -119,7 +128,9 @@ Open:
   chip, reads its SROM and starts hostapd on channel 36 at 40 MHz. The MAC
   suspends its ucode left unanswered waited on the N-PHY's RX I/Q estimate,
   which the chip models now. A station (`boardd.py --station`, MCS 7 at
-  40 MHz) authenticates, associates and uploads 20 A-MPDUs, 324 frames.
+  40 MHz) authenticates, associates and uploads 20 A-MPDUs, 324 frames, on
+  channels 36 and 157, and at 20 MHz on 36 and 6. The chip does not model the
+  analog side: what the calibrations find needs the board.
 
 ## wl's calibration at `up`, as measured
 
@@ -130,7 +141,7 @@ an older wl), on `cold-2g6-20`:
 |---|---|
 | #10686-#10695 | the original power index from `C1/C2_TXPCTL_STAT` 0x1ed/0x1ee, the original TX gain from table 7 at 0x110 (0x101a on both cores) |
 | #10873 | TX power control off (0x1e7 0xe019 -> 0x0019) |
-| #10873-#13659 | **the TX gain pre-calibration** (`b43_nphy_precal_txgain_2057_rev14_epa()`) |
+| #10873-#13659 | **the TX gain pre-calibration** (`b43_nphy_precal_txgain()`) |
 | #13660-#13841 | the power index read again, the TX power control |
 | #13842-... | the TX I/Q-LO calibration at the gain the pre-calibration found: table 7 at 0x110 = 0x10fa on both cores (#13877) |
 | ...-#31821 | the RX I/Q calibration and the save |
@@ -178,3 +189,20 @@ multiplier is on, and the mean of its ten RSSI reads, 6-bit signed):
 | cold-2g6-20 | 14 / 31: 20 | 13 / 31: 19 | pad 31 (0x10fa) |
 | cold-2g6l-40 | 22 / 19: 16 | 20 / 19: 14 | pad 24 (0x10c2) |
 | cold-2g1l-40 | 21 / 19: 15 | 19 / 31: 26 | pad 24 (0x10c2) |
+
+**On the BCM43228** (radio 2057 rev 9) wl 6.30.223.248 and 7.14.89.14 run the
+same search in both bands, and walk on until the TSSI reaches the target:
+
+| radio, band | steps | from | target | table 8, 0x0b/0x1b and 0x0f/0x1f |
+|---|---|---|---|---|
+| rev 14, 2.4 GHz | pad 6, 8, 10, 12, 15, 19, 24, 31 | 24 | 20 | 0x019e, 0x0005 |
+| rev 9, 2.4 GHz | the same, gain 0x6007 | 15 | 21 | 0x007c, 0x0001 |
+| rev 9, 5 GHz | pga 6 to 14, gain 0x707f | 10 | 15 | 0x0070, 0x0004 |
+
+At the first step a delta at or over the target means down. The walk ends at
+the first step on or past the target, or at the end of the steps; of the last
+two, the closer one stays, the last if they tie. The mean is truncated to an
+integer before the idle TSSI comes off. Each core keeps its own gain. The rule
+gives every step and choice of wl in the capture, in two runs over the
+channels and in one with a TSSI made up to send it up and down (Revèrbd's
+`hp-182c-d6220`): 160 of 160.

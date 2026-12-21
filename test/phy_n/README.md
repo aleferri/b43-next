@@ -34,13 +34,13 @@ register as one, on both sides, as the AC captures carry them. The second row co
 the core's MMIO, shared memory and wrapper accesses are outside a harness
 that compiles no core, and its calls into the core are counted on stderr.
 
-On 2026-11-13, `--min-block 8 --gap-tol 2`:
+On 2026-12-22, `--min-block 8 --gap-tol 2`:
 
 | capture | PHY+radio, 30 dBm | PHY+radio, `N_MAXPWR=20` |
 |---|---|---|
-| cold-2g1-20 | 22806/27646 = 82.49% | 21485/28967 = 74.17% |
-| cold-2g6-20 | 22808/27646 = 82.50% | 21487/28967 = 74.18% |
-| cold-2g11-20 | 22811/27651 = 82.50% | 21490/28972 = 74.18% |
+| cold-2g1-20 | 22870/27590 = 82.89% | 21526/28934 = 74.40% |
+| cold-2g6-20 | 22872/27590 = 82.90% | 21528/28934 = 74.40% |
+| cold-2g11-20 | 22875/27595 = 82.90% | 21531/28939 = 74.40% |
 
 At 30 dBm the adjusted power table b43 writes (tables 26/27 at 64-147)
 is wl's, and wl rewrites the same table many times, in steps b43 does not
@@ -101,6 +101,10 @@ Every run prints, on stderr:
   call. The result goes to stderr. `gates.sh` runs it from `bss-up` to
   `done`, where wl samples once a second, and checks that its reads are
   wl's; on 2026-11-17 they are on all six captures, at -83 to -88 dBm.
+- `perical`: every phase of the periodic calibration, `b43_nphy_perical_run()`,
+  on a PHY already up. Give it the window of one of wl's runs, from its TX
+  power control off to its VCO calibration. b43 stops between the phases and
+  wl does not, so compare the last value of each register and table cell.
 - `N_PERICAL=0` (any flow) overrides `nphy->perical`, which
   `b43_nphy_op_prepare_structs()` sets to 2: with 2, `b43_phy_initn()` runs
   neither the TX I/Q-LO nor the RX I/Q calibration. An experiment, not
