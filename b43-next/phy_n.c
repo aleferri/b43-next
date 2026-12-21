@@ -396,16 +396,19 @@ static void b43_nphy_rf_ctl_intc_override_rev7(struct b43_wldev *dev,
 		switch (intc_override) {
 		case N_INTC_OVERRIDE_OFF:
 			b43_phy_write(dev, reg, 0);
-			b43_phy_mask(dev, 0x2ff, ~0x2000);
+			b43_phy_mask(dev, B43_NPHY_REV7_RFCTL_TRSW,
+				     ~B43_NPHY_REV7_RFCTL_TRSW_OVER);
 			b43_nphy_force_rf_sequence(dev, B43_RFSEQ_RESET2RX);
 			break;
 		case N_INTC_OVERRIDE_TRSW:
 			b43_phy_maskset(dev, reg, ~0xC0, value << 6);
 			b43_phy_set(dev, reg, 0x400);
 
-			b43_phy_mask(dev, 0x2ff, ~0xC000 & 0xFFFF);
-			b43_phy_set(dev, 0x2ff, 0x2000);
-			b43_phy_set(dev, 0x2ff, 0x0001);
+			b43_phy_mask(dev, B43_NPHY_REV7_RFCTL_TRSW,
+				     ~0xC000 & 0xFFFF);
+			b43_phy_set(dev, B43_NPHY_REV7_RFCTL_TRSW,
+				    B43_NPHY_REV7_RFCTL_TRSW_OVER);
+			b43_phy_set(dev, B43_NPHY_REV7_RFCTL_TRSW, 0x0001);
 			break;
 		case N_INTC_OVERRIDE_PA:
 			tmp = 0x0030;
@@ -5827,6 +5830,9 @@ static void b43_nphy_tx_cal_phy_cleanup(struct b43_wldev *dev)
 		b43_ntab_write(dev, B43_NTAB16(8, 19), regs[6]);
 		b43_phy_write(dev, B43_NPHY_RFCTL_INTC1, regs[7]);
 		b43_phy_write(dev, B43_NPHY_RFCTL_INTC2, regs[8]);
+		if (phy->rev >= 7)
+			b43_phy_mask(dev, B43_NPHY_REV7_RFCTL_TRSW,
+				     ~B43_NPHY_REV7_RFCTL_TRSW_OVER);
 		b43_phy_write(dev, B43_NPHY_PAPD_EN0, regs[9]);
 		b43_phy_write(dev, B43_NPHY_PAPD_EN1, regs[10]);
 
@@ -5925,7 +5931,8 @@ static void b43_nphy_tx_cal_phy_setup(struct b43_wldev *dev)
 			b43_nphy_rf_ctl_intc_override(dev, N_INTC_OVERRIDE_PA,
 						      0, 3);
 		b43_nphy_rf_ctl_intc_override(dev, N_INTC_OVERRIDE_TRSW, 2, 1);
-		b43_nphy_rf_ctl_intc_override(dev, N_INTC_OVERRIDE_TRSW, 8, 2);
+		b43_nphy_rf_ctl_intc_override(dev, N_INTC_OVERRIDE_TRSW,
+					      phy->rev >= 7 ? 2 : 8, 2);
 
 		regs[9] = b43_phy_read(dev, B43_NPHY_PAPD_EN0);
 		regs[10] = b43_phy_read(dev, B43_NPHY_PAPD_EN1);
@@ -7070,6 +7077,8 @@ static void b43_nphy_rx_cal_phy_cleanup(struct b43_wldev *dev, u8 rx_core)
 		b43_phy_write(dev, B43_NPHY_REV7_RF_CTL_OVER4, regs[12]);
 		b43_phy_write(dev, B43_NPHY_REV7_RF_CTL_OVER5, regs[13]);
 		b43_phy_write(dev, B43_NPHY_REV7_RF_CTL_OVER6, regs[14]);
+		b43_phy_mask(dev, B43_NPHY_REV7_RFCTL_TRSW,
+			     ~B43_NPHY_REV7_RFCTL_TRSW_OVER);
 	}
 
 	b43_phy_write(dev, B43_NPHY_PAPD_EN0, regs[9]);
