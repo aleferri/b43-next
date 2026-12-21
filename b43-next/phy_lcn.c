@@ -3247,6 +3247,7 @@ static void b43_phy_lcn_rev3_cal(struct b43_wldev *dev)
 	b43_phy_lcn_set_tx_gain_override(dev, false);
 	b43_phy_lcn_rev3_post_cal(dev);
 	dev->phy.lcn->cal_freq = dev->phy.chandef->chan->center_freq;
+	dev->phy.cal_pending = false;
 }
 
 /* wlc_phy_init_lcnphy */
@@ -3559,8 +3560,9 @@ static void b43_phy_lcn_op_channel_calibrate(struct b43_wldev *dev,
 	struct b43_phy_lcn *lcn = dev->phy.lcn;
 
 	/* A scan's visits are tunes only, with the results there are */
-	if (dev->phy.rev >= 3 && !dev->wl->cck_scanning &&
-	    lcn->cal_freq != dev->phy.chandef->chan->center_freq)
+	dev->phy.cal_pending = dev->phy.rev >= 3 &&
+		lcn->cal_freq != dev->phy.chandef->chan->center_freq;
+	if (dev->phy.cal_pending && !dev->wl->cck_scanning)
 		b43_phy_lcn_rev3_cal(dev);
 
 	if (lcn->temp_pwr_ctl_capable) {

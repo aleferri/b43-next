@@ -7821,6 +7821,10 @@ static void b43_op_sw_scan_complete_notifier(struct ieee80211_hw *hw,
 		b43_hf_write(dev, b43_hf_read(dev) & ~B43_HF_SKCFPUP);
 		wl->cck_scanning = false;
 		b43_update_cck_rx(dev, NULL, false);
+		if (dev->phy.cal_pending) {
+			b43_mac_suspend(dev);
+			dev->phy.ops->channel_calibrate(dev, false);
+		}
 	}
 	wl->ps_scanning = false;
 	if (wl->ps_enabled) {
