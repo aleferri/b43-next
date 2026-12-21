@@ -2,6 +2,7 @@
 #ifndef LINUX_BCMN_DRIVER_CC_H_
 #define LINUX_BCMN_DRIVER_CC_H_
 
+#include <linux/mutex.h>
 #include <linux/platform_device.h>
 #include <linux/platform_data/brcmnand.h>
 #include <linux/gpio/driver.h>
@@ -638,6 +639,8 @@ struct bcmn_drv_cc {
 
 	/* Lock for GPIO register access. */
 	spinlock_t gpio_lock;
+	/* The same behind SDIO, whose accesses sleep */
+	struct mutex gpio_mutex;
 #ifdef CONFIG_BCMN_DRIVER_GPIO
 	struct gpio_chip gpio;
 #endif

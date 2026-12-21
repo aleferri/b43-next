@@ -173,6 +173,7 @@ void bcmn_core_chipcommon_early_init(struct bcmn_drv_cc *cc)
 		return;
 
 	spin_lock_init(&cc->gpio_lock);
+	mutex_init(&cc->gpio_mutex);
 
 	if (cc->core->id.rev >= 11)
 		cc->status = bcmn_cc_read32(cc, BCMN_CC_CHIPSTAT);
@@ -294,15 +295,41 @@ u32 bcmn_chipco_gpio_in(struct bcmn_drv_cc *cc, u32 mask)
 	return bcmn_cc_read32(cc, BCMN_CC_GPIOIN) & mask;
 }
 
+/*
+ * A GPIO register's read-modify-write, whole: under the spinlock, as callers
+ * may not sleep, but over SDIO, where the accesses themselves sleep, under the
+ * mutex.
+ */
+static void bcmn_cc_gpio_lock(struct bcmn_drv_cc *cc, unsigned long *flags)
+{
+	if (cc->core->bus->hosttype == BCMN_HOSTTYPE_SDIO)
+		mutex_lock(&cc->gpio_mutex);
+	else
+		spin_lock_irqsave(&cc->gpio_lock, *flags);
+}
+
+static void bcmn_cc_gpio_unlock(struct bcmn_drv_cc *cc, unsigned long flags)
+{
+	if (cc->core->bus->hosttype == BCMN_HOSTTYPE_SDIO)
+		mutex_unlock(&cc->gpio_mutex);
+	else
+		spin_unlock_irqrestore(&cc->gpio_lock, flags);
+}
+
+DEFINE_LOCK_GUARD_1(bcmn_cc_gpio, struct bcmn_drv_cc,
+		    bcmn_cc_gpio_lock(_T->lock, &_T->flags),
+		    bcmn_cc_gpio_unlock(_T->lock, _T->flags),
+		    unsigned long flags)
+
 u32 bcmn_chipco_gpio_out(struct bcmn_drv_cc *cc, u32 mask, u32 value)
 {
-	guard(spinlock_irqsave)(&cc->gpio_lock);
+	guard(bcmn_cc_gpio)(cc);
 	return bcmn_cc_write32_masked(cc, BCMN_CC_GPIOOUT, mask, value);
 }
 
 u32 bcmn_chipco_gpio_outen(struct bcmn_drv_cc *cc, u32 mask, u32 value)
 {
-	guard(spinlock_irqsave)(&cc->gpio_lock);
+	guard(bcmn_cc_gpio)(cc);
 	return bcmn_cc_write32_masked(cc, BCMN_CC_GPIOOUTEN, mask, value);
 }
 
@@ -312,19 +339,19 @@ u32 bcmn_chipco_gpio_outen(struct bcmn_drv_cc *cc, u32 mask, u32 value)
  */
 u32 bcmn_chipco_gpio_control(struct bcmn_drv_cc *cc, u32 mask, u32 value)
 {
-	guard(spinlock_irqsave)(&cc->gpio_lock);
+	guard(bcmn_cc_gpio)(cc);
 	return bcmn_cc_write32_masked(cc, BCMN_CC_GPIOCTL, mask, value);
 }
 
 u32 bcmn_chipco_gpio_intmask(struct bcmn_drv_cc *cc, u32 mask, u32 value)
 {
-	guard(spinlock_irqsave)(&cc->gpio_lock);
+	guard(bcmn_cc_gpio)(cc);
 	return bcmn_cc_write32_masked(cc, BCMN_CC_GPIOIRQ, mask, value);
 }
 
 u32 bcmn_chipco_gpio_polarity(struct bcmn_drv_cc *cc, u32 mask, u32 value)
 {
-	guard(spinlock_irqsave)(&cc->gpio_lock);
+	guard(bcmn_cc_gpio)(cc);
 	return bcmn_cc_write32_masked(cc, BCMN_CC_GPIOPOL, mask, value);
 }
 
@@ -333,7 +360,7 @@ u32 bcmn_chipco_gpio_pullup(struct bcmn_drv_cc *cc, u32 mask, u32 value)
 	if (cc->core->id.rev < 20)
 		return 0;
 
-	guard(spinlock_irqsave)(&cc->gpio_lock);
+	guard(bcmn_cc_gpio)(cc);
 	return bcmn_cc_write32_masked(cc, BCMN_CC_GPIOPULLUP, mask, value);
 }
 
@@ -342,7 +369,7 @@ u32 bcmn_chipco_gpio_pulldown(struct bcmn_drv_cc *cc, u32 mask, u32 value)
 	if (cc->core->id.rev < 20)
 		return 0;
 
-	guard(spinlock_irqsave)(&cc->gpio_lock);
+	guard(bcmn_cc_gpio)(cc);
 	return bcmn_cc_write32_masked(cc, BCMN_CC_GPIOPULLDOWN, mask, value);
 }
 
