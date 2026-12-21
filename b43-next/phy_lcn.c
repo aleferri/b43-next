@@ -2457,8 +2457,28 @@ static void b43_phy_lcn_glacial_cal(struct b43_wldev *dev)
  */
 static void b43_phy_lcn_op_set_rx_antenna(struct b43_wldev *dev, int antenna)
 {
-	bool div = antenna == B43_ANTENNA_AUTO0 || antenna == B43_ANTENNA_AUTO1;
-	bool one = antenna == B43_ANTENNA_AUTO1 || antenna == B43_ANTENNA1;
+	const struct ssbn_sprom *sprom = dev->dev->bus_sprom;
+	u8 aa = b43_phy_lcn_is_5ghz(dev) ? sprom->ant_available_a :
+					   sprom->ant_available_bg;
+	bool div, one;
+
+	/*
+	 * A board with one antenna keeps it, as brcms_c_attach_stf_ant_init()
+	 * has it. The BCM4330's board file gives aa2g=1 and no aa5g, and wl's
+	 * firmware keeps antenna 0 at 5 GHz too (its traces of every channel):
+	 * a band without its own takes the other band's.
+	 */
+	if (!aa)
+		aa = b43_phy_lcn_is_5ghz(dev) ? sprom->ant_available_bg :
+						sprom->ant_available_a;
+	if (antenna == B43_ANTENNA_AUTO0 || antenna == B43_ANTENNA_AUTO1) {
+		if (aa == 1)
+			antenna = B43_ANTENNA0;
+		else if (aa == 2)
+			antenna = B43_ANTENNA1;
+	}
+	div = antenna == B43_ANTENNA_AUTO0 || antenna == B43_ANTENNA_AUTO1;
+	one = antenna == B43_ANTENNA_AUTO1 || antenna == B43_ANTENNA1;
 
 	b43_hf_write(dev, (b43_hf_read(dev) & ~B43_HF_ANTDIVHELP) |
 		     (div ? B43_HF_ANTDIVHELP : 0));
