@@ -379,7 +379,10 @@ static struct ieee80211_channel b43_5ghz_acphy_chantable[] = {
 	CHAN5G(165, 0),
 };
 
-/* The HT-PHY's: the channels radio_2059.c has tuning values for. */
+/*
+ * The HT-PHY's: the channels radio_2059.c has tuning values for. The LCN-PHY's
+ * radio_2066 has them for the same ones.
+ */
 static struct ieee80211_channel b43_5ghz_htphy_chantable[] = {
 	CHAN5G(36, 0),		CHAN5G(40, 0),
 	CHAN5G(44, 0),		CHAN5G(48, 0),
@@ -8305,7 +8308,8 @@ static int b43_setup_bands(struct b43_wldev *dev,
 			hw->wiphy->bands[NL80211_BAND_5GHZ] = limited_5g ?
 				&b43_band_5GHz_nphy_limited :
 				&b43_band_5GHz_nphy;
-	} else if (dev->phy.type == B43_PHYTYPE_HT) {
+	} else if (dev->phy.type == B43_PHYTYPE_HT ||
+		   dev->phy.type == B43_PHYTYPE_LCN) {
 		if (have_5ghz_phy)
 			hw->wiphy->bands[NL80211_BAND_5GHZ] =
 				&b43_band_5GHz_htphy;
@@ -8377,8 +8381,9 @@ static int b43_setup_bands(struct b43_wldev *dev,
 			band->ht_cap = ht_cap;
 			hw->wiphy->bands[NL80211_BAND_2GHZ] = band;
 		}
-		/* The HT-PHY's 5 GHz band, the same as its 2.4 GHz one */
-		if (dev->phy.type == B43_PHYTYPE_HT && have_5ghz_phy) {
+		/* The HT- and LCN-PHY's 5 GHz band, the same as at 2.4 GHz */
+		if ((dev->phy.type == B43_PHYTYPE_HT ||
+		     dev->phy.type == B43_PHYTYPE_LCN) && have_5ghz_phy) {
 			struct ieee80211_supported_band *band =
 				&dev->wl->band_5ghz_ht;
 
@@ -8518,11 +8523,19 @@ static void b43_supported_bands(struct b43_wldev *dev, bool *have_2ghz_phy,
 		*have_2ghz_phy = true;
 		*have_5ghz_phy = true;
 		return;
+	case B43_PHYTYPE_LCN:
+		/*
+		 * Rev 3, the BCM4330, has the 5 GHz paths of wl's firmware:
+		 * there it is for the core to say whether the chip has them.
+		 */
+		*have_2ghz_phy = true;
+		if (dev->phy.rev < 3)
+			*have_5ghz_phy = false;
+		return;
 	case B43_PHYTYPE_G:
 	case B43_PHYTYPE_N:
 	case B43_PHYTYPE_LP:
 	case B43_PHYTYPE_HT:
-	case B43_PHYTYPE_LCN:
 	case B43_PHYTYPE_LCN40:
 		*have_2ghz_phy = true;
 		*have_5ghz_phy = false;
@@ -8561,7 +8574,9 @@ static int b43_wireless_core_attach(struct b43_wldev *dev)
 	case B43_BUS_BCMA:
 		tmp = bcmn_aread32(dev->dev->bdev, BCMN_IOST);
 		have_2ghz_phy = !!(tmp & B43_BCMA_IOST_2G_PHY);
-		have_5ghz_phy = !!(tmp & B43_BCMA_IOST_5G_PHY);
+		/* The BCM4330's has the dual-band bit alone (0x100c) */
+		have_5ghz_phy = !!(tmp & (B43_BCMA_IOST_5G_PHY |
+					  B43_BCMA_IOST_DUALB_PHY));
 		break;
 #endif
 #ifdef CONFIG_B43_NEXT_SSB
@@ -8738,7 +8753,7 @@ static void b43_htphy_restrict_5ghz(struct b43_wl *wl)
 	struct ieee80211_channel *c;
 	unsigned int i;
 
-	if (!dev || !band || band->channels != b43_5ghz_htphy_chantable)
+	if (!dev || dev->phy.type != B43_PHYTYPE_HT || !band)
 		return;
 	for (i = 0; i < band->n_channels; i++) {
 		c = &band->channels[i];
