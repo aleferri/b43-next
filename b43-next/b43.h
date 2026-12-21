@@ -514,7 +514,14 @@ enum {
 #define B43_SHM_SH_MBSS_MASK		0x064C
 #define B43_AMT_MBSS(i)			(B43_AMT_BSSID - 1 - (i))
 #define B43_AMT_F_MBSS			(B43_AMT_F_SELF | B43_AMT_F_BSSID)
-/* A station beside the APs: its address, and the BSSID of its AP */
+/* The most APs beside a station, one row short of the station's two. */
+#define B43_STA_AP_MAX			(B43_MBSS_MAX - 1)
+/*
+ * A station beside the APs: its address, and the BSSID of its AP. Its self row
+ * is the last MBSS row, which is safe only because at most B43_STA_AP_MAX APs
+ * are beside it, so that row is never also an AP's. b43_setup_bands() has a
+ * BUILD_BUG_ON() tying the two together.
+ */
 #define B43_AMT_STA_SELF		(B43_AMT_MBSS(B43_MBSS_MAX - 1))
 #define B43_AMT_STA_BSSID		(B43_AMT_STA_SELF - 1)
 

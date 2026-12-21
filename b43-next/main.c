@@ -6249,7 +6249,7 @@ static int b43_op_set_key(struct ieee80211_hw *hw, enum set_key_cmd cmd,
 			 */
 			return -EOPNOTSUPP;
 		} else if (b43_mbss_slot(wl, vif) >= 0 ||
-			   (b43_amt_wide(dev) && algorithm == B43_SEC_ALGO_AES &&
+			   (wl->sta_vif && algorithm == B43_SEC_ALGO_AES &&
 			    vif->type == NL80211_IFTYPE_AP)) {
 			/*
 			 * The key index block has one set of group key slots,
@@ -6259,8 +6259,11 @@ static int b43_op_set_key(struct ieee80211_hw *hw, enum set_key_cmd cmd,
 			 * (router-data/rt-ac66u-b1/mbss-keys.zip: slot 4,
 			 * 0x0045, row 0 0x00000000/0x80040000); its multicast
 			 * takes that slot from the TX header. The first AP's
-			 * goes there too: in the group key slots it would also
-			 * be tried on what a station beside it receives.
+			 * goes there too while a station is beside it
+			 * (b43_sta_beside()): in the group key slots it would
+			 * also be tried on what the station receives. With no
+			 * station the first AP keeps the group key slots, so a
+			 * plain AP setup is unchanged.
 			 */
 			static const u8 zero[ETH_ALEN];
 
@@ -6296,6 +6299,14 @@ static int b43_op_set_key(struct ieee80211_hw *hw, enum set_key_cmd cmd,
 	case DISABLE_KEY: {
 		if (sta && (key->flags & IEEE80211_KEY_FLAG_PAIRWISE))
 			b43_txbf_unlink(dev, sta);
+		/*
+		 * A station's group key that stepped aside for an AP
+		 * (b43_sta_step_aside()) is gone from its slot, while mac80211
+		 * still has its hw_key_idx. Clear the slot only while it holds
+		 * this key, so a stale disable cannot evict whatever took it.
+		 */
+		if (dev->key[key->hw_key_idx].keyconf != key)
+			break;
 		err = b43_key_clear(dev, key->hw_key_idx);
 		if (err)
 			return err;
@@ -7480,6 +7491,8 @@ err_busdown:
 static void b43_sta_beside(struct b43_wldev *dev, struct ieee80211_vif *vif)
 {
 	struct b43_wl *wl = dev->wl;
+	static const u8 zero[ETH_ALEN];
+	unsigned int i;
 
 	b43dbg(wl, "Station %pM beside the AP\n", vif->addr);
 	wl->sta_vif = vif;
@@ -7487,8 +7500,30 @@ static void b43_sta_beside(struct b43_wldev *dev, struct ieee80211_vif *vif)
 		ether_addr_copy(wl->sta_bssid, vif->bss_conf.bssid);
 	else
 		eth_zero_addr(wl->sta_bssid);
-	if (b43_status(dev) >= B43_STAT_INITIALIZED)
-		b43_sta_amt_upload(dev);
+	if (b43_status(dev) < B43_STAT_INITIALIZED)
+		return;
+	/*
+	 * Move the running AP's CCMP group key out of the group key slots and
+	 * into a per-row slot, where the further APs' group keys already are:
+	 * in the group key slots it would also be tried on what the station
+	 * beside it receives. Only needed when a station joins an AP that was
+	 * already up; a later group rekey, or a rekey with no station, places
+	 * the key for itself (b43_op_set_key()). This is a no-op when called
+	 * from b43_sta_step_aside(), which has just cleared the station's own
+	 * group keys from these slots.
+	 */
+	for (i = 0; i < B43_NR_GROUP_KEYS; i++) {
+		struct ieee80211_key_conf *k = dev->key[i].keyconf;
+		u8 algorithm = dev->key[i].algorithm;
+
+		if (!k || algorithm != B43_SEC_ALGO_AES)
+			continue;
+		b43_key_clear(dev, i);
+		if (b43_key_write(dev, -1, algorithm, k->key, k->keylen,
+				  zero, k))
+			b43warn(wl, "AP group key not moved to a per-row slot\n");
+	}
+	b43_sta_amt_upload(dev);
 }
 
 static void b43_sta_step_aside(struct b43_wldev *dev)
@@ -7551,6 +7586,12 @@ static int b43_op_add_interface(struct ieee80211_hw *hw,
 			mutex_unlock(&wl->mutex);
 			return 0;
 		}
+		/*
+		 * Without the template engine the AP cannot be the operating
+		 * interface, so do not step the station aside for it: the
+		 * wl->operating block below then rejects the AP cleanly with
+		 * -EOPNOTSUPP (wl->if_type is not AP), the station untouched.
+		 */
 		if (vif->type == NL80211_IFTYPE_AP &&
 		    wl->if_type == NL80211_IFTYPE_STATION &&
 		    dev->fw.layout.tpl) {
@@ -8143,7 +8184,7 @@ static const struct ieee80211_iface_limit b43_if_limits_ac[] = {
 /* On the AC, one of them may be a station (b43_sta_beside()). */
 static const struct ieee80211_iface_limit b43_if_limits_sta[] = {
 	{ .max = 1, .types = BIT(NL80211_IFTYPE_STATION) },
-	{ .max = B43_MBSS_MAX - 1, .types = BIT(NL80211_IFTYPE_AP) },
+	{ .max = B43_STA_AP_MAX, .types = BIT(NL80211_IFTYPE_AP) },
 };
 
 #define B43_IF_COMB(_limits)					\
@@ -8319,6 +8360,14 @@ static int b43_setup_bands(struct b43_wldev *dev,
 	struct b43_phy *phy = &dev->phy;
 	struct ieee80211_supported_band *band_2g = &b43_band_2GHz;
 	bool limited_5g;
+
+	/*
+	 * The station's self row is the last MBSS row (B43_AMT_STA_SELF). The
+	 * APs beside it, capped at B43_STA_AP_MAX, take the rows above it, so
+	 * it must stay below the lowest of theirs. This ties the cap to the
+	 * row: raising B43_STA_AP_MAX to B43_MBSS_MAX would overlap them.
+	 */
+	BUILD_BUG_ON(B43_AMT_STA_SELF >= B43_AMT_MBSS(B43_STA_AP_MAX - 1));
 
 	/* We don't support all 2 GHz channels on some devices */
 	if (phy->radio_ver == 0x2057 && phy->radio_rev == 9)
