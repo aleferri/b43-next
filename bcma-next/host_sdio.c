@@ -15,6 +15,7 @@
 #include <linux/bitfield.h>
 #include <linux/iopoll.h>
 #include <linux/mmc/sdio_func.h>
+#include <linux/sizes.h>
 #include <linux/slab.h>
 
 /* Function 1's own registers, above the backplane window */
@@ -275,6 +276,83 @@ static const struct bcmn_host_ops bcmn_host_sdio_ops = {
 	.aread32	= bcmn_host_sdio_aread32,
 	.awrite32	= bcmn_host_sdio_awrite32,
 };
+
+/* The SoC RAM core's registers, from rev 8 on but 12 */
+#define BCMN_SOCRAM_COREINFO		0x00
+#define  BCMN_SOCRAM_COREINFO_NBANKS	0x000000f0
+#define BCMN_SOCRAM_BANKIDX		0x10
+#define BCMN_SOCRAM_BANKINFO		0x40
+#define  BCMN_SOCRAM_BANKINFO_SIZE	0x0000007f	/* 8 KiB units, less 1 */
+
+/*
+ * The chip's RAM, for a driver that keeps its DMA rings there: the core
+ * enabled if the boot ROM left it off, and its size, from the banks as
+ * brcmfmac's brcmf_chip_socram_ramsize() counts them. Its first byte is at
+ * backplane address 0 on the chips with an ARM Cortex-M3, the one kept in
+ * reset by bcmn_host_sdio_register(); on others there is no RAM here.
+ */
+int bcmn_host_sdio_ram_init(struct bcmn_bus *bus, u32 *size)
+{
+	struct bcmn_device *ram = bcmn_find_core(bus, BCMN_CORE_INTERNAL_MEM);
+	u32 banks, i;
+
+	*size = 0;
+	if (!ram || !bcmn_find_core(bus, BCMN_CORE_ARM_CM3) ||
+	    ram->id.rev < 8 || ram->id.rev == 12)
+		return -ENODEV;
+	if (!bcmn_core_is_enabled(ram))
+		bcmn_core_enable(ram, 0);
+
+	banks = FIELD_GET(BCMN_SOCRAM_COREINFO_NBANKS,
+			  bcmn_read32(ram, BCMN_SOCRAM_COREINFO));
+	for (i = 0; i < banks; i++) {
+		bcmn_write32(ram, BCMN_SOCRAM_BANKIDX, i);
+		*size += (FIELD_GET(BCMN_SOCRAM_BANKINFO_SIZE,
+				    bcmn_read32(ram, BCMN_SOCRAM_BANKINFO)) + 1) *
+			 SZ_8K;
+	}
+	return *size ? 0 : -ENODEV;
+}
+
+/*
+ * @len bytes of the chip's RAM at backplane address @addr, both whole words,
+ * read into or written from @buf, which the MMC host must be able to DMA:
+ * one request per window, which the MMC core sends as blocks and a rest.
+ */
+int bcmn_host_sdio_ram_rw(struct bcmn_bus *bus, u32 addr, void *buf,
+			  size_t len, bool write)
+{
+	struct sdio_func *func = bus->host_sdio;
+	int err = 0;
+
+	if (WARN_ON_ONCE((addr | len) & 3))
+		return -EINVAL;
+
+	sdio_claim_host(func);
+	while (len) {
+		u32 off = addr & BCMN_SDIO_WIN_OFFSET;
+		size_t n = min_t(size_t, len, BCMN_SDIO_WIN_OFFSET + 1 - off);
+
+		err = bcmn_sdio_set_window(bus, addr);
+		if (err)
+			break;
+		off |= BCMN_SDIO_ACCESS_32BIT;
+		if (write)
+			err = sdio_memcpy_toio(func, off, buf, n);
+		else
+			err = sdio_memcpy_fromio(func, buf, off, n);
+		if (err)
+			break;
+		addr += n;
+		buf += n;
+		len -= n;
+	}
+	sdio_release_host(func);
+	if (unlikely(err))
+		bcmn_sdio_error(bus, write ? "RAM write" : "RAM read", addr,
+				err);
+	return err;
+}
 
 /*
  * Let the interrupt of a core through to the host, or not. The status bits
