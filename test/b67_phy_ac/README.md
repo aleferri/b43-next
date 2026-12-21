@@ -131,14 +131,13 @@ The scores of 2026-12-20, on this tree:
 
 | segment | windows (boots) | ops | score |
 |---|---|---|---|
-| 2.4 GHz ups, 1001 three times and 1803 | 68 (17) | 39200-40187 | 92.04% to 93.73% |
+| 2.4 GHz ups, 1001 three times and 1803 | 68 (17) | 39200-40187 | 92.39% to 93.75% |
 | 2.4 GHz short up after 1803 (run as a full init) | 16 (16) | 20973-21444 | 84.81% to 85.00% |
 | 5 GHz ups at 20 MHz (d024) | 27 (9) | 42539-42968 | 91.34% to 93.42% |
 | 5 GHz ups at 40 MHz (d826) | 18 (9) | 42532-43027 | 90.69% to 92.70% |
 | 5 GHz ups at 80 MHz (e02a) | 9 (9) | 42847-43148 | 90.85% to 92.32% |
-| 2.4 GHz calibrations, R4 and R8 apart | 20 (10) | 29293-32059 | 96.20% to 97.16% |
-| R4's calibrations | 2 (1) | 33490-36169 | 77.74% to 79.17% |
-| R8's calibrations | 4 (1) | 12355-62339 | 32.36% to 51.60% |
+| 2.4 GHz calibrations, R8 apart | 22 (11) | 29293-36169 | 96.12% to 97.16% |
+| R8's calibrations | 4 (1) | 12355-62339 | 32.11% to 52.45% |
 | 5 GHz calibrations, 20, 40 and 80 MHz | 15 (5) | 29603-58721 | 97.62% to 98.52% |
 
 The boots are: 2.4 GHz A0, A0r, A7, A12, G1, R0-R4 and R6-R12; 5 GHz
@@ -148,10 +147,10 @@ steps, as on the AP-344 (`MIN_24`), and the open items of
 not counted one by one).
 
 These captures guided the implementation. The board data rules (the FEM
-control table, the estimated TX power tables, 0x06f9, the chain masks and
-both AGC settings' 0x06e2/0x06e4) were fitted on these boots, so the
-table above shows the fit, not an independent test. Checks independent
-of the fit:
+control table, the estimated TX power tables, 0x06f9, the chain masks,
+both AGC settings' 0x06e2/0x06e4, the calibration's RX core setstate and
+its RX IQ search) were fitted on these boots, so the table above shows
+the fit, not an independent test. Checks independent of the fit:
 
 - `check`, and `check` with the AP-344's trace A (its six ups and
   calibrations), give the same results as before the RT-AC86U changes
@@ -170,4 +169,7 @@ Replay defaults that change the result: the harness answers each
 register's reads in their order. So a change in how often b67 reads
 0x019e moves the score of the short up after 1803, which has no gate
 init, by up to 0.2%, and b67 stops in R8's calibrations at a 0x0403 poll
-that has no more reads. The short up is run as a full init.
+that has no more reads. The short up is run as a full init. The RX core
+setstate before each calibration was scored with a local mode of the
+harness that is not in the tree: 59 of 74 ops (58 of 73 in three) in
+each of 40 calibrations of 17 boots.

@@ -342,8 +342,13 @@ static void b67_phy_ac_1688_init(struct b67_wl *wl)
  */
 #define B67_BFL4_SW_CHAINS	BIT(8)
 
-/* The board's RX cores: rxchain, all four when it is not set */
-static u8 b67_phy_ac_rxchain(struct b67_wl *wl)
+/*
+ * The board's RX cores: rxchain, all four when it is not set. The TX power
+ * loops, the TSSI and the calibrations skip the other cores too (router-batch1
+ * A, R4 and R8: rxchain 0xb, txchain 0xf; whether txchain counts as well is
+ * not traced).
+ */
+u8 b67_phy_ac_rxchain(struct b67_wl *wl)
 {
 	return wl->core->bus->sprom.rxchain & 0xf ? : 0xf;
 }
@@ -1142,8 +1147,13 @@ static void b67_phy_ac_chan_regs(struct b67_wl *wl,
 		{ 0x0350, 0x009f }, { 0x0351, 0x0000 }, { 0x0352, 0x0000 },
 		{ 0x0353, 0x0000 },
 	};
+	/* Of each core; a core outside rxchain is skipped (R4, R8) */
+	static const u16 rfseq_cells[B67_PHY_AC_CORES] = {
+		0x3cd, 0x3dd, 0x3ed, 0x56d,
+	};
 	const unsigned int sb = FIELD_GET(B67_CHANSPEC_SB, t->chanspec);
 	const u16 rfseq = t->is_2g ? 0x372 : 0x442;
+	unsigned int core;
 	u16 co;
 
 	b67_phy_ac_mac_check(wl);
@@ -1175,14 +1185,12 @@ static void b67_phy_ac_chan_regs(struct b67_wl *wl,
 		b67_phy_rmw(wl, 0x1637 + co, 0x4000, t->bw->phy_1637);
 	b67_phy_rewrite(wl, 0x0601);
 	b67_phy_ac_tbl_lock(wl);
-	b67_actab_peek(wl, 0x07, 0x3cd, 16, 1);
-	b67_actab_write(wl, 0x07, 0x3cd, 16, rfseq);
-	b67_actab_peek(wl, 0x07, 0x3dd, 16, 1);
-	b67_actab_write(wl, 0x07, 0x3dd, 16, rfseq);
-	b67_actab_peek(wl, 0x07, 0x3ed, 16, 1);
-	b67_actab_write(wl, 0x07, 0x3ed, 16, rfseq);
-	b67_actab_peek(wl, 0x07, 0x56d, 16, 1);
-	b67_actab_write(wl, 0x07, 0x56d, 16, rfseq);
+	for (core = 0; core < B67_PHY_AC_CORES; core++) {
+		if (!(b67_phy_ac_rxchain(wl) & BIT(core)))
+			continue;
+		b67_actab_peek(wl, 0x07, rfseq_cells[core], 16, 1);
+		b67_actab_write(wl, 0x07, rfseq_cells[core], 16, rfseq);
+	}
 	b67_phy_ac_tbl_unlock(wl);
 	b67_phy_ac_sfo_setup(wl, t->freq);
 	if (t->mhz != 80)
@@ -1204,8 +1212,8 @@ static void b67_phy_ac_chan_regs(struct b67_wl *wl,
 /*
  * The RX cores @rxcores, and the RF sequencer's TX cores, none and then all
  * four, with an RX to TX and a TX to RX sequence: as b43's
- * b43_phy_ac_rxcore_setstate() on the AC-PHY rev 1. The classifier stays as
- * it was; the CCA is reset.
+ * b43_phy_ac_rxcore_setstate() on the AC-PHY rev 1. The classifier's CCK
+ * and OFDM are off meanwhile (as b67_phy_ac_cal_rxtx()); the CCA is reset.
  */
 static void b67_phy_ac_rxcore_setstate(struct b67_wl *wl, u8 rxcores)
 {
@@ -1214,15 +1222,18 @@ static void b67_phy_ac_rxcore_setstate(struct b67_wl *wl, u8 rxcores)
 	b67_phy_ac_mac_check(wl);
 	b67_phy_read(wl, B67_PHY_AC_RXCORES);
 	classctl = b67_phy_read(wl, B67_PHY_AC_CLASSCTL);
-	b67_phy_read(wl, B67_PHY_AC_CLASSCTL);
-	b67_phy_write(wl, B67_PHY_AC_CLASSCTL, classctl);
+	/* Before a calibration they are on: 0x0df7 to 0x0df4 (RT-AC86U) */
+	b67_phy_clear(wl, B67_PHY_AC_CLASSCTL, B67_PHY_AC_CLASSCTL_CCKEN |
+		      B67_PHY_AC_CLASSCTL_OFDMEN);
 	b67_phy_read(wl, B67_PHY_AC_TBL_GATE);
 	b67_phy_ac_tbl_lock(wl);
 	b67_phy_set(wl, B67_PHY_AC_TBL_GATE, B67_PHY_AC_TBL_GATE_BIT0);
 	b67_phy_read(wl, B67_PHY_AC_RFSEQ_CORES);
 	mode = b67_phy_read(wl, B67_PHY_AC_RFSEQ_MODE);
 	b67_phy_rmw(wl, B67_PHY_AC_RXCORES, 0x000f, rxcores);
-	b67_phy_rewrite(wl, B67_PHY_AC_RFSEQ_CORES);
+	/* Bits 7:4 are rxchain, also when @rxcores is less (R4, R8 vs A0) */
+	b67_phy_rmw(wl, B67_PHY_AC_RFSEQ_CORES, 0x00f0,
+		    b67_phy_ac_rxchain(wl) << 4);
 	b67_phy_rewrite(wl, B67_PHY_AC_RFSEQ_CORES);
 	b67_phy_clear(wl, B67_PHY_AC_RFSEQ_CORES, B67_PHY_AC_RFSEQ_CORES_TX);
 	b67_phy_set(wl, B67_PHY_AC_RFSEQ_MODE, B67_PHY_AC_RFSEQ_MODE_CORES);
@@ -1235,6 +1246,16 @@ static void b67_phy_ac_rxcore_setstate(struct b67_wl *wl, u8 rxcores)
 	b67_phy_clear(wl, B67_PHY_AC_TBL_GATE, B67_PHY_AC_TBL_GATE_BIT0);
 	b67_phy_write(wl, B67_PHY_AC_CLASSCTL, classctl);
 	b67_phy_ac_reset_cca(wl);
+}
+
+/*
+ * All the cores of rxchain, which the firmware sets in a MAC suspend of
+ * their own before each calibration, also when they are the RX cores
+ * already (every RT-AC86U run: 0x0160 = 0x8f, 0x8b with rxchain 0xb)
+ */
+void b67_phy_ac_cal_rxcores(struct b67_wl *wl)
+{
+	b67_phy_ac_rxcore_setstate(wl, b67_phy_ac_rxchain(wl));
 }
 
 /* 0x0321 to 0x0336, in the firmware's order */
@@ -1255,11 +1276,13 @@ static void b67_phy_ac_rx_banks(struct b67_wl *wl,
 		{ 0x0712, 0x0003 }, { 0x0711, 0x0003 }, { 0x0711, 0x0300 },
 		{ 0x0713, 0x0003 }, { 0x0713, 0x0300 },
 	};
+	u8 rxchain = b67_phy_ac_rxchain(wl);
 	unsigned int i;
 	u16 co, mask, val;
 
 	for_each_core(co)
-		b67_phy_read(wl, 0x06dd + co);
+		if (rxchain & BIT(co / B67_PHY_AC_CORE_STRIDE))
+			b67_phy_read(wl, 0x06dd + co);
 	if (t->is_2g)
 		return;
 	b67_phy_ac_mac_check(wl);
@@ -2118,6 +2141,8 @@ static void b67_phy_ac_txgain(struct b67_wl *wl,
 	index = b67_phy_ac_txgain_nominal(t->sw ? wl->ac.chanspec :
 						  t->chanspec);
 	for (core = 0; core < B67_PHY_AC_CORES; core++) {
+		if (!(b67_phy_ac_rxchain(wl) & BIT(core)))
+			continue;
 		b67_phy_ac_tbl_lock(wl);
 		/* 2.4 GHz's init takes the entry's own gain */
 		if (t->sw || t->is_2g)
@@ -2179,6 +2204,7 @@ static void b67_phy_ac_tssi_pulse(struct b67_wl *wl, u16 co, bool set)
  */
 static void b67_phy_ac_tssi_setup(struct b67_wl *wl, struct b67_phy_ac_tune *t)
 {
+	u8 rxchain = b67_phy_ac_rxchain(wl);
 	u16 co;
 
 	if (t->sw)
@@ -2186,17 +2212,21 @@ static void b67_phy_ac_tssi_setup(struct b67_wl *wl, struct b67_phy_ac_tune *t)
 	b67_phy_clear(wl, B67_PHY_AC_TPC, B67_PHY_AC_TPC_ON);
 	b67_phy_read(wl, B67_PHY_AC_TPC);
 	for_each_core(co) {
-		b67_phy_rmw(wl, 0x0678 + co, 0x0004, 0x0004);
+		if (rxchain & BIT(co / B67_PHY_AC_CORE_STRIDE))
+			b67_phy_rmw(wl, 0x0678 + co, 0x0004, 0x0004);
 	}
 	b67_phy_write(wl, 0x4641, 0x7f80);
 	for_each_core(co)
-		b67_phy_ac_tssi_pulse(wl, co, true);
+		if (rxchain & BIT(co / B67_PHY_AC_CORE_STRIDE))
+			b67_phy_ac_tssi_pulse(wl, co, true);
 	b67_radio_rmw(wl, 0x06f, 0x0001, 0x0001);
 	b67_radio_rewrite(wl, 0x06d);
 	b67_radio_rewrite(wl, 0x06e);
 	b67_radio_rewrite(wl, 0x06d);
 	b67_radio_rewrite(wl, 0x06e);
 	for_each_core(co) {
+		if (!(rxchain & BIT(co / B67_PHY_AC_CORE_STRIDE)))
+			continue;
 		b67_radio_rmw(wl, 0x08c + co, 0x0020, t->is_2g ? 0 : 0x0020);
 		b67_radio_rewrite(wl, 0x08c + co);
 		b67_radio_rmw(wl, 0x08c + co, 0x0002, 0x0002);
@@ -2212,7 +2242,8 @@ static void b67_phy_ac_tssi_setup(struct b67_wl *wl, struct b67_phy_ac_tune *t)
 		b67_phy_ac_tpc_start_write(wl, t);
 	b67_phy_read(wl, B67_PHY_AC_TPC);
 	for_each_core(co)
-		b67_phy_clear(wl, 0x0678 + co, 0x0004);
+		if (rxchain & BIT(co / B67_PHY_AC_CORE_STRIDE))
+			b67_phy_clear(wl, 0x0678 + co, 0x0004);
 }
 
 /*
@@ -3016,6 +3047,8 @@ static void b67_phy_ac_estpwr_load(struct b67_wl *wl,
 		row[3] = t->c->tab_a0_000;
 	}
 	for (core = 0; core < B67_PHY_AC_CORES; core++) {
+		if (!(b67_phy_ac_rxchain(wl) & BIT(core)))
+			continue;
 		if (board && t->is_2g)
 			b67_phy_ac_estpwr_2g(sprom, t,
 					     flags & B67_BFL4_RATIONAL_2G,
@@ -3039,12 +3072,13 @@ static void b67_phy_ac_txpwrctrl_setup(struct b67_wl *wl,
 				       const struct b67_phy_ac_tune *t)
 {
 	static const u16 list1[] = {
-		0x06f, 0x06d, 0x06e, 0x06d, 0x06e, 0x08c, 0x08c, 0x08c, 0x0d8,
-		0x0d4, 0x06a, 0x068, 0x06a, 0x068, 0x28c, 0x28c, 0x28c, 0x2d8,
-		0x2d4, 0x26a, 0x268, 0x26a, 0x268, 0x48c, 0x48c, 0x48c, 0x4d8,
-		0x4d4, 0x46a, 0x468, 0x46a, 0x468, 0x68c, 0x68c, 0x68c, 0x6d8,
-		0x6d4, 0x66a,
+		0x06f, 0x06d, 0x06e, 0x06d, 0x06e,
 	};
+	/* Of each core; core 3's last three are b67_phy_ac_txpwrctrl_on()'s */
+	static const u16 list1_core[] = {
+		0x08c, 0x08c, 0x08c, 0x0d8, 0x0d4, 0x06a, 0x068, 0x06a, 0x068,
+	};
+	u8 rxchain = b67_phy_ac_rxchain(wl);
 	const struct b67_phy_ac_chan *c = t->c;
 	const bool g = t->is_2g;
 	/*
@@ -3117,15 +3151,23 @@ static void b67_phy_ac_txpwrctrl_setup(struct b67_wl *wl,
 	b67_phy_rewrite(wl, B67_PHY_AC_TPC);
 	b67_phy_rewrite(wl, B67_PHY_AC_TPC);
 	for_each_core(co) {
-		b67_phy_rmw(wl, 0x0646 + co, 0x007e,
-			    g ? B67_PHY_AC_TPC_TARGET_MIN : t->c->phy_0646);
+		if (rxchain & BIT(co / B67_PHY_AC_CORE_STRIDE))
+			b67_phy_rmw(wl, 0x0646 + co, 0x007e,
+				    g ? B67_PHY_AC_TPC_TARGET_MIN :
+					t->c->phy_0646);
 	}
 	b67_phy_ac_estpwr_load(wl, t);
 	b67_actab_write_bulk(wl, 0x71, 0x000, 32, 40, b67_actab_71_000);
 	b67_phy_ac_tbl_unlock(wl);
 	for_each_core(co)
-		b67_phy_ac_tssi_pulse(wl, co, false);
+		if (rxchain & BIT(co / B67_PHY_AC_CORE_STRIDE))
+			b67_phy_ac_tssi_pulse(wl, co, false);
 	b67_radio_rewrite_list(wl, 0, list1, ARRAY_SIZE(list1));
+	for_each_core(co)
+		if (rxchain & BIT(co / B67_PHY_AC_CORE_STRIDE))
+			b67_radio_rewrite_list(wl, co, list1_core,
+					       co == 3 * B67_PHY_AC_CORE_STRIDE ?
+					       6 : ARRAY_SIZE(list1_core));
 }
 
 static void b67_phy_ac_txpwrctrl_on(struct b67_wl *wl)
@@ -3138,7 +3180,8 @@ static void b67_phy_ac_txpwrctrl_on(struct b67_wl *wl)
 	b67_phy_set(wl, B67_PHY_AC_TPC, 0x8000);
 	b67_phy_read(wl, B67_PHY_AC_TPC);
 	for_each_core(co) {
-		b67_phy_rewrite(wl, 0x0678 + co);
+		if (b67_phy_ac_rxchain(wl) & BIT(co / B67_PHY_AC_CORE_STRIDE))
+			b67_phy_rewrite(wl, 0x0678 + co);
 	}
 }
 
