@@ -3,6 +3,7 @@
 #define B43_SDIO_H_
 
 #include <linux/wait.h>
+#include <bcma-next/bcmn.h>
 #include <ssb-next/ssbn.h>
 
 struct b43_wldev;
@@ -11,7 +12,11 @@ struct b43_wldev;
 #ifdef CONFIG_B43_NEXT_SDIO
 
 struct b43_sdio {
-	struct ssbn_bus ssb;
+	union {
+		struct ssbn_bus ssb;
+		struct bcmn_bus bcma;
+	};
+	bool is_bcma;
 	void *irq_handler_opaque;
 	void (*irq_handler)(struct b43_wldev *dev);
 	/* The handler runs, which it does without the host claimed */

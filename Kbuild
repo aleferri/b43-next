@@ -76,8 +76,8 @@ b43n-buses := $(foreach b,$(b43n-buses),$(if $(filter $(b43n-on-$(b)),$(b43n-phy
 b43n-opts += $(b43n-buses) \
 	     $(addprefix PHY_,$(shell echo $(b43n-phys-built) | tr a-z A-Z))
 
-# b43's SDIO cores are on SSB. bcma-next's SDIO host is for the BCM4330's
-# LCN-PHY, which the kernel's bcma has no SDIO host for.
+# Behind SDIO: b43's cores on SSB, and the BCM4330's LCN-PHY on bcma-next,
+# which the kernel's bcma has no SDIO host for.
 ifneq ($(CONFIG_MMC),)
 ifneq ($(filter SSB,$(b43n-buses)),)
 ssbn-opts += SDIOHOST
@@ -86,6 +86,7 @@ endif
 ifneq ($(B43_NEXT_KERNEL_BUS),y)
 ifneq ($(filter lcn,$(b43n-phys-built)),)
 bcmn-opts += HOST_SDIO
+b43n-opts += $(if $(filter SDIO,$(b43n-opts)),,SDIO)
 endif
 endif
 endif
