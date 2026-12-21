@@ -580,7 +580,11 @@ What b43 makes from wl's runs on the virtual CQ57, the variants of
 
 ## Not covered by the capture
 
-- LCN-PHY revs 0 and 2, 5 GHz.
+- LCN-PHY revs 0 and 2. 5 GHz, which rev 3 alone has here.
+- On rev 3 (the BCM4330, `test/phy_lcn/README.md`): the noise measurement,
+  which needs the microcode, the periodic work, what the firmware does on the
+  channels a scan visits, and the PAPD's limit in a search's first trial from
+  channel 149 on (`b43_phy_lcn_papd_trial()`).
 - The polling of 0x451 (I/Q-LO calibration) and 0x481 (I/Q estimate):
   hardware timing, b43 polls fewer times than wl.
 
