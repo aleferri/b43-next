@@ -281,6 +281,8 @@ static int b43_try_request_fw(struct b43_request_fw_context *ctx)
 	case B43_PHYTYPE_LCN:
 		if (rev == 24)
 			filename = "lcn0initvals24";
+		else if (rev == 25)
+			filename = "lcn0initvals25";
 		break;
 	case B43_PHYTYPE_LCN40:
 		if (rev == 33)
@@ -345,6 +347,8 @@ static int b43_try_request_fw(struct b43_request_fw_context *ctx)
 	case B43_PHYTYPE_LCN:
 		if (rev == 24)
 			filename = "lcn0bsinitvals24";
+		else if (rev == 25)
+			filename = "lcn0bsinitvals25";
 		break;
 	case B43_PHYTYPE_LCN40:
 		if (rev == 33)

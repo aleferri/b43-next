@@ -14,6 +14,8 @@
 #endif
 #define BCMN_CHIPCTL_4331_EXTPA_ANA_EN	BCMA_CHIPCTL_4331_EXTPA_ANA_EN
 
+#define BCMN_CHIP_ID_BCM4330	0x4330	/* bcma-next's bcmn.h */
+
 #define BCMN_ANY_CLASS BCMA_ANY_CLASS
 #define bcmn_aread32 bcma_aread32
 #define bcmn_awrite32 bcma_awrite32

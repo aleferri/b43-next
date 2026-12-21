@@ -159,6 +159,9 @@ static const struct bcmn_device_id b43_bcma_tbl[] = {
 	BCMN_CORE(BCMN_MANUF_BCM, BCMN_CORE_80211, 0x16, BCMN_ANY_CLASS),
 	BCMN_CORE(BCMN_MANUF_BCM, BCMN_CORE_80211, 0x17, BCMN_ANY_CLASS),
 	BCMN_CORE(BCMN_MANUF_BCM, BCMN_CORE_80211, 0x18, BCMN_ANY_CLASS),
+#ifdef CONFIG_BCMN_HOST_SDIO
+	BCMN_CORE(BCMN_MANUF_BCM, BCMN_CORE_80211, 0x19, BCMN_ANY_CLASS),
+#endif
 	BCMN_CORE(BCMN_MANUF_BCM, BCMN_CORE_80211, 0x1C, BCMN_ANY_CLASS),
 	BCMN_CORE(BCMN_MANUF_BCM, BCMN_CORE_80211, 0x1D, BCMN_ANY_CLASS),
 	BCMN_CORE(BCMN_MANUF_BCM, BCMN_CORE_80211, 0x1E, BCMN_ANY_CLASS),
@@ -1890,14 +1893,22 @@ void b43_wireless_core_phy_pll_reset(struct b43_wldev *dev)
 	}
 }
 
+/* Whether the core requests the PHY PLL in psm_corectlsts, not clk_ctl_st */
+static bool b43_phy_pll_in_corectl(struct b43_wldev *dev)
+{
+	return dev->dev->chip_id == BCMN_CHIP_ID_BCM43142 ||
+	       dev->dev->chip_id == BCMN_CHIP_ID_BCM4330;
+}
+
 /*
- * The BCM43142's request of the PHY PLL. wl makes it in psm_corectlsts where
- * brcms_b_core_phypll_ctl() makes the other chips' in clk_ctl_st: at the end
- * of every core reset, and it takes it back before it disables the core.
- * What it waits for in its two reads after the request is not known: every
- * read of the captures has bits 13-15 set.
+ * The request of the PHY PLL on the BCM43142 and the BCM4330. wl, and the
+ * latter's firmware, make it in psm_corectlsts where brcms_b_core_phypll_ctl()
+ * makes the other chips' in clk_ctl_st: at the end of every core reset, and
+ * they take it back before they disable the core. What they wait for in the two
+ * reads after the request is not known: every read of the captures has bits
+ * 13-15 set.
  */
-static void b43_bcm43142_phy_pll_ctl(struct b43_wldev *dev, bool on)
+static void b43_corectl_phy_pll_ctl(struct b43_wldev *dev, bool on)
 {
 	if (on) {
 		b43_maskset16(dev, B43_MMIO_PSM_CORECTLSTS, 0xffff,
@@ -1983,13 +1994,18 @@ static void b43_bcma_wireless_core_reset(struct b43_wldev *dev, bool gmode)
 	 * alike: both status bits are already up when it reads clk_ctl_st.
 	 * Requesting them only when they are not keeps that sequence and does
 	 * not leave the core without them on a board where they are down.
-	 * On the BCM43142 wl requests neither there.
+	 * On the BCM43142 wl requests neither there, nor does the BCM4330's
+	 * firmware.
 	 */
-	if (dev->dev->chip_id == BCMN_CHIP_ID_BCM43142)
-		b43_bcm43142_phy_pll_ctl(dev, true);
-	else if (!b43_is_ac_core(dev) ||
-		 (bcmn_read32(dev->dev->bdev, BCMN_CLKCTLST) & status) != status)
+	if (b43_phy_pll_in_corectl(dev)) {
+		/* psm_corectlsts is an IHR: as the firmware, with those on */
+		if (dev->dev->chip_id == BCMN_CHIP_ID_BCM4330)
+			b43_macctl_write(dev, B43_MACCTL_IHR_ENABLED);
+		b43_corectl_phy_pll_ctl(dev, true);
+	} else if (!b43_is_ac_core(dev) ||
+		   (bcmn_read32(dev->dev->bdev, BCMN_CLKCTLST) & status) != status) {
 		bcmn_core_pll_ctl(dev->dev->bdev, req, status, true);
+	}
 }
 #endif
 
@@ -6582,7 +6598,7 @@ static int b43_phy_versioning(struct b43_wldev *dev)
 #endif
 #ifdef CONFIG_B43_NEXT_PHY_LCN
 	case B43_PHYTYPE_LCN:
-		if (phy_rev > 1)
+		if (phy_rev > 1 && phy_rev != 3)
 			unsupported = 1;
 		break;
 #endif
@@ -6690,7 +6706,7 @@ static int b43_phy_versioning(struct b43_wldev *dev)
 			unsupported = 1;
 		break;
 	case B43_PHYTYPE_LCN:
-		if (radio_id != 0x2064)
+		if (radio_id != (phy_rev == 3 ? 0x2066 : 0x2064))
 			unsupported = 1;
 		break;
 	case B43_PHYTYPE_LCN40:
@@ -6959,8 +6975,8 @@ static void b43_wireless_core_exit(struct b43_wldev *dev)
 	dev->phy.ops->switch_analog(dev, 0);
 	b43_beacon_release(dev->wl);
 
-	if (dev->dev->chip_id == BCMN_CHIP_ID_BCM43142)
-		b43_bcm43142_phy_pll_ctl(dev, false);
+	if (b43_phy_pll_in_corectl(dev))
+		b43_corectl_phy_pll_ctl(dev, false);
 	b43_device_disable(dev, 0);
 	b43_bus_may_powerdown(dev);
 }
@@ -8607,8 +8623,8 @@ static int b43_wireless_core_attach(struct b43_wldev *dev)
 	INIT_WORK(&dev->restart_work, b43_chip_reset);
 
 	dev->phy.ops->switch_analog(dev, 0);
-	if (dev->dev->chip_id == BCMN_CHIP_ID_BCM43142)
-		b43_bcm43142_phy_pll_ctl(dev, false);
+	if (b43_phy_pll_in_corectl(dev))
+		b43_corectl_phy_pll_ctl(dev, false);
 	b43_device_disable(dev, 0);
 	b43_bus_may_powerdown(dev);
 
