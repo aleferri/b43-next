@@ -49,39 +49,61 @@ reset, classifier, iPA bias); the `full` flow against the three band inits
 leaves the differences below, by the last value written (the harness serves the window's reads, and the full init's RCAL
 and RCCAL polls run past it).
 
+wl 7.14.89.14 on Revèrbd's `hp-182c-d6220` tunes the same chip to all it
+lists with country ALL: channels 1-14, 36-64, 100-140 and 149-165, and at 40
+MHz the 2.4 GHz pairs and the centres 38, 46, 54, 62, 102, 110, 118, 126,
+134, 151 and 159. Where both wl went, the radio 2057 rows are the same.
+
 Captures needed: a cold one per band, marked as the hitchhiker's guide
-says, with 40 MHz on other centres (54, 62, 102-142, 159).
+says.
 
 *Changed, to confirm* on the board:
 
-- The radio 2057 rev 9 table has every channel of the scans and the three
-  40 MHz centres; b43 offers those channels and pairs only
-  (`b43_restrict_5ghz()`), and HT on 5 GHz as on 2.4.
+- The radio 2057 rev 9 table has every channel and centre of wl 7.14.89.14;
+  b43 offers those channels and pairs only (`b43_restrict_5ghz()`), and HT
+  on 5 GHz as on 2.4.
 - At 40 MHz, `PAD_BIAS_FILTER_BWS` 0x4c on both cores (0x3c at 20).
 - The iPA's bias on every 5 GHz tune, in wl's order: below channel 100
   both cores' `IPA5G_IMAIN` then both `IPA5G_CASCONV` at 0x14, from 100 on
   core by core at 0x12.
-- Spur avoidance on channel 128 at 20 MHz and on the centre 151 at 40, off
-  everywhere else wl tuned; the PLL is programmed only when the mode
-  changes, as wl does.
+- The metric data weights (table 30 at 2) at every 5 GHz tune: 0x44444444,
+  0x00444444 on the centre 151.
+- The TX filter's capacitors of core 2 (table 7 at 0x163-0x169) at 5 GHz, and
+  the iPA's bias filters left at the radio init's 0xee. The init also clears
+  radio 0x0fe, which wl never writes: the kernel's b43 leaves 0xff there, and
+  the capture's radio inits keep what was written before them.
+- A band change with a new width runs one init, at the new width's clock.
+- Spur avoidance on channel 128 at 20 MHz and on the centres 102 and 151 at
+  40, off everywhere else; the PLL is programmed only when the mode changes,
+  as wl does.
+- The TX power at 5 GHz: the SROM's rates less 6 quarter-dB, of the width in
+  use. The target (0x1ea) and tables 26/27 at 0x044-0x093 are wl
+  7.14.89.14's without a locale's limits, but MCS 7 and 15 on the centre
+  151, 1 dB lower in both wl.
 - The band init's tail at 5 GHz, as `b43_nphy_channel_setup_2057_rev9()`:
   0x09f, `NONPAYDECODETIMEOUTLEN`, `TISRC_TLEN` at 40 MHz, `TIMEOUTEN`,
   0x30b, the XTAL sizes (radio 0x00e, 0x00f, 0x030, 0x0ce, on both bands),
   0x323 and the noise variances (the second set at 5 GHz, at both widths);
   table 16 at 0x33/0x35.
 - The gain control at 5 GHz (`b43_nphy_gain_ctl_workarounds_2057_rev9_5g()`),
-  the auxiliary ADC's VMID and gain at 5 GHz, the 5 GHz TX gain table (the
-  harness lacked the SROM's 5 GHz values) and the RF power offsets at 5 GHz.
+  its CRS high power threshold (0x274/0x277), the auxiliary ADC's VMID and
+  gain at 5 GHz, the 5 GHz TX gain table (the harness lacked the SROM's 5 GHz
+  values) and the RF power offsets at 5 GHz.
 
 Open:
 
-- The per-rate power table (tables 26/27 at 0x040-0x093): wl's values change
-  with the channel and its locale's limits, which the capture does not
-  give.
+- The PAPD calibration at 5 GHz: wl runs it on the channels it associates on
+  (0x2be, 16 starts, then `EPS_TABLE_ADJ`), b43 on this radio at 2.4 GHz
+  only (`b43_nphy_papd_cal()`: the 2G coupler, the 2.4 GHz PAD search).
+- The periodic calibration at 5 GHz: `b43_nphy_perical()` is 2.4 GHz only
+  on this radio, so that the I/Q calibrations of the PHY init stay after a
+  channel change in the band; wl runs them again.
+- wl 6.30.223.248 caps the capture's 5 GHz powers further, below channel 149
+  most, by its locale; b43 has cfg80211's limits.
 - After the band inits these still differ: the TX power control (0x1e7,
-  0x1e9/0x1ea, 0x222, 0x297/0x298, 0x29b/0x29c, table 7 at 0x163-0x169),
+  0x1e9, 0x222, 0x297/0x298, 0x29b/0x29c),
   the RSSI calibration's results (0x1a4-0x1b7, radio 0x0b4/0x139), 0x0e7
-  and 0x0ec, 0x274/0x277 (wl 0xa580, b43 none), 0x2ff, 0x342/0x343 and table
+  and 0x0ec, 0x2ff, 0x342/0x343 and table
   9 at 0x010-0x038; at 40 MHz also 0x08f, 0x091/0x092, 0x0a5, radio
   0x17a/0x17b and 0x19a/0x19b, and table 17 (zero in wl, b43's calibration
   tone); at 2.4 GHz 0x340/0x341, 0x343 and table 7 at 0x090.
