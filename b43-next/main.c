@@ -845,7 +845,6 @@ static void b43_tsf_write_locked(struct b43_wldev *dev, u64 tsf)
 
 void b43_tsf_write(struct b43_wldev *dev, u64 tsf)
 {
-	dev->rx_ht_valid = false;
 	b43_time_lock(dev);
 	b43_tsf_write_locked(dev, tsf);
 	b43_time_unlock(dev);
@@ -2860,11 +2859,8 @@ static void b43_do_interrupt_thread(struct b43_wldev *dev)
 	 * Check the DMA reason registers for received data. An underrun is a
 	 * full ring, and reading it gives the buffers back.
 	 */
-	if (dma_reason[0] & B43_DMAIRQ_RDESC_UFLOW) {
+	if (dma_reason[0] & B43_DMAIRQ_RDESC_UFLOW)
 		b43warn(dev->wl, "RX descriptor underrun\n");
-		/* Frames were lost: an A-MPDU's HT-SIG may not apply. */
-		dev->rx_ht_valid = false;
-	}
 	if (dma_reason[0] & (B43_DMAIRQ_RX_DONE | B43_DMAIRQ_RDESC_UFLOW)) {
 		if (b43_using_pio_transfers(dev))
 			b43_pio_rx(dev->pio.rx_queue);
@@ -6428,7 +6424,6 @@ redo:
 	}
 	mask = b43_read32(dev, B43_MMIO_GEN_IRQ_MASK);
 	B43_WARN_ON(mask != 0xFFFFFFFF && mask);
-	dev->rx_ht_valid = false;
 
 	/* Drain all TX queues. */
 	for (queue_num = 0; queue_num < B43_QOS_QUEUE_NUM; queue_num++) {
@@ -6768,7 +6763,6 @@ static void setup_struct_phy_for_init(struct b43_wldev *dev,
 static void setup_struct_wldev_for_init(struct b43_wldev *dev)
 {
 	dev->dfq_valid = false;
-	dev->rx_ht_valid = false;
 	dev->ps = false;
 	dev->hwps = false;
 	dev->ps_tbtt = false;

@@ -3227,11 +3227,8 @@ static void dma_rx_uncached_multi(struct b43_dmaring *ring, int *slot, u16 len,
 			break;
 		*slot = next_slot(ring, *slot);
 	}
-	if (unlikely(!skb)) {
-		ring->dev->rx_ht_valid = false;
-		return;
-	}
-	dma_rx_deliver(ring, skb);
+	if (likely(skb))
+		dma_rx_deliver(ring, skb);
 }
 
 /*
@@ -3307,7 +3304,6 @@ static bool dma_rx_uncached(struct b43_dmaring *ring, int *slot,
 	return true;
 
 recycle:
-	ring->dev->rx_ht_valid = false;
 	b43_poison_rx_buf(ring, buf);
 	return true;
 }
@@ -3343,11 +3339,8 @@ static void dma_rx_multi(struct b43_dmaring *ring, int *slot, u16 len,
 			break;
 		*slot = next_slot(ring, *slot);
 	}
-	if (unlikely(!skb)) {
-		ring->dev->rx_ht_valid = false;
-		return;
-	}
-	dma_rx_deliver(ring, skb);
+	if (likely(skb))
+		dma_rx_deliver(ring, skb);
 }
 
 /*
@@ -3457,7 +3450,6 @@ static bool dma_rx(struct b43_dmaring *ring, int *slot, int current_slot)
 	return true;
 
 drop_recycle_buffer:
-	ring->dev->rx_ht_valid = false;
 	/* Poison and recycle the RX buffer. */
 	b43_poison_rx_buffer(ring, skb);
 	sync_descbuffer_for_device(ring, dmaaddr, ring->rx_buffersize);

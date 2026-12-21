@@ -472,8 +472,6 @@ int b43_switch_channel(struct b43_wldev *dev, unsigned int new_channel)
 	u16 channelcookie, savedcookie;
 	int err;
 
-	dev->rx_ht_valid = false;
-
 	/*
 	 * The AC microcode's cookie is the chanspec; the LCN40-PHY's stock
 	 * driver writes the channel, unread, with the HT clock forced

@@ -658,7 +658,6 @@ static bool pio_rx_frame(struct b43_pio_rxqueue *q)
 	}
 	if (timedout) {
 		b43warn(q->dev->wl, "PIO RX timed out\n");
-		dev->rx_ht_valid = false;
 		return true;
 	}
 
@@ -750,7 +749,6 @@ static bool pio_rx_frame(struct b43_pio_rxqueue *q)
 	return true;
 
 rx_error:
-	dev->rx_ht_valid = false;
 	if (err_msg)
 		b43warn(q->dev->wl, "PIO RX error: %s\n", err_msg);
 	if (q->rev >= 8)
