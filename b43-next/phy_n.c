@@ -8297,6 +8297,22 @@ static void b43_nphy_2057_rev9_limit_txpower(struct b43_wldev *dev,
 }
 
 /*
+ * Radio 2057 rev 9 at 5 GHz: the rates of the width in use, and as wl MCS 7
+ * and 15 1 dB lower on the 40 MHz centre 151.
+ */
+static void b43_nphy_2057_rev9_limit_txpower_5g(struct b43_wldev *dev,
+						struct b43_ppr *ppr)
+{
+	unsigned int m;
+
+	if (b43_is_40mhz(dev) && dev->phy.chandef->center_freq1 == 5755)
+		for (m = B43_PPR_SISO; m < B43_PPR_MODE_NUM; m++)
+			ppr->mcs[B43_PPR_BW_40][m][7] -=
+				min_t(u8, ppr->mcs[B43_PPR_BW_40][m][7], 4);
+	b43_nphy_ppr_width_in_use(dev, ppr);
+}
+
+/*
  * The calibration report's TX power after each recalculation: the report
  * above has it once, after the init calibration, which can come before
  * the regulatory domain is set; this follows every change of the channel
@@ -8353,14 +8369,14 @@ static enum b43_txpwr_result b43_nphy_op_recalc_txpower(struct b43_wldev *dev,
 	}
 	/*
 	 * Radio 2057 rev 9: at 2.4 GHz lower limits, at 5 GHz the rates of the
-	 * width in use, then the N-PHY's 6 quarter-dB, all before the
+	 * width in use; then the N-PHY's 6 quarter-dB, all before the
 	 * regulatory and user limits, which stay the power sent.
 	 */
-	if (phy->rev >= 7 && phy->radio_rev == 9) {
+	if (b43_nphy_2057_rev9(dev)) {
 		if (band == B43_BAND_2G)
 			b43_nphy_2057_rev9_limit_txpower(dev, ppr);
 		else
-			b43_nphy_ppr_width_in_use(dev, ppr);
+			b43_nphy_2057_rev9_limit_txpower_5g(dev, ppr);
 		b43_ppr_add(ppr, -6);
 	}
 
