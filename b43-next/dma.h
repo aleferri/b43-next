@@ -209,6 +209,25 @@ struct b43_dmadesc_generic {
 #define B43_AMPDU_TX_PRELOAD_RSVD	2048
 #define B43_AMPDU_TX_DEF_FIFO_BLOCKS	98
 
+/*
+ * Behind SDIO the rings are in the chip's own RAM (dma.c, "The rings in the
+ * chip's RAM"). An RX buffer there is B43_DMA_RAM_RX_BUFSIZE bytes, and a
+ * frame takes as many as it fills: five for a 1500-byte MSDU with CCMP,
+ * its RX header and padding, 1594 bytes. Each TX ring copies its frames
+ * into a part of its own, B43_DMA_RAM_TX_* bytes, the BE ring all that is
+ * left, each frame after the one before at B43_DMA_RAM_TX_ALIGN.
+ * B43_DMA_RAM_TX_ROOM is what a ring keeps free for its next frame, a TX
+ * header and the longest MPDU.
+ */
+#define B43_DMA_RAM_RX_BUFSIZE		320
+#define B43_DMA_RAM_TX_BE		(64 * 1024)
+#define B43_DMA_RAM_TX_BE_MAX		(128 * 1024)
+#define B43_DMA_RAM_TX_OTHER		(8 * 1024)
+#define B43_DMA_RAM_TX_MCAST		(4 * 1024)
+#define B43_DMA_RAM_TX_ALIGN		8
+#define B43_DMA_RAM_TX_ROOM		ALIGN(128 + IEEE80211_MAX_FRAME_LEN, \
+					      B43_DMA_RAM_TX_ALIGN)
+
 /* Pointer poison */
 #define B43_DMA_PTR_POISON		((void *)ERR_PTR(-ENOMEM))
 #define b43_dma_ptr_is_poisoned(ptr)	(unlikely((ptr) == B43_DMA_PTR_POISON))
@@ -317,6 +336,20 @@ struct b43_dmaring {
 	unsigned int rx_stride, rx_per_chunk, rx_chunks;
 	/* (Unadjusted) DMA base bus-address of the ring memory. */
 	dma_addr_t dmabase;
+	/*
+	 * In the chip's RAM (b43_dma.ram_size): the descriptors at dmabase,
+	 * descbase their copy on the host, and an RX ring's buffers the one
+	 * rx_coh chunk, a copy of the RAM from rx_coh_dma[0]. A TX ring's
+	 * frames take ram_buf_len bytes from ram_buf, ram_mirror their copy
+	 * on the host, the newest ending ram_head bytes in, and those before
+	 * the last one placed at the start again at ram_wrap. The frames
+	 * posted since the last kick (b43_dma_ram_kick()) are in the slots
+	 * from ram_sent on.
+	 */
+	bool ram;
+	int ram_sent;
+	u32 ram_buf, ram_buf_len, ram_head, ram_wrap;
+	u8 *ram_mirror;
 	/* What the DMA64 index registers count from: the low word of the ring
 	 * address on the AC cores, zero on the others. */
 	u32 index_base;
@@ -423,6 +456,7 @@ void b43_dma_handle_txstatus(struct b43_wldev *dev,
 
 void b43_dma_rx(struct b43_dmaring *ring);
 void b43_dma_rx_repost(struct b43_wldev *dev);
+void b43_dma_ram_kick(struct b43_wldev *dev);
 
 void b43_dma_direct_fifo_rx(struct b43_wldev *dev,
 			    unsigned int engine_index, bool enable);

@@ -397,6 +397,9 @@ static inline
     void unmap_descbuffer_attrs(struct b43_dmaring *ring, dma_addr_t addr,
 				size_t len, int tx, unsigned long attrs)
 {
+	/* Addresses in the chip's RAM, nothing mapped */
+	if (ring->ram)
+		return;
 	dma_unmap_single_attrs(ring->dev->dev->dma_dev, addr, len,
 			       tx ? DMA_TO_DEVICE : DMA_FROM_DEVICE, attrs);
 }
@@ -522,9 +525,364 @@ static unsigned int b43_dma_ringmemsize(struct b43_dmaring *ring)
 		B43_DMA64_RINGMEMSIZE : B43_DMA32_RINGMEMSIZE;
 }
 
+/*
+ * The rings in the chip's RAM
+ *
+ * Behind SDIO the engines cannot reach the host's memory, and the host
+ * reaches the chip only through function 1, a request on the bus for each
+ * access. With its ARM held in reset (bcmn_host_sdio_register()), the
+ * chip's RAM holds the rings instead, their descriptors, the RX buffers and
+ * the TX frames, which the host writes and reads there in bulk; for the
+ * engines and the microcode it is DMA as from the host's memory.
+ *
+ * The RX buffers are short, B43_DMA_RAM_RX_BUFSIZE, and the engine fills as
+ * many as a frame takes, one after the other. b43_dma_rx() reads all it has
+ * filled in one go into their copy on the host, the ring's one rx_coh chunk,
+ * and takes the frames from there as from uncached buffers; their
+ * descriptors never change. A TX frame is copied, its TX header first,
+ * after the newest one in the copy of the ring's part of the RAM
+ * (dma_tx_ram()). The TX ring's new bytes, its new descriptors and its
+ * index follow at the kick, b43_dma_ram_kick(), once for all the frames a
+ * pass of the TX work posts: frames are posted with the bottom halves off
+ * (b43_tx_pull()), where the bus cannot be used.
+ */
+static bool b43_dma_ram(struct b43_wldev *dev)
+{
+	return dev->dma.ram_size;
+}
+
+static int b43_dma_ram_rw(struct b43_wldev *dev, u32 addr, void *buf,
+			  size_t len, bool write)
+{
+	return dev->dev->ram_rw(dev->dev, addr, buf, len, write);
+}
+
+/* @size bytes of the chip's RAM for a ring, at a multiple of @align */
+static int b43_dma_ram_alloc(struct b43_wldev *dev, u32 size, u32 align,
+			     u32 *addr)
+{
+	struct b43_dma *dma = &dev->dma;
+	u32 at = ALIGN(dma->ram_next, align);
+
+	if (at < dma->ram_next || at > dma->ram_size ||
+	    size > dma->ram_size - at)
+		return -ENOMEM;
+	*addr = at;
+	dma->ram_next = at + size;
+	return 0;
+}
+
+static size_t b43_dma_desc_size(struct b43_dmaring *ring)
+{
+	return ring->type == B43_DMA_64BIT ? sizeof(struct b43_dmadesc64) :
+					     sizeof(struct b43_dmadesc32);
+}
+
+/*
+ * The entries from @start up to @end of a ring, @size bytes each, between the
+ * RAM from @addr on and their copy on the host. A ring that went round has
+ * those up to @limit first, then those from its start.
+ */
+static int b43_dma_ram_copy(struct b43_wldev *dev, u32 addr, void *buf,
+			    size_t size, int start, int end, int limit,
+			    bool write)
+{
+	int err = 0;
+
+	if (end < start) {
+		err = b43_dma_ram_rw(dev, addr + start * size,
+				     buf + start * size,
+				     (limit - start) * size, write);
+		start = 0;
+	}
+	if (!err && end > start)
+		err = b43_dma_ram_rw(dev, addr + start * size,
+				     buf + start * size, (end - start) * size,
+				     write);
+	return err;
+}
+
+static int first_used_slot(struct b43_dmaring *ring);
+
+/*
+ * Where the TX frame with its header in @slot starts, as an offset into the
+ * part of the RAM of its ring. Each frame there takes a header slot and a
+ * payload slot.
+ */
+static u32 dma_ram_tx_off(struct b43_dmaring *ring, int slot)
+{
+	struct b43_dmadesc_meta *meta;
+
+	ring->ops->idx2desc(ring, slot, &meta);
+	return meta->dmaaddr - ring->ram_buf;
+}
+
+/*
+ * The longest frames, B43_DMA_RAM_TX_ROOM bytes each, that a ring in the RAM
+ * takes now; no limit on a ring in the host's memory. They follow each other
+ * from the oldest, which starts at the tail, to the newest, which ends at
+ * ram_head; the next one goes after it, or at the start of the ring's part if
+ * it does not fit before the end, and it must end before the tail.
+ */
+static unsigned int dma_ram_tx_frames(struct b43_dmaring *ring)
+{
+	const u32 size = B43_DMA_RAM_TX_ROOM;
+	u32 head = ring->ram_head, tail;
+
+	if (!ring->ram)
+		return UINT_MAX;
+	if (!ring->used_slots)
+		return ring->ram_buf_len / size;
+	tail = dma_ram_tx_off(ring, first_used_slot(ring));
+	if (head >= tail)
+		return (ring->ram_buf_len - head) / size +
+		       (tail ? (tail - 1) / size : 0);
+	return (tail - head - 1) / size;
+}
+
+/* Whether a TX ring has @slots free, and room for a frame in the RAM */
+static bool dma_tx_fits(struct b43_dmaring *ring, int slots)
+{
+	return free_slots(ring) >= slots && dma_ram_tx_frames(ring);
+}
+
+/*
+ * The offset of the next frame, @len bytes, on a ring in the RAM, as
+ * dma_ram_tx_frames() places it, or -ENOSPC. Its header slot is taken
+ * already.
+ */
+static int dma_ram_tx_place(struct b43_dmaring *ring, u32 len, u32 *off)
+{
+	u32 head = ring->ram_head, tail;
+
+	if (ring->used_slots <= 1) {
+		*off = 0;
+		return len <= ring->ram_buf_len ? 0 : -ENOSPC;
+	}
+	tail = dma_ram_tx_off(ring, first_used_slot(ring));
+	if (head >= tail && len <= ring->ram_buf_len - head)
+		*off = head;
+	else if (head >= tail && len < tail)
+		*off = 0;
+	else if (head < tail && len < tail - head)
+		*off = head;
+	else
+		return -ENOSPC;
+	return 0;
+}
+
+/* Whether the ring has frames posted since its last kick */
+static bool dma_ram_tx_unsent(struct b43_dmaring *ring)
+{
+	return next_slot(ring, ring->current_slot) != ring->ram_sent;
+}
+
+/*
+ * @skb and its TX header @header, copied into the ring's part of the RAM
+ * on the host, in the header slot taken already and a payload slot after
+ * it. They reach the chip at the kick.
+ */
+static int dma_tx_ram(struct b43_dmaring *ring, struct sk_buff *skb,
+		      const u8 *header, size_t hdrsize)
+{
+	const struct b43_dma_ops *ops = ring->ops;
+	struct b43_dmadesc_generic *desc;
+	struct b43_dmadesc_meta *meta;
+	u32 hdrlen = ALIGN(hdrsize, 4), len, off;
+	int slot;
+	u8 *dst;
+
+	if (skb_linearize(skb))
+		return -ENOMEM;
+	len = ALIGN(hdrlen + skb->len, B43_DMA_RAM_TX_ALIGN);
+	if (WARN_ON_ONCE(len > B43_DMA_RAM_TX_ROOM))
+		return -EINVAL;
+	if (dma_ram_tx_place(ring, len, &off) || !free_slots(ring))
+		return -ENOSPC;
+
+	dst = ring->ram_mirror + off;
+	memcpy(dst, header, hdrsize);
+	memset(dst + hdrsize, 0, hdrlen - hdrsize);
+	memcpy(dst + hdrlen, skb->data, skb->len);
+
+	desc = ops->idx2desc(ring, ring->current_slot, &meta);
+	meta->dmaaddr = ring->ram_buf + off;
+	meta->len = hdrsize;
+	ops->fill_descriptor(ring, desc, meta->dmaaddr, hdrsize, 1, 0, 0);
+
+	slot = request_slot(ring);
+	desc = ops->idx2desc(ring, slot, &meta);
+	memset(meta, 0, sizeof(*meta));
+	meta->skb = skb;
+	meta->dmaaddr = ring->ram_buf + off + hdrlen;
+	meta->len = skb->len;
+	meta->is_last_fragment = true;
+	ops->fill_descriptor(ring, desc, meta->dmaaddr, skb->len, 0, 1, 1);
+
+	/* Round to the start: the bytes before end at the old head. */
+	if (off != ring->ram_head)
+		ring->ram_wrap = ring->ram_head;
+	ring->ram_head = off + len;
+	return 0;
+}
+
+/* After an unwind, the newest frame left ends the TX ring's bytes again. */
+static void dma_ram_tx_rewind(struct b43_dmaring *ring)
+{
+	struct b43_dmadesc_meta *meta;
+
+	ring->ram_head = 0;
+	if (ring->used_slots) {
+		ring->ops->idx2desc(ring, ring->current_slot, &meta);
+		ring->ram_head = ALIGN(meta->dmaaddr + meta->len -
+				       ring->ram_buf, B43_DMA_RAM_TX_ALIGN);
+	}
+}
+
+/* The ring's frames posted since the last kick, and their descriptors */
+static int dma_ram_tx_send(struct b43_dmaring *ring)
+{
+	int end = next_slot(ring, ring->current_slot), err;
+
+	err = b43_dma_ram_copy(ring->dev, ring->ram_buf, ring->ram_mirror, 1,
+			       dma_ram_tx_off(ring, ring->ram_sent),
+			       ring->ram_head, ring->ram_wrap, true);
+	if (!err)
+		err = b43_dma_ram_copy(ring->dev, ring->dmabase, ring->descbase,
+				       b43_dma_desc_size(ring), ring->ram_sent,
+				       end, ring->nr_slots, true);
+	if (!err)
+		ring->ram_sent = end;
+	return err;
+}
+
+/*
+ * The frames posted on the rings in the RAM since the last kick, given to the
+ * engines: every ring's bytes and descriptors first, then the indexes, so the
+ * window of function 1 moves to the RAM and back once. Called under
+ * wl->mutex, where the bus may sleep.
+ */
+void b43_dma_ram_kick(struct b43_wldev *dev)
+{
+	struct b43_dmaring *rings[] = {
+		dev->dma.tx_ring_AC_BK, dev->dma.tx_ring_AC_BE,
+		dev->dma.tx_ring_AC_VI, dev->dma.tx_ring_AC_VO,
+		dev->dma.tx_ring_mcast,
+	};
+	bool poke[ARRAY_SIZE(rings)] = {};
+	struct b43_dmaring *ring;
+	int i;
+
+	if (b43_using_pio_transfers(dev) || !b43_dma_ram(dev))
+		return;
+	for (i = 0; i < ARRAY_SIZE(rings); i++) {
+		ring = rings[i];
+		if (ring && dma_ram_tx_unsent(ring))
+			poke[i] = !dma_ram_tx_send(ring);
+	}
+	for (i = 0; i < ARRAY_SIZE(rings); i++)
+		if (poke[i])
+			rings[i]->ops->poke_tx(rings[i], rings[i]->ram_sent);
+}
+
+/*
+ * An RX ring's buffers in the RAM, B43_DMA_RAM_RX_BUFSIZE each, and their
+ * copy on the host
+ */
+static int b43_rx_alloc_ram(struct b43_dmaring *ring)
+{
+	u32 size, addr;
+	int err;
+
+	ring->rx_buffersize = B43_DMA_RAM_RX_BUFSIZE;
+	ring->rx_stride = ring->rx_buffersize;
+	ring->rx_per_chunk = ring->nr_slots;
+	ring->rx_chunks = 1;
+	size = ring->nr_slots * ring->rx_stride;
+	err = b43_dma_ram_alloc(ring->dev, size, B43_DMA_RAM_TX_ALIGN, &addr);
+	if (err)
+		return err;
+	/* In this order: b43_rx_free_uncached() needs rx_coh for the others */
+	ring->rx_coh = kzalloc_objs(*ring->rx_coh, 1);
+	if (!ring->rx_coh)
+		return -ENOMEM;
+	ring->rx_coh_dma = kzalloc_objs(*ring->rx_coh_dma, 1);
+	if (!ring->rx_coh_dma)
+		return -ENOMEM;
+	ring->rx_coh_dma[0] = addr;
+	ring->rx_coh[0] = kmalloc(size, GFP_KERNEL);
+	return ring->rx_coh[0] ? 0 : -ENOMEM;
+}
+
+/*
+ * The TX rings' parts of the RAM, once every ring has its descriptors and the
+ * RX ring its buffers: B43_DMA_RAM_TX_OTHER or _MCAST bytes each, the BE
+ * ring, which carries all but the frames mac80211 gives a priority, what is
+ * left, up to B43_DMA_RAM_TX_BE_MAX.
+ */
+static int b43_dma_ram_tx_bufs(struct b43_wldev *dev)
+{
+	struct b43_dma *dma = &dev->dma;
+	struct b43_dmaring *rings[] = {
+		dma->tx_ring_AC_BK, dma->tx_ring_AC_VI,
+		dma->tx_ring_AC_VO, dma->tx_ring_mcast, dma->tx_ring_AC_BE,
+	};
+	struct b43_dmaring *ring;
+	u32 size;
+	int i, err;
+
+	for (i = 0; i < ARRAY_SIZE(rings); i++) {
+		ring = rings[i];
+		if (ring == dma->tx_ring_AC_BE) {
+			size = min_t(u32, dma->ram_size - dma->ram_next,
+				     B43_DMA_RAM_TX_BE_MAX);
+			if (size < B43_DMA_RAM_TX_BE)
+				return -ENOMEM;
+		} else if (ring == dma->tx_ring_mcast) {
+			size = B43_DMA_RAM_TX_MCAST;
+		} else {
+			size = B43_DMA_RAM_TX_OTHER;
+		}
+		err = b43_dma_ram_alloc(dev, size, B43_DMA_RAM_TX_ALIGN,
+					&ring->ram_buf);
+		if (err)
+			return err;
+		ring->ram_mirror = kmalloc(size, GFP_KERNEL);
+		if (!ring->ram_mirror)
+			return -ENOMEM;
+		ring->ram_buf_len = size;
+	}
+	b43dbg(dev->wl, "DMA in the chip's RAM: %u of %u bytes, %u for BE\n",
+	       dma->ram_next, dma->ram_size, dma->tx_ring_AC_BE->ram_buf_len);
+	return 0;
+}
+
 static int alloc_ringmemory(struct b43_dmaring *ring)
 {
 	unsigned int ring_mem_size = b43_dma_ringmemsize(ring);
+
+	if (ring->ram) {
+		size_t size = ring->nr_slots * b43_dma_desc_size(ring);
+		u32 addr;
+		int err;
+
+		/*
+		 * As dma_alloc_coherent() aligns the ring in the host's memory,
+		 * or, on an engine that takes unaligned rings, where it does
+		 * not cross 8 KiB, brcmsmac's D64RINGBOUNDARY.
+		 */
+		err = b43_dma_ram_alloc(ring->dev, size,
+					ring->dev->dma.index_is_addr ?
+					roundup_pow_of_two(size) :
+					ring_mem_size, &addr);
+		if (err)
+			return err;
+		ring->descbase = kzalloc(size, GFP_KERNEL);
+		if (!ring->descbase)
+			return -ENOMEM;
+		ring->dmabase = addr;
+		return 0;
+	}
 
 	ring->descbase = dma_alloc_coherent(ring->dev->dev->dma_dev,
 					    ring_mem_size, &(ring->dmabase),
@@ -539,6 +897,10 @@ static void free_ringmemory(struct b43_dmaring *ring)
 {
 	unsigned int ring_mem_size = b43_dma_ringmemsize(ring);
 
+	if (ring->ram) {
+		kfree(ring->descbase);
+		return;
+	}
 	dma_free_coherent(ring->dev->dev->dma_dev, ring_mem_size,
 			  ring->descbase, ring->dmabase);
 }
@@ -964,6 +1326,14 @@ static int dmacontroller_setup(struct b43_dmaring *ring)
 		err = alloc_initial_descbuffers(ring);
 		if (err)
 			goto out;
+		/* The RX descriptors never change: all of them, once. */
+		if (ring->ram) {
+			err = b43_dma_ram_rw(ring->dev, ring->dmabase,
+					     ring->descbase, ring->nr_slots *
+					     b43_dma_desc_size(ring), true);
+			if (err)
+				goto out;
+		}
 		if (ring->type == B43_DMA_64BIT) {
 			u64 ringbase = (u64) (ring->dmabase);
 			addrext = b43_dma_address(&ring->dev->dma, ringbase, B43_DMA_ADDR_EXT);
@@ -1107,10 +1477,13 @@ static void b43_rx_free_uncached(struct b43_dmaring *ring)
 
 	if (!ring->rx_coh)
 		return;
-	for (i = 0; i < ring->rx_chunks; i++)
-		if (ring->rx_coh[i])
+	for (i = 0; i < ring->rx_chunks; i++) {
+		if (ring->ram)
+			kfree(ring->rx_coh[i]);
+		else if (ring->rx_coh[i])
 			dma_free_coherent(ring->dev->dev->dma_dev, B43_RX_CHUNK,
 					  ring->rx_coh[i], ring->rx_coh_dma[i]);
+	}
 	kfree(ring->rx_coh);
 	kfree(ring->rx_coh_dma);
 	ring->rx_coh = NULL;
@@ -1163,6 +1536,7 @@ static void b43_dma_free_uncached(struct b43_dmaring *ring)
 				  ring->txhdr_cache, ring->txhdr_dma);
 	else
 		kfree(ring->txhdr_cache);
+	kfree(ring->ram_mirror);
 	b43_rx_free_uncached(ring);
 }
 
@@ -1214,6 +1588,7 @@ struct b43_dmaring *b43_setup_dmaring(struct b43_wldev *dev,
 	ring->last_injected_overflow = jiffies;
 #endif
 
+	ring->ram = b43_dma_ram(dev);
 	if (for_tx) {
 		/* An entry of txhdr_cache for each TX_SLOTS_MIN slots */
 		BUILD_BUG_ON(B43_TXRING_SLOTS % TX_SLOTS_MIN != 0);
@@ -1226,11 +1601,15 @@ struct b43_dmaring *b43_setup_dmaring(struct b43_wldev *dev,
 			if (ring->txhdr_cache)
 				goto txhdr_done;
 		}
-		ring->txhdr_cache = kcalloc(ring->nr_slots / TX_SLOTS_MIN,
+		/* One will do where each is copied to the chip's RAM at once */
+		ring->txhdr_cache = kcalloc(ring->ram ? 1 :
+					    ring->nr_slots / TX_SLOTS_MIN,
 					    b43_txhdr_size(dev),
 					    GFP_KERNEL);
 		if (!ring->txhdr_cache)
 			goto err_kfree_meta;
+		if (ring->ram)
+			goto txhdr_done;
 
 		/* test for ability to dma to txhdr_cache */
 		dma_test = dma_map_single(dev->dev->dma_dev,
@@ -1270,11 +1649,16 @@ txhdr_done:
 
 	if (!for_tx && b43_dma_noncoherent(dev))
 		b43_rx_alloc_uncached(ring);
-	if (!for_tx && !ring->rx_coh)
+	if (!for_tx && !ring->ram && !ring->rx_coh)
 		b43_rx_pool_create(ring);
 	err = alloc_ringmemory(ring);
 	if (err)
 		goto err_kfree_txhdr_cache;
+	if (!for_tx && ring->ram) {
+		err = b43_rx_alloc_ram(ring);
+		if (err)
+			goto err_free_ringmemory;
+	}
 	err = dmacontroller_setup(ring);
 	if (err)
 		goto err_free_ringmemory;
@@ -1419,13 +1803,24 @@ int b43_dma_init(struct b43_wldev *dev)
 	enum b43_dmatype type = b43_engine_type(dev);
 	int err;
 
-	err = dma_set_mask_and_coherent(dev->dev->dma_dev, DMA_BIT_MASK(type));
-	if (err) {
-		b43err(dev->wl, "The machine/kernel does not support "
-		       "the required %u-bit DMA mask\n", type);
-		return err;
+	dma->ram_size = 0;
+	dma->ram_next = 0;
+	if (dev->dev->ram_init) {
+		/* The rings in the chip's RAM, which it reaches without a map */
+		err = dev->dev->ram_init(dev->dev, &dma->ram_size);
+		if (err)
+			return err;
+		dma->need_sync = false;
+	} else {
+		err = dma_set_mask_and_coherent(dev->dev->dma_dev,
+						DMA_BIT_MASK(type));
+		if (err) {
+			b43err(dev->wl, "The machine/kernel does not support "
+			       "the required %u-bit DMA mask\n", type);
+			return err;
+		}
+		dma->need_sync = b43_dma_probe_need_sync(dev);
 	}
-	dma->need_sync = b43_dma_probe_need_sync(dev);
 
 	switch (dev->dev->bus_type) {
 #ifdef CONFIG_B43_NEXT_BCMA
@@ -1477,6 +1872,11 @@ int b43_dma_init(struct b43_wldev *dev)
 	dma->rx_ring = b43_setup_dmaring(dev, 0, 0, type);
 	if (!dma->rx_ring)
 		goto err_destroy_mcast;
+	if (b43_dma_ram(dev)) {
+		err = b43_dma_ram_tx_bufs(dev);
+		if (err)
+			goto err_destroy_rx;
+	}
 
 	/* No support for the TX status DMA ring. */
 	B43_WARN_ON(dev->dev->core_rev < 5);
@@ -1487,6 +1887,8 @@ int b43_dma_init(struct b43_wldev *dev)
 out:
 	return err;
 
+err_destroy_rx:
+	destroy_ring(dma, rx_ring);
 err_destroy_mcast:
 	destroy_ring(dma, tx_ring_mcast);
 err_destroy_vo:
@@ -1964,7 +2366,9 @@ static int dma_tx_fragment(struct b43_dmaring *ring,
 	desc = ops->idx2desc(ring, slot, &meta_hdr);
 	memset(meta_hdr, 0, sizeof(*meta_hdr));
 
-	header = &(ring->txhdr_cache[(slot / TX_SLOTS_MIN) * hdrsize]);
+	header = ring->txhdr_cache;
+	if (!ring->ram)
+		header += (slot / TX_SLOTS_MIN) * hdrsize;
 	cookie = generate_cookie(ring, slot);
 	err = b43_generate_txhdr(ring->dev, header,
 				 skb, info, cookie, ampdu);
@@ -1978,6 +2382,15 @@ static int dma_tx_fragment(struct b43_dmaring *ring,
 		ac_epoch = b43_dma_ac_epoch_prepare(&ring->ac_epoch, skb,
 					       (void *)header);
 
+	if (ring->ram) {
+		err = dma_tx_ram(ring, skb, header, hdrsize);
+		if (unlikely(err)) {
+			ring->current_slot = old_top_slot;
+			ring->used_slots = old_used_slots;
+			return err;
+		}
+		goto mapped;
+	}
 	if (ring->txhdr_dma) {
 		meta_hdr->dmaaddr = ring->txhdr_dma + (header - ring->txhdr_cache);
 	} else {
@@ -2000,6 +2413,7 @@ static int dma_tx_fragment(struct b43_dmaring *ring,
 		ring->used_slots = old_used_slots;
 		return err;
 	}
+mapped:
 	if (ampdu) {
 		/* The frame's last slot, which holds the skb. */
 		ops->idx2desc(ring, ring->current_slot, &meta);
@@ -2022,6 +2436,8 @@ static int dma_tx_fragment(struct b43_dmaring *ring,
 	/* Now transfer the whole frame, or the A-MPDU after its last member. */
 	if (ampdu && !ampdu->last)
 		return 0;
+	if (ring->ram)
+		return 0;	/* At the kick */
 	wmb();
 	ops->poke_tx(ring, next_slot(ring, ring->current_slot));
 	return 0;
@@ -2085,7 +2501,7 @@ bool b43_dma_tx_room(struct b43_wldev *dev, u8 queue_prio)
 	struct b43_dmaring *ring = select_ring_by_priority(dev, queue_prio);
 
 	/* Not while B43_AMPDU_TX_MAX_PENDING A-MPDUs await their status. */
-	return !ring->stopped && free_slots(ring) >= TX_SLOTS_MAX &&
+	return !ring->stopped && dma_tx_fits(ring, TX_SLOTS_MAX) &&
 	       ring->ampdu_pending < B43_AMPDU_TX_MAX_PENDING;
 }
 
@@ -2122,7 +2538,7 @@ int b43_dma_tx(struct b43_wldev *dev, struct sk_buff *skb)
 		goto out;
 	}
 
-	if (WARN_ON(free_slots(ring) < TX_SLOTS_MIN)) {
+	if (WARN_ON(!dma_tx_fits(ring, TX_SLOTS_MIN))) {
 		/* If we get here, we have a real error with the queue
 		 * full, but queues not stopped. */
 		b43err(dev->wl, "DMA queue overflow\n");
@@ -2150,8 +2566,7 @@ int b43_dma_tx(struct b43_wldev *dev, struct sk_buff *skb)
 		b43err(dev->wl, "DMA tx mapping failure\n");
 		goto out;
 	}
-	if ((free_slots(ring) < TX_SLOTS_MAX) ||
-	    should_inject_overflow(ring)) {
+	if (!dma_tx_fits(ring, TX_SLOTS_MAX) || should_inject_overflow(ring)) {
 		/* This TX ring is full. */
 		unsigned int skb_mapping = skb_get_queue_mapping(skb);
 		b43_stop_queue(dev, skb_mapping);
@@ -2191,7 +2606,9 @@ static int tx_frame_slots(struct b43_dmaring *ring, int slot)
 static void dma_tx_wake(struct b43_wldev *dev, struct b43_dmaring *ring)
 {
 	if (ring->stopped) {
-		B43_WARN_ON(free_slots(ring) < TX_SLOTS_MIN);
+		/* In the chip's RAM one frame may free less than the next takes */
+		if (!dma_tx_fits(ring, TX_SLOTS_MIN))
+			return;
 		ring->stopped = false;
 	}
 
@@ -2224,6 +2641,8 @@ static void dma_tx_unwind(struct b43_dmaring *ring, int old_used_slots)
 		ring->current_slot = prev_slot(ring, ring->current_slot);
 		ring->used_slots--;
 	}
+	if (ring->ram)
+		dma_ram_tx_rewind(ring);
 }
 
 /* Frames of an A-MPDU the ring of @queue_prio takes now. */
@@ -2231,8 +2650,9 @@ unsigned int b43_dma_tx_ampdu_room(struct b43_wldev *dev, u8 queue_prio)
 {
 	struct b43_dmaring *ring = select_ring_by_priority(dev, queue_prio);
 
-	return min_t(unsigned int, free_slots(ring) / TX_SLOTS_MIN,
-		     ring->ampdu_max_mpdus);
+	return min3((unsigned int)free_slots(ring) / TX_SLOTS_MIN,
+		    (unsigned int)ring->ampdu_max_mpdus,
+		    dma_ram_tx_frames(ring));
 }
 
 /* Whether A-MPDUs on the ring of @queue_prio await their TX status. */
@@ -2283,7 +2703,7 @@ unsigned int b43_dma_tx_ampdu(struct b43_wldev *dev, u8 queue_prio,
 	ring->ampdu_pending++;
 	if (dev->phy.type == B43_PHYTYPE_HT)
 		b43_ampdu_kick_arm(dev);
-	if (free_slots(ring) < TX_SLOTS_MAX) {
+	if (!dma_tx_fits(ring, TX_SLOTS_MAX)) {
 		b43_stop_queue(dev, queue_prio);
 		dev->wl->tx_queue_stopped[queue_prio] = true;
 		ring->stopped = true;
@@ -3053,6 +3473,12 @@ void b43_dma_rx(struct b43_dmaring *ring)
 	B43_WARN_ON(ring->tx);
 	current_slot = ops->get_current_rxslot(ring);
 	B43_WARN_ON(!(current_slot >= 0 && current_slot < ring->nr_slots));
+	if (ring->ram &&
+	    b43_dma_ram_copy(ring->dev, b43_rx_slot_dma(ring, 0),
+			     b43_rx_slot_buf(ring, 0), ring->rx_stride,
+			     ring->current_slot, current_slot, ring->nr_slots,
+			     false))
+		return;
 
 	slot = ring->current_slot;
 	for (; slot != current_slot; slot = next_slot(ring, slot)) {

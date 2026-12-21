@@ -4534,7 +4534,7 @@ static void b43_tx_work(struct work_struct *work)
 	struct b43_wl *wl = container_of(work, struct b43_wl, tx_work);
 	struct b43_wldev *dev;
 	struct sk_buff *skb;
-	bool ofdm_seen = false;
+	bool ofdm_seen = false, ofdm_op;
 	int queue_num;
 	int err = 0;
 
@@ -4573,7 +4573,10 @@ again:
 		if (!err)
 			wl->tx_queue_stopped[queue_num] = false;
 	}
-	if (b43_tx_pull(dev, !ofdm_seen && dev->phy.ops->ofdm_tx)) {
+	ofdm_op = b43_tx_pull(dev, !ofdm_seen && dev->phy.ops->ofdm_tx);
+	/* Behind SDIO, the frames posted so far to the chip's RAM */
+	b43_dma_ram_kick(dev);
+	if (ofdm_op) {
 		/* The pull stopped before its first OFDM or HT frame. */
 		dev->phy.ops->ofdm_tx(dev);
 		ofdm_seen = true;
@@ -7383,8 +7386,19 @@ static int b43_wireless_core_init(struct b43_wldev *dev)
 
 	b43dbg(dev->wl, "init: DMA\n");
 
-	if (b43_bus_host_is_pcmcia(dev->dev) ||
-	    b43_bus_host_is_sdio(dev->dev)) {
+	if (dev->dev->ram_init && !dev->use_pio) {
+		/* DMA with the rings in the chip's RAM (dma.c), else PIO */
+		dev->__using_pio_transfers = false;
+		err = b43_dma_init(dev);
+		if (err) {
+			b43warn(dev->wl,
+				"No DMA in the chip's RAM (%d), using PIO\n",
+				err);
+			dev->__using_pio_transfers = true;
+			err = b43_pio_init(dev);
+		}
+	} else if (b43_bus_host_is_pcmcia(dev->dev) ||
+		   b43_bus_host_is_sdio(dev->dev)) {
 		dev->__using_pio_transfers = true;
 		err = b43_pio_init(dev);
 	} else if (dev->use_pio && phy->type == B43_PHYTYPE_AC) {
