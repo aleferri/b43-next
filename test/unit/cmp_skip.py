@@ -21,10 +21,11 @@ easiest way to make a number add up.
      flags it.
 
 Uso: cmp_skip.py vendor.txt test.txt lo:hi --min-block N --gap-tol M
-     [--board agcombo] [--bus] [--verbose]
+     [--board agcombo] [--bus [--by-kind]] [--verbose]
      [--baseline FILE --baseline-key KEY]
 """
 import argparse
+from collections import Counter
 from functools import lru_cache
 import re
 import importlib.util
@@ -564,6 +565,127 @@ def score(segs, min_block, gap_tol):
     return eq, nblk, lost, tol
 
 
+KINDS = ('read', 'write', 'change bits', 'table data', 'other')
+ACCESS = re.compile(r'^(\w+)\.(RD|WR) (?:addr|off)=(\S+) val=([^\s*]+|\*)'
+                    r'(?: mask=(\S+))?')
+TBL_DATA = {'0xf', '0x10', '0x11'}
+
+
+def units(ops):
+    """The ops of a bus stream as [kind, first index, number of ops, cell].
+
+    A read and the write of the same register right after it are one unit,
+    'change bits': the driver does that in one call. A capture does not tell
+    it from a read and a separate write. The cell of a table data write is
+    (table, offset, place after the selection), None for the other kinds.
+    """
+    out, table, offset, nth, i = [], None, None, 0, 0
+    acc = [ACCESS.match(o) for o in ops]
+    while i < len(ops):
+        m = acc[i]
+        n = acc[i + 1] if i + 1 < len(ops) else None
+        if not m:
+            out.append(['other', i, 1, None])
+        elif m[1] == 'PHY' and m[3] in TBL_DATA:
+            kind = 'table data' if m[2] == 'WR' else 'read'
+            out.append([kind, i, 1, (table, offset, nth)])
+            nth += 1
+        elif (m[2] == 'RD' and n and n[2] == 'WR' and
+              (n[1], n[3]) == (m[1], m[3])):
+            out.append(['change bits', i, 2, None])
+            i += 1
+        else:
+            if m[1] == 'PHY' and m[2] == 'WR' and m[3] in ('0xd', '0xe'):
+                table, offset = (m[4], None) if m[3] == '0xd' else (table, m[4])
+                nth = 0
+            out.append(['read' if m[2] == 'RD' else 'write', i, 1, None])
+        i += 1
+    return out
+
+
+def aligned(segs, min_block, gap_tol):
+    """Two maps from wl's index to the port's: the equal pairs that score()
+    counts, and the pairs with the wrong value."""
+    good, bad, cur = {}, {}, {}
+    tol, i, j = 0, 0, 0
+    for sg in segs + [('gap', gap_tol + 1, 0, 0, 0, 0, 0), ('run', 0)]:
+        if sg[0] == 'gap':
+            if sg[4] and sg[1] == sg[2] == 1:
+                bad[i] = j
+            tol += max(sg[1], sg[2]) - sg[3]
+            i, j = i + sg[1], j + sg[2]
+            continue
+        if tol > gap_tol:
+            if len(cur) >= min_block:
+                good.update(cur)
+            cur = {}
+        cur.update((i + k, j + k) for k in range(sg[1]))
+        i, j, tol = i + sg[1], j + sg[1], 0
+    return good, bad
+
+
+def by_kind(V, T, segs, min_block, gap_tol):
+    """({kind: Counter}, [ops that change a bit outside the port's mask]).
+
+    A unit counts as equal when all its ops are equal pairs and the port has
+    the same kind there. For 'change bits' the port's mask must also hold every
+    bit that wl changed: the raw line compares the bits inside the mask only.
+    """
+    good, bad = aligned(segs, min_block, gap_tol)
+    port = {u[1]: u for u in units(T)}
+    count = {k: Counter() for k in KINDS}
+    outside = []
+    for u in port.values():
+        count[u[0]]['port'] += 1
+    for kind, i, n, cell in units(V):
+        c = count[kind]
+        c['wl'] += 1
+        at = [good.get(k, bad.get(k)) for k in range(i, i + n)]
+        p = port.get(at[0])
+        if None in at or not p or p[0] != kind or at[-1] != at[0] + n - 1:
+            continue
+        if any(k in bad for k in range(i, i + n)):
+            c['wrong'] += 1
+            continue
+        if kind == 'table data' and p[3] != cell:
+            c['wrong'] += 1
+            c['other cell'] += 1
+            continue
+        if kind == 'change bits':
+            old, new = ACCESS.match(V[i]), ACCESS.match(V[i + 1])
+            mask = ACCESS.match(T[at[1]])[5]
+            if mask and '*' not in (old[4], new[4]):
+                left = (int(old[4], 16) ^ int(new[4], 16)) & ~int(mask, 16)
+                if left:
+                    c['wrong'] += 1
+                    c['outside mask'] += 1
+                    outside.append(f"{V[i + 1]} was {old[4]}, port mask {mask}")
+                    continue
+        c['equal'] += 1
+        if kind == 'read' and 'val=*' in T[at[0]]:
+            c['no value'] += 1
+    return count, outside
+
+
+def print_by_kind(count, outside, verbose):
+    print("by kind         : an equal unit is all its ops equal; 'change bits' "
+          "is a read and a write")
+    for kind in KINDS:
+        c = count[kind]
+        tot = c['wl'] + c['port'] - c['equal']
+        if not tot:
+            continue
+        extra = ', '.join(f"{c[k]} {k}" for k in
+                          ('other cell', 'outside mask', 'no value') if c[k])
+        print(f"  {kind:14s}: {c['equal']}/{tot} = "
+              f"{100.0 * c['equal'] / tot:.2f}%   wl {c['wl']}, "
+              f"port {c['port']}, {c['wrong']} wrong" +
+              (f" ({extra})" if extra else ''))
+    for o in outside if verbose else outside[:5]:
+        print(f"  outside mask  : {o}")
+    print("  end of by kind")
+
+
 def load_baseline(path, key):
     """(least equal pairs, most wrong values) of @key in a baseline file."""
     with open(path) as f:
@@ -616,6 +738,9 @@ def main():
     ap.add_argument('--rmw', action='store_true',
                     help='read+write of the same PHY or radio register as '
                          'one RMW')
+    ap.add_argument('--by-kind', action='store_true',
+                    help='also the raw score of the reads, the writes, the '
+                         'changes of some bits and the table data; with --bus')
     ap.add_argument('--baseline',
                     help='TSV of the scores to hold: exit 1 when the raw line '
                          'has fewer equal pairs or more wrong values')
@@ -625,6 +750,8 @@ def main():
     if bool(args.baseline) != bool(args.baseline_key):
         ap.error('--baseline and --baseline-key go together')
     limits = args.baseline and load_baseline(args.baseline, args.baseline_key)
+    if args.by_kind and (not args.bus or args.rmw):
+        ap.error('--by-kind needs --bus and no --rmw')
     if args.min_block < tracelib.MIN_BLOCK:
         ap.error(f'--min-block below {tracelib.MIN_BLOCK}: the alignment '
                  'produces no shorter blocks')
@@ -637,6 +764,8 @@ def main():
     expanded = {}
     v = C.load_vendor(args.vendor, (lo, hi), profile, expanded)
     t = C.load_test(args.test, profile)
+    if args.bus:
+        t = C.unfold_forced_clock(t, v)
     off = C.find_offset(t, v[0])
     if off > 0:
         t = t[off:]
@@ -723,6 +852,12 @@ def main():
     line("raw", eq0, len(V0), len(T), nblk0, bl0, cls0)
     holds = not limits or check_baseline(key=args.baseline_key, limits=limits,
                                          eq=eq0, wrong=cls0[0])
+    if args.by_kind:
+        segs, _ = segments(V0, T, ops_equal, args.bus, args.anchor_values)
+        good, _ = aligned(segs, args.min_block, args.gap_tol)
+        assert len(good) == eq0, f'{len(good)} pairs, the raw line has {eq0}'
+        print_by_kind(*by_kind(V0, T, segs, args.min_block, args.gap_tol),
+                      args.verbose)
     line("in perimeter", eqp, len(VP), len(T), nblkp, blp, clsp)
     print(f"                  {len(outside)} ops outside the perimeter on "
           f"{len(keys)} cells declared someone else's")

@@ -881,8 +881,8 @@ def val_nondet(op: str) -> bool:
 
 RET_SUFFIX = re.compile(r'\s+ret=0x[0-9a-fA-F]+')
 
-MASKED_OP = re.compile(r'^(\S+(?: addr=\S+)?) val=(0x[0-9a-fA-F]+) mask=(0x[0-9a-fA-F]+)$')
-PLAIN_OP = re.compile(r'^(\S+(?: addr=\S+)?) val=(0x[0-9a-fA-F]+)$')
+MASKED_OP = re.compile(r'^(\S+(?: (?:addr|off)=\S+)?) val=(0x[0-9a-fA-F]+) mask=(0x[0-9a-fA-F]+)$')
+PLAIN_OP = re.compile(r'^(\S+(?: (?:addr|off)=\S+)?) val=(0x[0-9a-fA-F]+)$')
 
 def val_within_mask(v: str, t: str) -> bool:
     """A vendor op with a mask against a port op with a full value: the write
@@ -911,6 +911,20 @@ def strip_bits_outside_perimeter(op: str) -> str:
     return op
 
 
+def unfolded_equal(v: str, t: str) -> bool:
+    """Compare an access that the port side unfolded from one op.
+
+    unfold_forced_clock() gives a read without a value
+    and a write with the mask of the bits that the harness knows. The capture
+    has the whole values. A read binds the register alone, a write the bits of
+    its mask."""
+    if not t.startswith('WRAP.'):
+        return False
+    if 'val=UNDEFINED' in t:
+        return VAL_TOK.sub('val=*', v, count=1) == VAL_TOK.sub('val=*', t, count=1)
+    return val_within_mask(t, v)
+
+
 def ops_equal(v: str, t: str) -> bool:
     """Op-by-op comparison, with the value read treated as a wildcard when
     the vendor did not record it.
@@ -927,6 +941,8 @@ def ops_equal(v: str, t: str) -> bool:
     if v == t:
         return True
     if val_within_mask(v, t):
+        return True
+    if unfolded_equal(v, t):
         return True
     if strip_bits_outside_perimeter(v) == strip_bits_outside_perimeter(t):
         return True
@@ -990,6 +1006,31 @@ def load_test(path, profile=None):
     raws = [m.group(1) for line in open(path) for m in [TEST_LINE.match(line)] if m]
     return resolve_wide_reads(op_forms(raws, profile))
 
+FORCED_CLOCK = re.compile(r'^PHY\.FGC val=(0x[0-9a-f]+)$')
+
+def unfold_forced_clock(test, vendor):
+    """The port's PHY.FGC as the three accesses a bus capture has for it.
+
+    The harness logs b43_phy_force_clock() as one PHY.FGC, as wl's hook does.
+    At the bus it is a read of the core's I/O control (wrapper 0x408), the
+    write of bit 0x2 and a read back. Only against a capture that has the
+    register and no PHY.FGC. The write binds the bit alone: the harness does
+    not know the others."""
+    if (any(o.startswith('PHY.FGC') for o in vendor) or
+            not any(o.startswith('WRAP.WR off=0x408 ') for o in vendor)):
+        return test
+    out = []
+    for o in test:
+        m = FORCED_CLOCK.match(o)
+        if not m:
+            out.append(o)
+            continue
+        val = 0x2 if int(m.group(1), 16) else 0
+        out += ['WRAP.RD off=0x408 val=UNDEFINED',
+                f'WRAP.WR off=0x408 val={val:#x} mask=0x2',
+                'WRAP.RD off=0x408 val=UNDEFINED']
+    return out
+
 def find_offset(test, target_op):
     """Return the index of `target_op` in test, or -1.
 
@@ -1038,6 +1079,8 @@ def main():
     expanded = {}
     vendor = load_vendor(args.vendor, rng, profile, expanded)
     test = load_test(args.test, profile)
+    if args.bus:
+        test = unfold_forced_clock(test, vendor)
     if expanded:
         print(f"bulk expanded: {format_expanded(expanded)}")
 
