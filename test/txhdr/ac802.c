@@ -19,7 +19,7 @@ int main(void)
 	struct sk_buff skb = { .data = (u8 *)&hdr };
 	struct b43_txstatus st = {
 		.acked = 1, .ba_ssn = 4095, .ba_bitmap = BIT_ULL(0) | BIT_ULL(63),
-		.frame_count = 3, .mpdus = 2, .mpdu_index = 1, .mpdus_lost = 1,
+		.frame_count = 3, .mpdus = 2, .mpdus_lost = 1,
 	};
 	const struct b43_fw_family *family;
 	unsigned int core, i;
@@ -59,6 +59,9 @@ int main(void)
 		info.flags = IEEE80211_TX_CTL_AMPDU;
 		info.status.rates[1].idx = -1;
 		b43_fill_txstatus_report(&dev, &info, &st);
+		if (info.flags & IEEE80211_TX_STAT_AMPDU)
+			return 9;
+		b43_fill_txstatus_ampdu(&info, &st);
 		if (!(info.flags & IEEE80211_TX_STAT_AMPDU) ||
 		    info.status.ampdu_len != 2 || info.status.ampdu_ack_len != 1 ||
 		    info.status.rates[0].count != 2)

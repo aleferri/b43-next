@@ -2599,9 +2599,7 @@ bool b43_txstatus_mpdu_acked(const struct b43_txstatus *status,
  *
  * The counts of an A-MPDU's status are its MPDUs' attempts: mac80211 takes
  * them as the A-MPDU's, each times ampdu_len, so they are divided by the
- * MPDUs. Its last MPDU carries the A-MPDU's figures for rate control, once
- * the block ack bits of all of them are counted; the others only their
- * acknowledgement. A status that covers one MPDU, or none, has its own.
+ * MPDUs.
  */
 static void b43_fill_txstatus_rates_ac(struct ieee80211_tx_info *report,
 				       const struct b43_txstatus *status)
@@ -2609,15 +2607,8 @@ static void b43_fill_txstatus_rates_ac(struct ieee80211_tx_info *report,
 	struct ieee80211_tx_rate *rates = report->status.rates;
 	unsigned int mpdus = 1, n, i;
 
-	if (report->flags & IEEE80211_TX_CTL_AMPDU) {
+	if (report->flags & IEEE80211_TX_CTL_AMPDU)
 		mpdus = max_t(unsigned int, status->mpdus, 1);
-		if (status->mpdu_index + 1 == mpdus) {
-			report->flags |= IEEE80211_TX_STAT_AMPDU;
-			report->status.ampdu_len = mpdus;
-			report->status.ampdu_ack_len = mpdus > 1 ?
-				mpdus - status->mpdus_lost : status->acked;
-		}
-	}
 
 	for (n = 0; n < B43_TXH_AC_RATES && rates[n].idx >= 0; n++)
 		;
@@ -2660,6 +2651,20 @@ void b43_tx_charge_airtime(struct b43_wl *wl, struct sk_buff *skb,
 			ac_tid[skb_get_queue_mapping(skb) % IEEE80211_NUM_ACS],
 			airtime, 0);
 	rcu_read_unlock();
+}
+
+/*
+ * The A-MPDU's figures for rate control, on the report of one of its MPDUs
+ * filled from the same @status, whose mpdus_lost counts all of them.
+ */
+void b43_fill_txstatus_ampdu(struct ieee80211_tx_info *report,
+			     const struct b43_txstatus *status)
+{
+	unsigned int mpdus = max_t(unsigned int, status->mpdus, 1);
+
+	report->flags |= IEEE80211_TX_STAT_AMPDU;
+	report->status.ampdu_len = mpdus;
+	report->status.ampdu_ack_len = mpdus - status->mpdus_lost;
 }
 
 /* Fill out the mac80211 TXstatus report based on the b43-specific
