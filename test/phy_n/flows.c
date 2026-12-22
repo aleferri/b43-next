@@ -321,6 +321,9 @@ int n_run_flow(const char *name)
 		b43_nphy_aci_tick(dev);
 	} else if (!strcmp(name, "aci-on")) {
 		b43_nphy_aci_mitigate(dev, true);
+	} else if (!strcmp(name, "noise-crs")) {
+		dev->phy.radio_on = true;
+		b43_nphy_noise_adapt(dev);
 	} else if (!strcmp(name, "perical")) {
 		/*
 		 * Every phase of the multi-phase periodic calibration, on a
@@ -465,7 +468,8 @@ void delayed_work_timer_fn(struct timer_list *t) { UNREACHED("delayed_work_timer
 void timer_init_key(struct timer_list *timer,
 		    void (*func)(struct timer_list *), unsigned int flags,
 		    const char *name, struct lock_class_key *key) { }
-ktime_t ktime_get(void) { return 0; }
+static ktime_t n_now;
+ktime_t ktime_get(void) { return n_now; }
 int __cond_resched(void) { return 0; }
 long __static_call_return0(void) { return 0; }
 DEFINE_STATIC_CALL_RET0(might_resched, __cond_resched);
@@ -532,6 +536,8 @@ void b43_shm_write32(struct b43_wldev *dev, u16 routing, u16 offset, u32 value)
 void b43_generate_noise_sample(struct b43_wldev *dev)
 {
 	n_core("b43_generate_noise_sample");
+	/* wl's rate: 48 samples in 8 ms */
+	n_now += 8 * NSEC_PER_MSEC / 48;
 }
 /* bcma-next's PMU chip control access, as driver_chipcommon_pmu.c makes it */
 void bcmn_chipco_chipctl_maskset(struct bcmn_drv_cc *cc, u32 offset, u32 mask,
