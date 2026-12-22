@@ -766,6 +766,7 @@ def main():
     t = C.load_test(args.test, profile)
     if args.bus:
         t = C.unfold_forced_clock(t, v)
+        t = C.unfold_chipcommon(t, v)
     off = C.find_offset(t, v[0])
     if off > 0:
         t = t[off:]
