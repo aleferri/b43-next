@@ -5636,7 +5636,11 @@ static void b43_set_retry_limits(struct b43_wldev *dev,
  */
 static bool b43_phy_detects_radar(struct b43_wldev *dev)
 {
-	return dev->phy.type == B43_PHYTYPE_AC;
+	const struct b43_phy *phy = &dev->phy;
+
+	return phy->type == B43_PHYTYPE_AC ||
+	       (phy->type == B43_PHYTYPE_N && phy->radio_ver == 0x2057 &&
+		phy->radio_rev == 9);
 }
 
 /*
@@ -8410,10 +8414,11 @@ static int b43_setup_bands(struct b43_wldev *dev,
 	 * radar detection covers, or cfg80211 refuses the check. Behind
 	 * CONFIG_B43_NEXT_DFS, as ath9k and ath10k do; the pulses are matched
 	 * against the radar types (radar.c). 20, 40 and 80 MHz: the widths the
-	 * detector setup is traced at (b43_phy_ac_radar_arm()). It is the one
-	 * above with those widths: the same APs on a radar channel as on any
-	 * other (detection is per channel), and on a channel without radar
-	 * duty cfg80211 does not look at the widths.
+	 * detector setup is traced at (b43_phy_ac_radar_arm()), 80 on the AC
+	 * PHY only: the N-PHY's band offers none. It is the one above with
+	 * those widths: the same APs on a radar channel as on any other
+	 * (detection is per channel), and on a channel without radar duty
+	 * cfg80211 does not look at the widths.
 	 */
 	if (IS_ENABLED(CONFIG_B43_NEXT_DFS) && have_5ghz_phy &&
 	    b43_phy_detects_radar(dev)) {

@@ -149,7 +149,7 @@ end of each core reset and its release before the disable
 
 The radar detector is not an op: the PHY's work (`b43_phy_ac_radar_work()`)
 reads it with `b43_phy_ac_radar_poll()` (`PHY 0x0251`/`0x0252`) every 150 ms
-while `dev->radar_arm`.
+while `dev->radar_arm`, and the N-PHY's with `b43_nphy_radar_poll()`.
 
 The availability check is `dev->cac_pending`, recomputed by `b43_op_config()`
 and cleared by `BSS_CHANGED_BEACON_ENABLED`; the PHY keeps its own copy.
