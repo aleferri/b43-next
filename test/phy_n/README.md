@@ -105,6 +105,8 @@ Every run prints, on stderr:
   on a PHY already up. Give it the window of one of wl's runs, from its TX
   power control off to its VCO calibration. b43 stops between the phases and
   wl does not, so compare the last value of each register and table cell.
+- `aci`: the BCM43228's interference scan, two ticks of
+  `b43_nphy_aci_tick()` on `N_CHANNEL`; `aci-on` turns the mitigation on.
 - `N_PERICAL=0` (any flow) overrides `nphy->perical`, which
   `b43_nphy_op_prepare_structs()` sets to 2: with 2, `b43_phy_initn()` runs
   neither the TX I/Q-LO nor the RX I/Q calibration. An experiment, not

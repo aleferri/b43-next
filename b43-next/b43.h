@@ -320,6 +320,7 @@ enum {
 #define B43_SHM_SH_TXRTSFRM		0x00E2	/* RTS frames transmitted */
 #define B43_SHM_SH_TXFUNFL		0x00EC	/* Underflows of each TX FIFO */
 #define B43_SHM_SH_RXBADFCS		0x010A	/* RX frames with a bad FCS */
+#define B43_SHM_SH_RXCRSGLITCH		0x010E	/* False CRSs: a preamble and no PLCP */
 #define B43_SHM_SH_RXCTSUCAST		0x011A	/* CTS frames received for us */
 /* SHM_SHARED crypto engine */
 #define B43_SHM_SH_DEFAULTIV		0x003C	/* Default IV location */

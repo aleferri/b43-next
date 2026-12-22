@@ -8689,33 +8689,6 @@ static void b43_nphy_perical_run(struct b43_wldev *dev)
 	b43_mac_enable(dev);
 }
 
-static void b43_nphy_perical_work(struct work_struct *work)
-{
-	struct b43_wldev *dev = container_of(work, struct b43_wldev,
-					     phy.work.work);
-	struct b43_phy_n *nphy = dev->phy.n;
-	unsigned long delay = msecs_to_jiffies(5);
-
-	guard(mutex)(&dev->wl->mutex);
-	if (!nphy->mphase_cal_phase_id)
-		return;
-	if (b43_status(dev) < B43_STAT_STARTED || !dev->phy.radio_on ||
-	    !b43_nphy_2057_rev9(dev)) {
-		b43_nphy_perical_mphase_reset(dev);
-		return;
-	}
-
-	if (dev->wl->hw->conf.flags & IEEE80211_CONF_OFFCHANNEL) {
-		b43_nphy_perical_mphase_restart(dev);
-		delay = msecs_to_jiffies(1000);
-	} else {
-		b43_nphy_perical_run(dev);
-	}
-	if (nphy->mphase_cal_phase_id)
-		ieee80211_queue_delayed_work(dev->wl->hw, &dev->phy.work,
-					     delay);
-}
-
 enum b43_nphy_perical_reason {
 	B43_NPHY_PERICAL_WATCHDOG,
 	B43_NPHY_PERICAL_PHYINIT,
@@ -8732,8 +8705,6 @@ static void b43_nphy_perical(struct b43_wldev *dev,
 
 	switch (reason) {
 	case B43_NPHY_PERICAL_PHYINIT:
-		if (nphy->mphase_cal_phase_id)
-			b43_nphy_perical_mphase_reset(dev);
 		break;
 	case B43_NPHY_PERICAL_WATCHDOG:
 		if (nphy->mphase_cal_phase_id)
@@ -8741,6 +8712,7 @@ static void b43_nphy_perical(struct b43_wldev *dev,
 		break;
 	}
 
+	b43_nphy_perical_mphase_reset(dev);
 	nphy->mphase_cal_phase_id = 1;
 	ieee80211_queue_delayed_work(dev->wl->hw, &dev->phy.work,
 				     msecs_to_jiffies(5));
@@ -8805,6 +8777,7 @@ static int b43_phy_initn(struct b43_wldev *dev)
 		(phy->rev >= 5 &&
 		 sprom->boardflags2_hi & B43_BFH2_INTERNDET_TXIQCAL);
 	nphy->deaf_count = 0;
+	nphy->aci.applied = false;
 	b43_nphy_tables_init(dev);
 	nphy->crsminpwr_adjusted = false;
 	nphy->noisevars_adjusted = false;
@@ -9435,6 +9408,270 @@ static int b43_nphy_set_channel(struct b43_wldev *dev,
 }
 
 /**************************************************
+ * Adjacent channel interference, radio 2057 rev 9
+ **************************************************/
+
+#define B43_NPHY_ACI_SAMPS		100
+/* The mean square of the samples that tells an interferer */
+#define B43_NPHY_ACI_POWER		112500
+/* False CRSs a second, over the last B43_NPHY_ACI_WINDOW, that ask for a scan */
+#define B43_NPHY_ACI_GLITCHES		100
+/* Seconds between the scans, without and with the mitigation on */
+#define B43_NPHY_ACI_INTERVAL		2
+#define B43_NPHY_ACI_INTERVAL_ON	15
+/* The scans in a row without an interferer that turn the mitigation off */
+#define B43_NPHY_ACI_CLEAR		5
+
+/* What the mitigation changes: less gain, later clip and energy detection */
+static const struct {
+	u16 reg;
+	u16 mask;
+	u16 val;
+} b43_nphy_aci_regs[B43_NPHY_ACI_REGS] = {
+	{ B43_NPHY_REV3_C1_CLIP_HIGAIN_A,	0xffff, 0x002c },
+	{ B43_NPHY_REV3_C2_CLIP_HIGAIN_A,	0xffff, 0x002c },
+	{ B43_NPHY_REV3_C1_CLIP_HIGAIN_B,	0xffff, 0x0224 },
+	{ B43_NPHY_REV3_C2_CLIP_HIGAIN_B,	0xffff, 0x0224 },
+	{ B43_NPHY_C1_NBCLIPTHRES,		0xffff, 0x0012 },
+	{ B43_NPHY_C2_NBCLIPTHRES,		0xffff, 0x0012 },
+	{ B43_NPHY_REV3_C1_CLIP_LOGAIN_A,	0xffff, 0x0024 },
+	{ B43_NPHY_REV3_C2_CLIP_LOGAIN_A,	0xffff, 0x0024 },
+	{ B43_NPHY_REV3_C1_CLIP_LOGAIN_B,	0x0300, 0x0300 },
+	{ B43_NPHY_REV3_C2_CLIP_LOGAIN_B,	0x0300, 0x0300 },
+	{ B43_PHY_N(0x300),			0x0010, 0x0010 },
+	{ B43_PHY_N(0x301),			0x0010, 0x0010 },
+	{ B43_NPHY_ED_CRS40ASSERTTHRESH0,	0xffff, 0x03eb },
+	{ B43_NPHY_ED_CRS40ASSERTTHRESH1,	0xffff, 0x03eb },
+	{ B43_NPHY_ED_CRS40DEASSERTTHRESH0,	0xffff, 0x0341 },
+	{ B43_NPHY_ED_CRS40DEASSERTTHRESH1,	0xffff, 0x0341 },
+	{ B43_NPHY_ED_CRS20LASSERTTHRESH0,	0xffff, 0x042b },
+	{ B43_NPHY_ED_CRS20LASSERTTHRESH1,	0xffff, 0x042b },
+	{ B43_NPHY_ED_CRS20LDEASSERTTHRESH0,	0xffff, 0x0381 },
+	{ B43_NPHY_ED_CRS20LDEASSERTTHRESH1,	0xffff, 0x0381 },
+	{ B43_NPHY_ED_CRS20UASSERTTHRESH0,	0xffff, 0x042b },
+	{ B43_NPHY_ED_CRS20UASSERTTHRESH1,	0xffff, 0x042b },
+	{ B43_NPHY_ED_CRS20UDEASSERTTHRESH0,	0xffff, 0x0381 },
+	{ B43_NPHY_ED_CRS20UDEASSERTTHRESH1,	0xffff, 0x0381 },
+	{ B43_PHY_N_BMODE(0x33),		0xffff, 0x00c0 },
+	{ B43_NPHY_REV3_C1_INITGAIN_A,		0xffff, 0x006c },
+	{ B43_NPHY_REV3_C2_INITGAIN_A,		0xffff, 0x006c },
+	{ B43_NPHY_REV3_C1_INITGAIN_B,		0xffff, 0x0914 },
+	{ B43_NPHY_REV3_C2_INITGAIN_B,		0xffff, 0x0914 },
+};
+
+static const struct {
+	u32 cell;
+	u16 val;
+} b43_nphy_aci_cells[B43_NPHY_ACI_CELLS] = {
+	{ B43_NTAB16(4, 0x13), 0x007f },
+	{ B43_NTAB16(4, 0x53), 0x007f },
+	{ B43_NTAB16(7, 0x106), 0x9136 },
+	{ B43_NTAB16(7, 0x107), 0x9136 },
+};
+
+static const u16 b43_nphy_aci_radio[2] = {
+	R2057_RSSI_GPAIOSEL_W1_IDACS_CORE0, R2057_RSSI_GPAIOSEL_W1_IDACS_CORE1,
+};
+
+/* Not on an AP: the scan leaves the channel, and wl's AP never does */
+static bool b43_nphy_aci_wanted(struct b43_wldev *dev)
+{
+	return b43_nphy_2057_rev9_2g(dev) && !b43_is_40mhz(dev) &&
+	       b43_is_mode(dev->wl, NL80211_IFTYPE_STATION);
+}
+
+/* Turn the mitigation on, or put back what it changed. MAC suspended. */
+static void b43_nphy_aci_mitigate(struct b43_wldev *dev, bool on)
+{
+	struct b43_nphy_aci *aci = &dev->phy.n->aci;
+	unsigned int i;
+	u16 reg, tmp;
+	u32 cell;
+
+	if (aci->applied == on)
+		return;
+	aci->applied = on;
+
+	for (i = 0; i < ARRAY_SIZE(b43_nphy_aci_regs); i++) {
+		reg = b43_nphy_aci_regs[i].reg;
+		if (on)
+			aci->regs[i] = b43_phy_read(dev, reg);
+		tmp = aci->regs[i];
+		if (on) {
+			tmp &= ~b43_nphy_aci_regs[i].mask;
+			tmp |= b43_nphy_aci_regs[i].val;
+		}
+		b43_phy_write(dev, reg, tmp);
+	}
+	for (i = 0; i < ARRAY_SIZE(b43_nphy_aci_cells); i++) {
+		cell = b43_nphy_aci_cells[i].cell;
+		if (on)
+			aci->cells[i] = b43_ntab_read(dev, cell);
+		b43_ntab_write(dev, cell,
+			       on ? b43_nphy_aci_cells[i].val : aci->cells[i]);
+	}
+	for (i = 0; i < ARRAY_SIZE(b43_nphy_aci_radio); i++) {
+		reg = b43_nphy_aci_radio[i];
+		if (on)
+			aci->radio[i] = b43_radio_read(dev, reg);
+		b43_radio_write(dev, reg, on ? 0 : aci->radio[i]);
+	}
+}
+
+/* The wideband power at a fixed RX gain, the stronger core's */
+static u32 b43_nphy_aci_power(struct b43_wldev *dev)
+{
+	static const struct {
+		u8 sel;
+		u16 reg;
+	} adc[2] = {
+		{ 6, B43_NPHY_GPIO_LOOUT },
+		{ 7, B43_NPHY_GPIO_HIOUT },
+	};
+	u32 power = 0, sum;
+	unsigned int core, i;
+	s32 samp;
+
+	b43_nphy_stay_in_carrier_search(dev, true);
+	b43_nphy_rf_ctl_override_one_to_many(dev, N_RF_CTL_OVER_CMD_RX_GAIN,
+					     0x024F, 3, false);
+	b43_phy_write(dev, B43_NPHY_GPIO_LOOEN, 0xFFFF);
+	b43_phy_write(dev, B43_NPHY_GPIO_HIOEN, 0xFFFF);
+	b43_nphy_rssi_select(dev, 5, N_RSSI_W2);
+
+	for (core = 0; core < 2; core++) {
+		b43_phy_write(dev, B43_NPHY_GPIO_SEL, adc[core].sel);
+		sum = 0;
+		for (i = 0; i < B43_NPHY_ACI_SAMPS; i++) {
+			samp = sign_extend32(b43_phy_read(dev, adc[core].reg),
+					     9);
+			sum += samp * samp;
+		}
+		power = max(power, sum / B43_NPHY_ACI_SAMPS);
+	}
+
+	b43_phy_write(dev, B43_NPHY_GPIO_SEL, 0);
+	b43_phy_write(dev, B43_NPHY_GPIO_LOOEN, 0);
+	b43_phy_write(dev, B43_NPHY_GPIO_HIOEN, 0);
+	b43_nphy_rssi_select(dev, 0, N_RSSI_W1);
+	b43_nphy_rf_ctl_override_one_to_many(dev, N_RF_CTL_OVER_CMD_RX_GAIN,
+					     0, 3, true);
+	b43_nphy_stay_in_carrier_search(dev, false);
+
+	return power;
+}
+
+/* Look for an interferer on the channels 4 away, some 2 ms on each. */
+static bool b43_nphy_aci_scan(struct b43_wldev *dev)
+{
+	struct cfg80211_chan_def *home = dev->phy.chandef, def;
+	struct ieee80211_channel *chan;
+	bool found = false;
+	int offset;
+
+	for (offset = -20; offset <= 20; offset += 40) {
+		chan = ieee80211_get_channel(dev->wl->hw->wiphy,
+					     home->chan->center_freq + offset);
+		if (!chan || (chan->flags & IEEE80211_CHAN_DISABLED))
+			continue;
+		cfg80211_chandef_create(&def, chan, NL80211_CHAN_HT20);
+		dev->phy.chandef = &def;
+		if (!b43_nphy_set_channel(dev, chan, NL80211_CHAN_HT20) &&
+		    b43_nphy_aci_power(dev) >= B43_NPHY_ACI_POWER)
+			found = true;
+	}
+
+	dev->phy.chandef = home;
+	b43_nphy_set_channel(dev, home->chan, cfg80211_get_chandef_type(home));
+
+	return found;
+}
+
+/*
+ * wl's automatic mode (WLAN_AUTO, its default), once a second on the operating
+ * channel at 2.4 GHz: after many false CRSs, and once on a new channel, look for
+ * an interferer next to the channel, and lower the RX gain while there is one
+ * (docs/n-retrace-todo.md).
+ */
+static void b43_nphy_aci_tick(struct b43_wldev *dev)
+{
+	struct b43_nphy_aci *aci = &dev->phy.n->aci;
+	u16 freq = dev->phy.chandef->chan->center_freq;
+	u16 count = b43_shm_read16(dev, B43_SHM_SHARED, B43_SHM_SH_RXCRSGLITCH);
+	u16 *slot;
+
+	if (freq != aci->freq) {
+		memset(aci, 0, sizeof(*aci));
+		aci->freq = freq;
+		aci->last_count = count;
+		aci->scan_due = true;
+	}
+
+	slot = &aci->glitches[aci->index];
+	aci->index = (aci->index + 1) % B43_NPHY_ACI_WINDOW;
+	aci->sum -= *slot;
+	*slot = count - aci->last_count;
+	aci->sum += *slot;
+	aci->last_count = count;
+
+	if (++aci->seconds < (aci->on ? B43_NPHY_ACI_INTERVAL_ON :
+					B43_NPHY_ACI_INTERVAL))
+		return;
+	aci->seconds = 0;
+	if (!aci->on && !aci->scan_due &&
+	    aci->sum < B43_NPHY_ACI_GLITCHES * B43_NPHY_ACI_WINDOW)
+		return;
+	aci->scan_due = false;
+
+	b43_mac_suspend(dev);
+	b43_phy_lock(dev);
+	b43_nphy_aci_mitigate(dev, false);
+	if (b43_nphy_aci_scan(dev)) {
+		aci->on = true;
+		aci->clear = 0;
+	} else if (aci->on && ++aci->clear == B43_NPHY_ACI_CLEAR) {
+		aci->on = false;
+	}
+	b43_nphy_aci_mitigate(dev, aci->on);
+	b43_phy_unlock(dev);
+	b43_mac_enable(dev);
+}
+
+/* The PHY's worker: the phases of a calibration, then the interference tick */
+static void b43_nphy_work(struct work_struct *work)
+{
+	struct b43_wldev *dev = container_of(work, struct b43_wldev,
+					     phy.work.work);
+	struct b43_phy_n *nphy = dev->phy.n;
+	unsigned long delay = HZ;
+	bool offchannel;
+
+	guard(mutex)(&dev->wl->mutex);
+	if (b43_status(dev) < B43_STAT_STARTED || !dev->phy.radio_on ||
+	    !b43_nphy_2057_rev9(dev)) {
+		b43_nphy_perical_mphase_reset(dev);
+		return;
+	}
+
+	offchannel = dev->wl->hw->conf.flags & IEEE80211_CONF_OFFCHANNEL;
+	if (nphy->mphase_cal_phase_id) {
+		if (offchannel) {
+			b43_nphy_perical_mphase_restart(dev);
+		} else {
+			b43_nphy_perical_run(dev);
+			if (nphy->mphase_cal_phase_id)
+				delay = msecs_to_jiffies(5);
+		}
+	} else if (!offchannel && b43_nphy_aci_wanted(dev)) {
+		b43_nphy_aci_tick(dev);
+	}
+
+	if (nphy->mphase_cal_phase_id || offchannel || b43_nphy_aci_wanted(dev))
+		ieee80211_queue_delayed_work(dev->wl->hw, &dev->phy.work,
+					     delay);
+}
+
+/**************************************************
  * Basic PHY ops.
  **************************************************/
 
@@ -9447,7 +9684,7 @@ static int b43_nphy_op_allocate(struct b43_wldev *dev)
 		return -ENOMEM;
 
 	dev->phy.n = nphy;
-	INIT_DELAYED_WORK(&dev->phy.work, b43_nphy_perical_work);
+	INIT_DELAYED_WORK(&dev->phy.work, b43_nphy_work);
 
 	return 0;
 }
@@ -9666,9 +9903,12 @@ static int b43_nphy_op_switch_channel(struct b43_wldev *dev,
 			return -EINVAL;
 	}
 
+	b43_nphy_aci_mitigate(dev, false);
 	err = b43_nphy_set_channel(dev, channel, channel_type);
 	if (err)
 		return err;
+	b43_nphy_aci_mitigate(dev, nphy->aci.on && b43_nphy_aci_wanted(dev) &&
+			      nphy->aci.freq == channel->center_freq);
 
 	/*
 	 * wl 7.14.164.18 calibrates the BCM43217 each time it comes up on a
