@@ -88,3 +88,16 @@ $(B)/fw_layout.o: $(REPO)/b43-next/fw_layout.c | $(B)
 	gcc -c $< -o $@ $(KFLAGS)
 
 -include $(B)/ac802.d $(B)/fw_layout.d
+
+# an A-MPDU's TX status through dma.c; the exit status is the case that differs
+.PHONY: check-ampdu
+check-ampdu: $(B)/ampdu
+	./$(B)/ampdu
+
+$(B)/ampdu: $(B)/ampdu.o $(B)/fw_layout.o $(B)/xmit.o $(B)/kstubs.o
+	gcc -no-pie -Wl,--gc-sections -o $@ $^
+
+$(B)/ampdu.o: ampdu.c $(REPO)/b43-next/dma.c | $(B)
+	gcc -c $< -o $@ $(KFLAGS) -Wno-unused-but-set-variable
+
+-include $(B)/ampdu.d

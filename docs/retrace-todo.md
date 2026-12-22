@@ -58,7 +58,7 @@ radio rev 4. Check the 0x802 pair map on 40, the final FIFO pointer,
 the two-block chain and the AMT flags. Verify that the matching AC
 initvals contain the early AQM writes before testing transmission.
 
-Run test/txhdr targets check and check-ac802. On hardware capture TX DMA,
+Run test/txhdr targets check, check-ac802 and check-ampdu. On hardware capture TX DMA,
 Block Ack and both XMITSTAT packages on an open VHT80 link with holes
 and timeout. Check the cookie of the BAR after exhaustion, the number
 consumed and the attempt counts. The vboard models the post-CTS exchange
