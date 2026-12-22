@@ -1876,7 +1876,7 @@ static void b43_ampdu_bar_lost(struct b43_ampdu_bar *b, u16 seq)
 }
 
 /*
- * Send the BAR that releases the lost MPDUs, at once: its start sequence is
+ * Send the BAR that releases the MPDUs a status lost: its start sequence is
  * the target, or the lowest MPDU still queued again below it, so that the
  * recipient never drops a resend as old. It goes out only when that start
  * is past the hole; otherwise it waits for the pending resend's second
@@ -2657,9 +2657,6 @@ dma_handle_txstatus_one(struct b43_wldev *dev, struct b43_txstatus *status,
 			} else {
 				txstat = status;
 			}
-			if (bar)
-				b43_ampdu_bar_try(a->vif, a->ra, a->tid, bar);
-
 			frame_succeed = b43_fill_txstatus_report(dev, info,
 								 txstat);
 #ifdef CONFIG_B43_NEXT_DEBUG
@@ -2766,6 +2763,8 @@ void b43_dma_handle_txstatus(struct b43_wldev *dev,
 	/* Reported by b43_rx_deliver(), outside wl->mutex. */
 	scoped_guard(spinlock_irqsave, &dev->wl->txstatus_queue.lock)
 		skb_queue_splice_tail_init(&a.done, &dev->wl->txstatus_queue);
+	if (a.bsta)
+		b43_ampdu_bar_try(a.vif, a.ra, a.tid, &a.bsta->ampdu_bar[a.tid]);
 	b43_dma_ampdu_resend_flush(dev, &a.resend);
 	/*
 	 * A frame queued again can be freed without its second status (a key
