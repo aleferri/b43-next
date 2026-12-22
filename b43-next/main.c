@@ -8391,6 +8391,7 @@ static void b43_wireless_core_detach(struct b43_wldev *dev)
 static void b43_supported_bands(struct b43_wldev *dev, bool *have_2ghz_phy,
 				bool *have_5ghz_phy)
 {
+	const struct ssbn_sprom *sprom = dev->dev->bus_sprom;
 	u16 dev_id = 0;
 
 #ifdef CONFIG_B43_NEXT_BCMA
@@ -8404,8 +8405,8 @@ static void b43_supported_bands(struct b43_wldev *dev, bool *have_2ghz_phy,
 		dev_id = dev->dev->sdev->bus->host_pci->device;
 #endif
 	/* Override with SPROM value if available */
-	if (dev->dev->bus_sprom->dev_id)
-		dev_id = dev->dev->bus_sprom->dev_id;
+	if (sprom->dev_id)
+		dev_id = sprom->dev_id;
 
 	/* Note: below IDs can be "virtual" (not maching e.g. real PCI ID) */
 	switch (dev_id) {
@@ -8420,12 +8421,14 @@ static void b43_supported_bands(struct b43_wldev *dev, bool *have_2ghz_phy,
 	case 0x435f: /* BCM6362 */
 	case 0x4331: /* BCM4331 */
 	case 0x4359: /* BCM43228 */
-	case 0x43a0: /* BCM4360 */
-	case 0x43b1: /* BCM4352 */
 		/* Dual band devices */
 		*have_2ghz_phy = true;
 		*have_5ghz_phy = true;
 		return;
+	case 0x43a0: /* BCM4360 */
+	case 0x43b1: /* BCM4352 */
+		/* Dual band devices, the antennas decide below */
+		break;
 	case 0x4321: /* BCM4306 */
 		/* There are 14e4:4321 PCI devs with 2.4 GHz BCM4321 (N-PHY) */
 		if (dev->phy.type != B43_PHYTYPE_G)
@@ -8455,9 +8458,13 @@ static void b43_supported_bands(struct b43_wldev *dev, bool *have_2ghz_phy,
 	/* As a fallback, try to guess using PHY type */
 	switch (dev->phy.type) {
 	case B43_PHYTYPE_AC:
-		/* Dual-band (BCM4352/4360). Real dev_ids are resolved above;
-		 * this only guards the by-PHY fallback. */
-		*have_2ghz_phy = true;
+		/*
+		 * Dual band devices, but the board can have antennas for 5 GHz
+		 * only (R6200 v1). Not the reverse: aa5g is 0 on the R7000's
+		 * 5 GHz radio.
+		 */
+		*have_2ghz_phy = sprom->ant_available_bg ||
+				 !sprom->ant_available_a;
 		*have_5ghz_phy = true;
 		return;
 	case B43_PHYTYPE_G:
