@@ -10115,7 +10115,10 @@ static const struct {
 	u16 reg, on, off;
 	bool bw_owned;
 } b43_phy_ac_radar_block[] = {
-	/* The on values of 025b, 0262, 0263 and 0250 are 80 MHz's. */
+	/*
+	 * The on values of 025b, 0262, 0263 and 0250 are 80 MHz's, 0255's is
+	 * the one below channel 100: b43_phy_ac_radar_on().
+	 */
 	{ 0x025b, 0x001f, 0x001f },
 	{ 0x0261, 0x0000, 0x0028, true },
 	{ 0x0262, 0x0320, 0x0190, true },
@@ -10148,6 +10151,10 @@ static u16 b43_phy_ac_radar_on(struct b43_wldev *dev, unsigned int i)
 		return 25 * k;
 	case 0x0250:
 		return 0xac00 | 25 * k;
+	case 0x0255:
+		if (dev->phy.ac->cal_freq < 5500)
+			return 0x06b8;
+		return k == 4 ? 0x06b0 : 0x06ac;
 	default:
 		return b43_phy_ac_radar_block[i].on;
 	}
