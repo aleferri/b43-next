@@ -5,7 +5,7 @@
 #include <linux/bitfield.h>
 #include "phy_common.h"
 #include "ppr.h"
-#include "radar_ac.h"
+#include "radar.h"
 
 struct ieee80211_channel;
 

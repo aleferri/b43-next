@@ -2,8 +2,8 @@
 /*
  * Copyright (c) 2026 Ville Takio <ville+git@takio.fi>
  */
-#ifndef B43_RADAR_AC_H_
-#define B43_RADAR_AC_H_
+#ifndef B43_RADAR_H_
+#define B43_RADAR_H_
 
 #include <linux/types.h>
 
@@ -19,12 +19,12 @@
  *   w1 15:12  moves with the pulse's frequency and chirp (not used)
  *   w2 7:0    width, bits 7:0, in 0.2 us units
  *   w2 15:8   0xfd-0xff on every CW or chirped pulse at every level,
- *             0x00-0x87 on 31 of 32 noise pulses (see radar_ac.c)
+ *             0x00-0x87 on 31 of 32 noise pulses (see radar.c)
  *   w3 3:0    time, in 1/16 of 0.2 us
  *   w3 4      width, bit 8: a pulse chirped by 5-20 MHz comes as one
  *             entry as long as it is, 75 us as 0x0177 (radar-fcc5.zip)
  *   w3 5      set on CW and chirped pulses, clear on most noise (used at
- *             20 MHz, see radar_ac.c); w3 7:6 clear on both
+ *             20 MHz, see radar.c); w3 7:6 clear on both
  *
  * The time is a 32-bit count of 12.5 ns that wraps every 53.7 s.
  *
@@ -111,4 +111,4 @@ const struct b43_radar_type *b43_radar_match(struct b43_radar *r);
 
 const char *b43_radar_type_name(const struct b43_radar_type *t);
 
-#endif /* B43_RADAR_AC_H_ */
+#endif /* B43_RADAR_H_ */

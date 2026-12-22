@@ -242,7 +242,7 @@ How the pieces fit is in [`docs/driver-status.md`](driver-status.md).
 - Radar detection on other boards: `B43_NEXT_DFS=y` arms the detector as
   the stock driver does and matches the pulses against the types of the
   regulatory domain's DFS region, ETSI EN 301 893 (1-6) or FCC KDB 905462
-  (0-6) (`b43-next/radar_ac.c`), at 20, 40 and 80 MHz, tested with an SDR on
+  (0-6) (`b43-next/radar.c`), at 20, 40 and 80 MHz, tested with an SDR on
   the RT-AC66U B1 only. FCC 5 is matched by its burst count alone, and a
   carrier that fills the FIFOs hides a burst (`docs/retrace-todo.md`,
   "Radar pulses").

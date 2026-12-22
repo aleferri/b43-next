@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0
 #
-# Host build of b43/radar_ac.c with a replay of radar FIFO reads.
+# Host build of b43/radar.c with a replay of radar FIFO reads.
 #
 #   make          build ./replay
 #   make check    replay the recorded runs and synthetic bursts (check.sh)
@@ -12,8 +12,8 @@ STUBS := ../unit/stubs
 CFLAGS := -O1 -g -Wall -Wextra -Wno-unused-parameter -Werror \
           -I$(STUBS) -I$(B43) -include $(STUBS)/linux/types.h
 
-replay: replay.c $(B43)/radar_ac.c $(B43)/radar_ac.h
-	$(CC) $(CFLAGS) replay.c $(B43)/radar_ac.c -o $@
+replay: replay.c $(B43)/radar.c $(B43)/radar.h
+	$(CC) $(CFLAGS) replay.c $(B43)/radar.c -o $@
 
 check: replay
 	./check.sh
