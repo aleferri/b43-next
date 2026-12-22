@@ -107,6 +107,7 @@ Every run prints, on stderr:
   wl does not, so compare the last value of each register and table cell.
 - `aci`: the BCM43228's interference scan, two ticks of
   `b43_nphy_aci_tick()` on `N_CHANNEL`; `aci-on` turns the mitigation on.
+- `radar`: the radar detector armed and polled once.
 - `noise-crs`: `b43_nphy_noise_adapt()` over the noise samples of the window,
   with `N_CHANNEL=36 N_BW=40`; the core's calls carry the time, 48 samples
   in 8 ms.

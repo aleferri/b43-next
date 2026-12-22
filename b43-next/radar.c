@@ -100,6 +100,8 @@
  * entries of each radar test signal do, one a pulse.
  */
 #define B43_RADAR_COHERENT	0xc0
+/* The least w2 15:8 wl takes for a long pulse on the N-PHY (min_fm_lp 45) */
+#define B43_RADAR_NPHY_FM	0x17
 
 /* A pulse older than the longest burst is dropped from the history. */
 #define B43_RADAR_HISTORY_SPAN	B43_RADAR_US(100 * 1000)
@@ -205,8 +207,14 @@ bool b43_radar_entry(struct b43_radar *r, unsigned int fifo, const u16 w[4])
 	p->ts = ((u32)w[0] << 16 | (u32)(w[1] & 0x0fff) << 4 |
 		 (w[3] & 0x000f)) << r->shift;
 	p->width = ((w[2] & 0x00ff) | (w[3] & 0x0010) << 4) << r->shift;
-	p->coherent = (w[2] >> 8) >= B43_RADAR_COHERENT &&
-		      (r->shift != 2 || (w[3] & 0x0020));
+	if (r->nphy) {
+		p->coherent = true;
+		p->chirped = (w[3] & 0x0020) || (w[2] >> 8) >= B43_RADAR_NPHY_FM;
+	} else {
+		p->coherent = (w[2] >> 8) >= B43_RADAR_COHERENT &&
+			      (r->shift != 2 || (w[3] & 0x0020));
+		p->chirped = p->coherent;
+	}
 	return true;
 }
 
@@ -360,7 +368,7 @@ b43_radar_add(struct b43_radar *r, const struct b43_radar_pulse *p)
 
 	if (p->width < B43_RADAR_MIN_WIDTH || !p->coherent)
 		return NULL;
-	if (r->region != B43_RADAR_ETSI && b43_radar_long(r, p))
+	if (r->region != B43_RADAR_ETSI && p->chirped && b43_radar_long(r, p))
 		return &b43_radar_fcc5;
 	/* Time runs forward; an entry out of order is a FIFO glitch. */
 	if (r->n && (s32)(p->ts - b43_radar_hist(r, 0)->ts) <= 0)
@@ -448,6 +456,7 @@ const struct b43_radar_type *b43_radar_match(struct b43_radar *r)
 				if (w > cur.width)
 					cur.width = w;
 				cur.coherent |= p->coherent;
+				cur.chirped |= p->chirped;
 				continue;
 			}
 			seen = b43_radar_add(r, &cur);

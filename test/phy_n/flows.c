@@ -321,6 +321,9 @@ int n_run_flow(const char *name)
 		b43_nphy_aci_tick(dev);
 	} else if (!strcmp(name, "aci-on")) {
 		b43_nphy_aci_mitigate(dev, true);
+	} else if (!strcmp(name, "radar")) {
+		b43_nphy_radar_arm(dev, true);
+		b43_nphy_radar_poll(dev);
 	} else if (!strcmp(name, "noise-crs")) {
 		dev->phy.radio_on = true;
 		b43_nphy_noise_adapt(dev);
@@ -576,6 +579,13 @@ void b43_hf_write(struct b43_wldev *dev, u64 value)
 {
 	n_core("b43_hf_write");
 }
+void b43_mhf_maskset(struct b43_wldev *dev, unsigned int slot, u16 mask,
+		     u16 set)
+{
+	n_core("b43_mhf_maskset");
+}
+void ieee80211_radar_detected(struct ieee80211_hw *hw,
+			      struct ieee80211_chanctx_conf *chanctx_conf) { }
 /* ChipCommon's GPIO control, through bcma: outside the 802.11 core */
 u32 bcmn_chipco_gpio_control(struct bcmn_drv_cc *cc, u32 mask, u32 value)
 {

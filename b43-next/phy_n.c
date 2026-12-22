@@ -8792,6 +8792,11 @@ static void b43_nphy_perical(struct b43_wldev *dev,
 
 	if (nphy->perical != 2 || !b43_nphy_2057_rev9(dev))
 		return;
+	/* wl calibrates when the channel availability check is over */
+	if (dev->cac_pending) {
+		b43_nphy_perical_mphase_reset(dev);
+		return;
+	}
 
 	switch (reason) {
 	case B43_NPHY_PERICAL_PHYINIT:
@@ -8971,7 +8976,9 @@ static int b43_phy_initn(struct b43_wldev *dev)
 	tx_pwr_state = nphy->txpwrctrl;
 	b43_nphy_tx_power_ctrl(dev, false);
 	b43_nphy_tx_power_fix(dev);
-	b43_nphy_tx_power_ctl_idle_tssi(dev);
+	/* It transmits: b43_nphy_op_channel_calibrate() does it after a CAC */
+	if (!dev->cac_pending)
+		b43_nphy_tx_power_ctl_idle_tssi(dev);
 	b43_nphy_tx_power_ctl_setup(dev);
 	b43_nphy_tx_gain_table_upload(dev);
 
@@ -9727,7 +9734,105 @@ static void b43_nphy_aci_tick(struct b43_wldev *dev)
 	b43_mac_enable(dev);
 }
 
-/* The PHY's worker: the phases of a calibration, then the interference tick */
+/**************************************************
+ * Radar detection, radio 2057 rev 9
+ **************************************************/
+
+static const struct {
+	u16 reg, val;
+} b43_nphy_radar_regs[] = {
+	{ B43_NPHY_RADAR_BLNKCTL, 0x6419 },
+	{ B43_NPHY_RADAR_THRES0, 0x064A },
+	{ B43_NPHY_RADAR_THRES1, 0x0030 },
+	{ B43_NPHY_RADAR_T2_MIN, 0x0000 },
+	{ B43_NPHY_FMDEM_CFG, 0x7F09 },
+	{ B43_NPHY_RADAR_THRES0R, 0x07A8 },
+	{ B43_NPHY_RADAR_THRES1R, 0x07D0 },
+	{ B43_NPHY_RADAR_SRCCTL, 0x0001 },
+	{ B43_PHY_N(0x2E8), 0x3204 },
+	{ B43_PHY_N(0x2E9), 0x0000 },
+	{ B43_PHY_N(0x2E8), 0x3206 },
+};
+
+/*
+ * wl 7.14.89.14's detector setup, the same at 20 and 40 MHz. The cell and the
+ * flag blank it during the device's own transmissions, as on the AC-PHY (see
+ * b43_phy_ac_radar_arm()).
+ */
+static void b43_nphy_radar_arm(struct b43_wldev *dev, bool on)
+{
+	struct b43_phy_n *nphy = dev->phy.n;
+	unsigned int i;
+
+	if (!on) {
+		if (!nphy->radar_armed)
+			return;
+		b43_mhf_maskset(dev, 0, (u16)~B43_HF_RADARW, 0);
+		b43_shm_write16(dev, B43_SHM_SHARED, B43_SHM_SH_RADAR, 0);
+		b43_phy_write(dev, B43_NPHY_RADAR_SRCCTL, 0);
+		nphy->radar_armed = false;
+		return;
+	}
+
+	b43_shm_write16(dev, B43_SHM_SHARED, B43_SHM_SH_RADAR, 0x0030);
+	for (i = 0; i < ARRAY_SIZE(b43_nphy_radar_regs); i++)
+		b43_phy_write(dev, b43_nphy_radar_regs[i].reg,
+			      b43_nphy_radar_regs[i].val);
+	b43_mhf_maskset(dev, 0, (u16)~B43_HF_RADARW, B43_HF_RADARW);
+
+	b43_radar_reset(&nphy->radar);
+	nphy->radar.nphy = true;
+	nphy->radar.shift = b43_is_40mhz(dev) ? 1 : 2;
+	nphy->radar_armed = true;
+}
+
+/* The pulses since the last turn, into nphy->radar */
+static void b43_nphy_radar_drain(struct b43_wldev *dev)
+{
+	static const u16 level_reg[2] = { B43_NPHY_A0RADAR_FIFOCTL,
+					  B43_NPHY_A1RADAR_FIFOCTL };
+	static const u16 data_reg[2] = { B43_NPHY_A0RADAR_FIFODAT,
+					 B43_NPHY_A1RADAR_FIFODAT };
+	u16 level[2], w[4];
+	unsigned int fifo, i;
+
+	b43_mac_suspend(dev);
+	for (fifo = 0; fifo < 2; fifo++)
+		level[fifo] = b43_phy_read(dev, level_reg[fifo]) &
+			      B43_NPHY_RADAR_FIFO_LEVEL;
+	for (fifo = 0; fifo < 2; fifo++) {
+		/* wl reads nothing on a level above the FIFO's size */
+		if (level[fifo] > B43_NPHY_RADAR_FIFO_WORDS)
+			continue;
+		for (i = 0; i < level[fifo]; i++) {
+			w[i % 4] = b43_phy_read(dev, data_reg[fifo]);
+			if (i % 4 == 3)
+				b43_radar_entry(&dev->phy.n->radar, fifo, w);
+		}
+	}
+	b43_mac_enable(dev);
+}
+
+static void b43_nphy_radar_poll(struct b43_wldev *dev)
+{
+	struct b43_radar *radar = &dev->phy.n->radar;
+	const struct b43_radar_type *type;
+
+	b43_nphy_radar_drain(dev);
+	radar->region = READ_ONCE(dev->wl->radar_region);
+	type = b43_radar_match(radar);
+	if (!type)
+		return;
+	b43info(dev->wl, "radar: %s pulses\n", b43_radar_type_name(type));
+	/* mac80211 may turn it on without a config call: read it here */
+	if (dev->wl->hw->conf.radar_enabled)
+		ieee80211_radar_detected(dev->wl->hw, NULL);
+}
+
+/*
+ * The PHY's worker: the phases of a calibration, then the radar detector's
+ * turns on an AP or the interference tick on a station.
+ */
 static void b43_nphy_work(struct work_struct *work)
 {
 	struct b43_wldev *dev = container_of(work, struct b43_wldev,
@@ -9749,14 +9854,24 @@ static void b43_nphy_work(struct work_struct *work)
 			b43_nphy_perical_mphase_restart(dev);
 		} else {
 			b43_nphy_perical_run(dev);
-			if (nphy->mphase_cal_phase_id)
+			if (nphy->mphase_cal_phase_id) {
 				delay = msecs_to_jiffies(5);
+			} else if (nphy->radar_armed) {
+				/* The calibration's own tones are in there */
+				b43_nphy_radar_drain(dev);
+				b43_radar_reset(&nphy->radar);
+			}
 		}
+	} else if (nphy->radar_armed) {
+		b43_nphy_radar_poll(dev);
 	} else if (!offchannel && b43_nphy_aci_wanted(dev)) {
 		b43_nphy_aci_tick(dev);
 	}
 
-	if (nphy->mphase_cal_phase_id || offchannel || b43_nphy_aci_wanted(dev))
+	if (nphy->radar_armed && !nphy->mphase_cal_phase_id)
+		delay = msecs_to_jiffies(B43_RADAR_POLL_MS);
+	if (nphy->mphase_cal_phase_id || nphy->radar_armed || offchannel ||
+	    b43_nphy_aci_wanted(dev))
 		ieee80211_queue_delayed_work(dev->wl->hw, &dev->phy.work,
 					     delay);
 }
@@ -10004,6 +10119,7 @@ static int b43_nphy_op_switch_channel(struct b43_wldev *dev,
 				      nphy->aci.freq == channel->center_freq &&
 				      b43_nphy_aci_wanted(dev));
 		b43_nphy_set_crsminpwr(dev, back ? nphy->crsminpwr : 0);
+		b43_nphy_radar_arm(dev, dev->radar_arm);
 	}
 
 	/*
@@ -10037,9 +10153,25 @@ static bool b43_nphy_op_radio_tunes(struct b43_wldev *dev, u16 freq)
 static void b43_nphy_op_channel_calibrate(struct b43_wldev *dev,
 					  bool cac_done)
 {
-	if (!(dev->wl->hw->conf.flags & IEEE80211_CONF_OFFCHANNEL) &&
-	    !b43_nphy_txiqlocal_on_channel(dev))
+	struct b43_phy_n *nphy = dev->phy.n;
+
+	if (cac_done) {
+		bool state = nphy->txpwrctrl;
+
+		b43_phy_lock(dev);
+		b43_nphy_tx_power_ctrl(dev, false);
+		b43_nphy_tx_power_ctl_idle_tssi(dev);
+		b43_nphy_tx_power_ctl_setup(dev);
+		b43_nphy_tx_power_ctrl(dev, state);
+		b43_phy_unlock(dev);
+	}
+	if (dev->cac_pending ||
+	    (!(dev->wl->hw->conf.flags & IEEE80211_CONF_OFFCHANNEL) &&
+	     !b43_nphy_txiqlocal_on_channel(dev)))
 		b43_nphy_perical(dev, B43_NPHY_PERICAL_PHYINIT);
+	if (nphy->radar_armed)
+		ieee80211_queue_delayed_work(dev->wl->hw, &dev->phy.work,
+				msecs_to_jiffies(B43_RADAR_POLL_MS));
 
 	/* The TX power limits depend on the channel. */
 	b43_phy_txpower_check(dev, B43_TXPWR_IGNORE_TIME |
@@ -10060,7 +10192,7 @@ static void b43_nphy_txpwr_papd_cal(struct b43_wldev *dev)
 
 	if (!b43_nphy_2057_rev9(dev) || !b43_nphy_ipa(dev) ||
 	    !nphy->txpwrctrl || nphy->mphase_cal_phase_id ||
-	    !dev->phy.radio_on ||
+	    !dev->phy.radio_on || dev->cac_pending ||
 	    dev->wl->hw->conf.flags & IEEE80211_CONF_OFFCHANNEL)
 		return;
 

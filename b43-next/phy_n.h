@@ -6,6 +6,7 @@
 
 #include "phy_common.h"
 #include "ppr.h"
+#include "radar.h"
 
 
 /* N-PHY registers. */
@@ -884,6 +885,10 @@ struct b43_phy_n_iq_comp {
 	s16 b1;
 };
 
+/* The radar FIFOs' words, and the fill level's bits in 0x0ef and 0x0f0 */
+#define B43_NPHY_RADAR_FIFO_WORDS	512
+#define B43_NPHY_RADAR_FIFO_LEVEL	0x03FF
+
 #define B43_NPHY_NOISE_LOWEST	4
 
 #define B43_NPHY_ACI_WINDOW	8
@@ -993,6 +998,9 @@ struct b43_phy_n {
 	unsigned long perical_last;
 	/* The periodic calibration that runs is the first on its channel */
 	bool perical_first;
+	/* The radar detector, armed on the tuned channel or not */
+	struct b43_radar radar;
+	bool radar_armed;
 	/* The CRS minimum power for txiqlocal_chanspec's noise, 0 for the init's */
 	u8 crsminpwr;
 
