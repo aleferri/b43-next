@@ -884,6 +884,8 @@ struct b43_phy_n_iq_comp {
 	s16 b1;
 };
 
+#define B43_NPHY_NOISE_LOWEST	4
+
 #define B43_NPHY_ACI_WINDOW	8
 #define B43_NPHY_ACI_REGS	29
 #define B43_NPHY_ACI_CELLS	4
@@ -991,6 +993,8 @@ struct b43_phy_n {
 	unsigned long perical_last;
 	/* The periodic calibration that runs is the first on its channel */
 	bool perical_first;
+	/* The CRS minimum power for txiqlocal_chanspec's noise, 0 for the init's */
+	u8 crsminpwr;
 
 	struct b43_nphy_aci aci;
 

@@ -12,6 +12,7 @@
 
 #include <linux/bitfield.h>
 #include <linux/delay.h>
+#include <linux/int_log.h>
 #include <linux/iopoll.h>
 #include <linux/slab.h>
 #include <linux/types.h>
@@ -2725,20 +2726,27 @@ static void b43_nphy_gain_ctl_workarounds_2057_rev14_2g(struct b43_wldev *dev)
 	b43_nphy_workarounds_2057_rev14_epa_tail(dev);
 }
 
+/* The CRS minimum power for this noise, or the width's if crsminpwr is 0 */
+static void b43_nphy_set_crsminpwr(struct b43_wldev *dev, u8 crsminpwr)
+{
+	if (!crsminpwr)
+		crsminpwr = b43_is_40mhz(dev) ? 0x53 : 0x50;
+	b43_phy_maskset(dev, B43_NPHY_CRSMINPOWER0, 0xff00, crsminpwr);
+	b43_phy_maskset(dev, B43_NPHY_CRSMINPOWERL0, 0xff00, crsminpwr);
+	b43_phy_maskset(dev, B43_NPHY_CRSMINPOWERU0, 0xff00, crsminpwr);
+}
+
 static void b43_nphy_gain_ctl_workarounds_2057_rev9_2g(struct b43_wldev *dev)
 {
 	static const s8 lna1_gain[] = { 9, 14, 18, 24 };
 	static const s8 lna2_gain[] = { -2, 7, 11, 16 };
 	bool is40 = b43_is_40mhz(dev);
-	u16 crsminpwr = is40 ? 0x53 : 0x50;
 	u16 medgain_a = is40 ? 0x006a : 0x0062;
 	u16 medgain_b = is40 ? 0x0004 : 0x0034;
 
 	b43_phy_set(dev, B43_NPHY_C1_CGAINI, B43_NPHY_C1_CGAINI_CL2DETECT);
 	b43_phy_set(dev, B43_NPHY_C2_CGAINI, B43_NPHY_C2_CGAINI_CL2DETECT);
-	b43_phy_maskset(dev, B43_NPHY_CRSMINPOWER0, 0xff00, crsminpwr);
-	b43_phy_maskset(dev, B43_NPHY_CRSMINPOWERU0, 0xff00, crsminpwr);
-	b43_phy_maskset(dev, B43_NPHY_CRSMINPOWERL0, 0xff00, crsminpwr);
+	b43_nphy_set_crsminpwr(dev, 0);
 
 	b43_phy_write(dev, B43_NPHY_REV3_C1_CLIP_LOGAIN_A, 0x0070);
 	b43_phy_write(dev, B43_NPHY_REV3_C2_CLIP_LOGAIN_A, 0x0070);
@@ -2774,15 +2782,12 @@ static void b43_nphy_gain_ctl_workarounds_2057_rev9_5g(struct b43_wldev *dev)
 	static const u8 gain_bits[] = { 0, 1, 2, 3, 4, 4, 4, 4, 4, 4 };
 	static const u16 rfseq_init[] = { 0x643f, 0x643f };
 	bool is40 = b43_is_40mhz(dev);
-	u16 crsminpwr = is40 ? 0x53 : 0x50;
 	u16 medgain_a = is40 ? 0x006a : 0x0062;
 	u16 medgain_b = is40 ? 0x0004 : 0x0034;
 
 	b43_phy_set(dev, B43_NPHY_C1_CGAINI, B43_NPHY_C1_CGAINI_CL2DETECT);
 	b43_phy_set(dev, B43_NPHY_C2_CGAINI, B43_NPHY_C2_CGAINI_CL2DETECT);
-	b43_phy_maskset(dev, B43_NPHY_CRSMINPOWER0, 0xff00, crsminpwr);
-	b43_phy_maskset(dev, B43_NPHY_CRSMINPOWERU0, 0xff00, crsminpwr);
-	b43_phy_maskset(dev, B43_NPHY_CRSMINPOWERL0, 0xff00, crsminpwr);
+	b43_nphy_set_crsminpwr(dev, 0);
 
 	b43_ntab_write_bulk(dev, B43_NTAB8(0, 0x20), 10, gain_db);
 	b43_ntab_write_bulk(dev, B43_NTAB8(1, 0x20), 10, gain_db);
@@ -8571,6 +8576,86 @@ static void b43_nphy_perical_mphase_restart(struct b43_wldev *dev)
 	nphy->mphase_txcal_cmdidx = 0;
 }
 
+/* A background noise sample of the microcode, per core; false if none came */
+static bool b43_nphy_noise_sample(struct b43_wldev *dev, u32 pwr[2])
+{
+	u32 maccmd;
+	int i;
+
+	b43_generate_noise_sample(dev);
+	if (read_poll_timeout(b43_read32, maccmd,
+			      !(maccmd & B43_MACCMD_BGNOISE), 10, 2000, false,
+			      dev, B43_MMIO_MACCMD))
+		return false;
+	for (i = 0; i < 2; i++)
+		pwr[i] = b43_shm_read32(dev, B43_SHM_SHARED,
+					B43_SHM_SH_NOISEPWR + 4 * i);
+	return true;
+}
+
+/*
+ * The CRS minimum power for the noise of the channel, in steps of 3/8 dB: from
+ * the mean of the lowest samples of 8 ms, the noisier core's. 0, for the
+ * width's own, if there were too few samples or the noise is above wl's limit.
+ */
+static u8 b43_nphy_noise_crsminpwr(struct b43_wldev *dev)
+{
+	bool is5g = b43_current_band(dev->wl) == NL80211_BAND_5GHZ;
+	bool is5g40 = is5g && b43_is_40mhz(dev);
+	u32 low[2][B43_NPHY_NOISE_LOWEST], pwr[2], max_pwr = 0, sum;
+	ktime_t end = ktime_add_ms(ktime_get(), 8);
+	unsigned int n = 0, core, i;
+	int crsminpwr;
+
+	memset(low, 0xFF, sizeof(low));
+	while (ktime_before(ktime_get(), end) &&
+	       b43_nphy_noise_sample(dev, pwr)) {
+		/* A core without a sample reads 0 */
+		if (!pwr[0] || !pwr[1])
+			continue;
+		n++;
+		for (core = 0; core < 2; core++)
+			for (i = 0; i < B43_NPHY_NOISE_LOWEST; i++)
+				if (pwr[core] < low[core][i])
+					swap(pwr[core], low[core][i]);
+	}
+	if (n < 2 * B43_NPHY_NOISE_LOWEST)
+		return 0;
+
+	for (core = 0; core < 2; core++) {
+		sum = 0;
+		for (i = 0; i < B43_NPHY_NOISE_LOWEST; i++)
+			sum += low[core][i];
+		max_pwr = max(max_pwr, sum / B43_NPHY_NOISE_LOWEST);
+	}
+	crsminpwr = (int)(intlog2(max_pwr) >> 21) - (is5g40 ? 48 : 40);
+	if (crsminpwr > (is5g && !is5g40 ? 0x54 : 0x4C))
+		return 0;
+	return max(crsminpwr, 0x40);
+}
+
+/* wl's CRS threshold for the noise of the channel */
+static void b43_nphy_noise_adapt(struct b43_wldev *dev)
+{
+	struct b43_phy_n *nphy = dev->phy.n;
+
+	b43_mac_suspend(dev);
+	b43_phy_lock(dev);
+	b43_nphy_stay_in_carrier_search(dev, true);
+	b43_phy_unlock(dev);
+	b43_mac_enable(dev);
+
+	b43_power_saving_ctl_bits(dev, B43_PS_AWAKE);
+	nphy->crsminpwr = b43_nphy_noise_crsminpwr(dev);
+
+	b43_mac_suspend(dev);
+	b43_phy_lock(dev);
+	b43_nphy_stay_in_carrier_search(dev, false);
+	b43_nphy_set_crsminpwr(dev, nphy->crsminpwr);
+	b43_phy_unlock(dev);
+	b43_mac_enable(dev);
+}
+
 /* https://bcm-v4.sipsolutions.net/802.11/PHY/N/PericalRun */
 static void b43_nphy_perical_run(struct b43_wldev *dev)
 {
@@ -8613,6 +8698,8 @@ static void b43_nphy_perical_run(struct b43_wldev *dev)
 	case 1:
 		nphy->perical_last = jiffies;
 		nphy->perical_first = full;
+		if (full)
+			nphy->crsminpwr = 0;
 		nphy->txiqlocal_chanspec.center_freq =
 			dev->phy.chandef->chan->center_freq;
 		nphy->txiqlocal_chanspec.channel_type =
@@ -8687,6 +8774,9 @@ static void b43_nphy_perical_run(struct b43_wldev *dev)
 
 	b43_phy_unlock(dev);
 	b43_mac_enable(dev);
+
+	if (restore && nphy->perical_first)
+		b43_nphy_noise_adapt(dev);
 }
 
 enum b43_nphy_perical_reason {
@@ -9907,8 +9997,14 @@ static int b43_nphy_op_switch_channel(struct b43_wldev *dev,
 	err = b43_nphy_set_channel(dev, channel, channel_type);
 	if (err)
 		return err;
-	b43_nphy_aci_mitigate(dev, nphy->aci.on && b43_nphy_aci_wanted(dev) &&
-			      nphy->aci.freq == channel->center_freq);
+	if (b43_nphy_2057_rev9(dev)) {
+		bool back = b43_nphy_txiqlocal_on_channel(dev);
+
+		b43_nphy_aci_mitigate(dev, back && nphy->aci.on &&
+				      nphy->aci.freq == channel->center_freq &&
+				      b43_nphy_aci_wanted(dev));
+		b43_nphy_set_crsminpwr(dev, back ? nphy->crsminpwr : 0);
+	}
 
 	/*
 	 * wl 7.14.164.18 calibrates the BCM43217 each time it comes up on a

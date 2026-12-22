@@ -107,6 +107,9 @@ Every run prints, on stderr:
   wl does not, so compare the last value of each register and table cell.
 - `aci`: the BCM43228's interference scan, two ticks of
   `b43_nphy_aci_tick()` on `N_CHANNEL`; `aci-on` turns the mitigation on.
+- `noise-crs`: `b43_nphy_noise_adapt()` over the noise samples of the window,
+  with `N_CHANNEL=36 N_BW=40`; the core's calls carry the time, 48 samples
+  in 8 ms.
 - `N_PERICAL=0` (any flow) overrides `nphy->perical`, which
   `b43_nphy_op_prepare_structs()` sets to 2: with 2, `b43_phy_initn()` runs
   neither the TX I/Q-LO nor the RX I/Q calibration. An experiment, not
