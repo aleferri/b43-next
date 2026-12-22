@@ -6838,11 +6838,12 @@ static void b43_phy_ac_cold_mac_preamble(struct b43_wldev *dev)
 	B43_AC_CORE_SITE(dev, CORE_RESET);
 	B43_AC_CORE_SITE(dev, CORE_RESET);
 	/*
-	 * From here on a HOSTFn change reaches the cell: the slot 4 write above
-	 * leaves no OBJ.WR, the slot 0 write below does.
+	 * From here on a HOSTFn change reaches the cell. Slot 0 is written as
+	 * it stands: b43_qos_init() can have set B43_HF_EDCF in the shadow.
 	 */
-	dev->mhf_hold = false;
 	b43_mhf_maskset(dev, 0, (u16)~0x0100, 0x0100);
+	dev->mhf_hold = false;
+	b43_mhf_write(dev, 0);
 	B43_AC_CORE_SITE(dev, CORE_RESET);
 
 	/*
