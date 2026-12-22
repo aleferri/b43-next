@@ -59,9 +59,13 @@ says.
 
 *Changed, to confirm* on the board:
 
-- The radio 2057 rev 9 table has every channel and centre of wl 7.14.89.14;
-  b43 offers those channels and pairs only (`b43_restrict_5ghz()`), and HT
+- The radio 2057 rev 9 table has every channel and centre of wl 7.14.89.14,
+  34, 38, 42 and 46 included, which it lists for Japan only; b43 offers them
+  there only and 802.11's 40 MHz pairs only (`b43_restrict_5ghz()`), and HT
   on 5 GHz as on 2.4.
+- Channel 144 and the centre 142, which wl refuses in every country: the PLL
+  and bandwidth words follow the frequency exactly on the other 37 rows at
+  5 GHz, the tuning is 5700 MHz's.
 - At 40 MHz, `PAD_BIAS_FILTER_BWS` 0x4c on both cores (0x3c at 20).
 - The iPA's bias on every 5 GHz tune, in wl's order: below channel 100
   both cores' `IPA5G_IMAIN` then both `IPA5G_CASCONV` at 0x14, from 100 on
@@ -103,8 +107,8 @@ says.
 - On N-PHY rev 7 and later, the T/R switch forced to 2 on both cores in the
   TX I/Q-LO calibration, and 0x2ff bit 13 released after it and after the RX
   I/Q one; on revs 16 and 17, the carrier search off until the samples play.
-- The interference mitigation and the CRS threshold from the noise: next
-  section.
+- The interference mitigation, the CRS threshold from the noise and the radar
+  detection: next sections.
 
 Open:
 
@@ -174,6 +178,28 @@ Not copied: after the first association wl 6.30 also writes 0x020/0x021,
 0x280/0x283 and table 7 at 0x106 with values it saved at an earlier init, and
 the first scan undoes them; 7.14 does not. Not seen: the mitigation at 40 MHz
 at 2.4 GHz.
+
+## The BCM43228's radar detection
+
+wl 7.14.89.14 as an AP on Revèrbd's `hp-182c-d6220`, with `spect 1` and
+`radar 1`, and pulses written into the virtual chip's FIFOs. With
+`B43_NEXT_DFS=y` b43 does the same (`b43_nphy_radar_arm()`,
+`b43_nphy_radar_poll()`); the detector's sensitivity on the real chip is not
+tested, nor is this a certified detector.
+
+- The setup is 11 PHY writes, SHM 0x0066 = 0x0030 and host flag 0x2000, the
+  same at 20 and 40 MHz. Without `radar 1` wl writes none of it.
+- Every 150 ms wl reads the levels of the two FIFOs (0x0ef, 0x0f0) and all
+  their words (0x0f1, 0x0f2). A level is the low 10 bits, in words; above 512
+  it reads nothing.
+- An entry is the AC-PHY's (`b43-next/radar.h`), its units those of the
+  channel's width: widths up to 34.5 us are pulses at both widths.
+- A radar is 5 pulses or more at one interval, from either FIFO. wl looks at
+  no other field of an entry, but for the long pulses (FCC 5), which need w3
+  bit 5 or w2 15:8 of 0x17 or more. b43 matches the pulses against the
+  region's radar types (`b43-next/radar.c`), which ask for more pulses.
+- During the availability check wl suspends the TX FIFOs, leaves
+  `B43_MACCTL_AP` out and plays no tone; the calibrations run when it is over.
 
 ## wl's calibration at `up`, as measured
 
