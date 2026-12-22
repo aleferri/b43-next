@@ -22,6 +22,7 @@ easiest way to make a number add up.
 
 Uso: cmp_skip.py vendor.txt test.txt lo:hi --min-block N --gap-tol M
      [--board agcombo] [--bus] [--verbose]
+     [--baseline FILE --baseline-key KEY]
 """
 import argparse
 from functools import lru_cache
@@ -563,6 +564,34 @@ def score(segs, min_block, gap_tol):
     return eq, nblk, lost, tol
 
 
+def load_baseline(path, key):
+    """(least equal pairs, most wrong values) of @key in a baseline file."""
+    with open(path) as f:
+        rows = [ln.rstrip('\n').split('\t') for ln in f
+                if ln.strip() and not ln.startswith('#')]
+    head = ['score_key', 'score_match_min_count', 'score_wrong_max_count']
+    if not rows or rows[0] != head:
+        raise SystemExit(f"{path}: the first row is not {' '.join(head)}")
+    found = [r for r in rows[1:] if r[0] == key]
+    if len(found) != 1:
+        raise SystemExit(f"{path}: {len(found)} rows for {key}, 1 expected")
+    return int(found[0][1]), int(found[0][2])
+
+
+def check_baseline(*, key, limits, eq, wrong):
+    """Print how the raw score stands to its baseline; whether it holds."""
+    least, most = limits
+    if eq < least or wrong > most:
+        print(f"baseline        : FAILED {key}: {eq} equal (at least {least}), "
+              f"{wrong} wrong (at most {most})")
+        return False
+    better = eq > least or wrong < most
+    print(f"baseline        : ok {key}" +
+          (f", now {eq} equal and {wrong} wrong: raise the baseline"
+           if better else ""))
+    return True
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('vendor')
@@ -587,8 +616,15 @@ def main():
     ap.add_argument('--rmw', action='store_true',
                     help='read+write of the same PHY or radio register as '
                          'one RMW')
+    ap.add_argument('--baseline',
+                    help='TSV of the scores to hold: exit 1 when the raw line '
+                         'has fewer equal pairs or more wrong values')
+    ap.add_argument('--baseline-key', help='the row of --baseline')
     ap.add_argument('--verbose', action='store_true')
     args = ap.parse_args()
+    if bool(args.baseline) != bool(args.baseline_key):
+        ap.error('--baseline and --baseline-key go together')
+    limits = args.baseline and load_baseline(args.baseline, args.baseline_key)
     if args.min_block < tracelib.MIN_BLOCK:
         ap.error(f'--min-block below {tracelib.MIN_BLOCK}: the alignment '
                  'produces no shorter blocks')
@@ -685,6 +721,8 @@ def main():
               f"{tol} non-corresponding ops tolerated in the blocks")
 
     line("raw", eq0, len(V0), len(T), nblk0, bl0, cls0)
+    holds = not limits or check_baseline(key=args.baseline_key, limits=limits,
+                                         eq=eq0, wrong=cls0[0])
     line("in perimeter", eqp, len(VP), len(T), nblkp, blp, clsp)
     print(f"                  {len(outside)} ops outside the perimeter on "
           f"{len(keys)} cells declared someone else's")
@@ -730,7 +768,8 @@ def main():
             print(f"      V {V1[i][:64]}")
         for i in range(c, min(d, c + 2)):
             print(f"      T {T[i][:64]}")
+    return 0 if holds else 1
 
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())

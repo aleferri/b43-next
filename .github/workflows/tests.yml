@@ -70,3 +70,21 @@ jobs:
           make -j4 -C test/phy_lcn lcn-trace
           test/phy_lcn/gates.sh --min-block 8 --gap-tol 2
       - run: make -j4 -C test/integration b43-trace
+
+  # The AC-PHY against the captures, one job for each PHY revision. Each holds
+  # its scores to test/unit/baseline.tsv.
+  ac-phy:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - family: ac-rev1
+            traces: bcm4360-rev3/r7000/traces
+    name: ${{ matrix.family }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          test/linked.sh TRACES ${{ matrix.traces }}
+          test/linked.sh TRACE_TOOLS src
+      - run: make -j4 -C test/unit gate-${{ matrix.family }}
