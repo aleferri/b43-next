@@ -283,7 +283,7 @@ station (`archer-t5e/mmiotrace.zip`); the field names are `d11.h`'s.
 
 ### Radar pulses
 
-Open, for `CONFIG_B43_DFS` (`b43_phy_ac_radar_arm()`, `b43-next/radar_ac.c`):
+Open, for `CONFIG_B43_DFS` (`b43_phy_ac_radar_arm()`, `b43-next/radar.c`):
 
 - A continuous carrier floods the FIFOs: in 2 of some 45 runs
   (`rt-ac66u-b1/radar-20mhz.zip` `etsi3-flooded`, and fifo 0 of the FCC 5

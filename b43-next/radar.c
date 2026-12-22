@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 /*
  * Broadcom B43 wireless driver
- * AC-PHY radar pulse matching
+ * Radar pulse matching
  *
  * Copyright (c) 2026 Ville Takio <ville+git@takio.fi>
  *
- * The pulses of the two radar FIFOs (see radar_ac.h) are matched against the
+ * The pulses of the two radar FIFOs (see radar.h) are matched against the
  * short-pulse radar test signals of ETSI EN 301 893 (reference DFS test
  * signals 1-6, Table D.4) and FCC KDB 905462 D02 (radar types 0-4 and 6,
  * Tables 5 and 7): a burst of pulses of one width at one pulse repetition
@@ -32,7 +32,7 @@
 
 #include <linux/kernel.h>
 
-#include "radar_ac.h"
+#include "radar.h"
 
 /* Times in the FIFO's 12.5 ns units. */
 #define B43_RADAR_TICKS_PER_US	80
@@ -56,7 +56,7 @@
  * A CW pulse longer than about 27 us comes in parts 28.8 us apart: 50 us as
  * 27.0 and 21.2 us, 80 us as 27.0, 26.8 and 22.4 us, 100 us as 27.0, 26.8,
  * 26.8 and 13.8 us (router-data/rt-ac66u-b1/radar-long.zip; a chirped one
- * comes whole, see radar_ac.h). An entry is taken as the next part of a
+ * comes whole, see radar.h). An entry is taken as the next part of a
  * pulse only when the part before it is a full 26.8-27.0 us and it starts
  * 28.8 us after that part, within B43_RADAR_SPLIT_TOL (the CW runs: within
  * 0.15 us): the next of two pulses that close is not a part.

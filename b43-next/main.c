@@ -51,7 +51,7 @@
 #include "sysfs.h"
 #include "rates.h"
 #include "xmit.h"
-#include "radar_ac.h"
+#include "radar.h"
 #include "beacon.h"
 #include "lo.h"
 #include "sdio.h"
@@ -5631,6 +5631,15 @@ static void b43_set_retry_limits(struct b43_wldev *dev,
 }
 
 /*
+ * The PHYs whose radar detector b43 drives. They hold their transmitting
+ * calibrations back while dev->cac_pending, and poll while dev->radar_arm.
+ */
+static bool b43_phy_detects_radar(struct b43_wldev *dev)
+{
+	return dev->phy.type == B43_PHYTYPE_AC;
+}
+
+/*
  * mac80211 runs the channel availability check, and the driver learns that it
  * is over when beaconing is enabled: after the check mac80211 releases the
  * channel, and start_ap tunes it again before it enables the beacon. So an AP
@@ -5644,8 +5653,8 @@ static void b43_set_retry_limits(struct b43_wldev *dev,
  * check read it 0, so the gate never closed: MACCTL kept B43_MACCTL_AP and
  * the transmitting calibrations ran on the radar channel.
  */
-static bool b43_ac_cac_needed(struct b43_wl *wl,
-			      const struct ieee80211_conf *conf)
+static bool b43_cac_needed(struct b43_wl *wl,
+			   const struct ieee80211_conf *conf)
 {
 	return (conf->chandef.chan->flags & IEEE80211_CHAN_RADAR) &&
 	       b43_is_mode(wl, NL80211_IFTYPE_AP) &&
@@ -5664,8 +5673,8 @@ static bool b43_ac_cac_needed(struct b43_wl *wl,
  * channel of the availability check before it updates that
  * (_ieee80211_link_use_channel()).
  */
-static bool b43_ac_radar_arm_wanted(struct b43_wl *wl,
-				    const struct ieee80211_conf *conf)
+static bool b43_radar_arm_wanted(struct b43_wl *wl,
+				 const struct ieee80211_conf *conf)
 {
 	switch (conf->chandef.width) {
 	case NL80211_CHAN_WIDTH_20_NOHT:
@@ -5777,7 +5786,7 @@ static void b43_scan_retune(struct b43_wldev *dev)
  *  - MACCONTROL does not carry B43_MACCTL_AP. b43_adjust_opmode() keeps
  *    it clear while the check is pending, the opening sets it.
  */
-static void b43_ac_cac_match_gate(struct b43_wldev *dev, bool open)
+static void b43_cac_match_gate(struct b43_wldev *dev, bool open)
 {
 	struct b43_dmaring *fifo[] = {
 		dev->dma.tx_ring_AC_BE, dev->dma.tx_ring_AC_VO,
@@ -5820,6 +5829,26 @@ static void b43_ac_cac_match_gate(struct b43_wldev *dev, bool open)
 		b43_macctl_maskset(dev, ~B43_MACCTL_AP, 0);
 }
 
+/*
+ * Settled before the band, width and channel switches, which read it. A
+ * retune starts from the new channel's own state; on the same channel only
+ * beaconing ends the check, in b43_op_bss_info_changed(), and the release in
+ * between leaves it as it is, and the detector too. A release to another
+ * channel disarms it, and start_ap's retune arms it again.
+ */
+static void b43_radar_state_update(struct b43_wldev *dev,
+				   const struct ieee80211_conf *conf)
+{
+	bool cac = b43_cac_needed(dev->wl, conf);
+	bool tracks = b43_phy_recycles(dev) || b43_phy_init_tunes(dev);
+	bool retune = !tracks || b43_retune_needed(dev, &conf->chandef);
+
+	if (cac || retune)
+		dev->cac_pending = cac;
+	if (retune)
+		dev->radar_arm = b43_radar_arm_wanted(dev->wl, conf);
+}
+
 static int b43_op_config(struct ieee80211_hw *hw, int radio_idx, u32 changed)
 {
 	struct b43_wl *wl = hw_to_b43_wl(hw);
@@ -5848,6 +5877,9 @@ static int b43_op_config(struct ieee80211_hw *hw, int radio_idx, u32 changed)
 		phy->chandef = &conf->chandef;
 		phy->channel = conf->chandef.chan->hw_value;
 
+		if (b43_phy_detects_radar(dev))
+			b43_radar_state_update(dev, conf);
+
 		/* Switch the band (if necessary). */
 		err = b43_switch_band(dev, conf->chandef.chan);
 		if (err)
@@ -5856,30 +5888,8 @@ static int b43_op_config(struct ieee80211_hw *hw, int radio_idx, u32 changed)
 		if (err)
 			goto out_mac_enable;
 
-		/*
-		 * The check state is settled before the switch, which reads
-		 * it. A retune starts from the new channel's own state; on the
-		 * same channel only beaconing ends the check, in
-		 * b43_op_bss_info_changed(), and the release in between leaves
-		 * it as it is.
-		 */
 		if (tracks)
 			retune = b43_retune_needed(dev, &conf->chandef);
-		if (ac) {
-			bool cac = b43_ac_cac_needed(wl, conf);
-
-			if (cac || retune)
-				dev->cac_pending = cac;
-			/*
-			 * With the tune only: a release on the same primary is
-			 * no retune and leaves the detector as it is. A release
-			 * to another channel disarms it, and start_ap's retune
-			 * arms it again.
-			 */
-			if (retune)
-				dev->radar_arm =
-					b43_ac_radar_arm_wanted(wl, conf);
-		}
 
 		/*
 		 * wl visits a scan's channels with a tune only, and the
@@ -5928,8 +5938,8 @@ static int b43_op_config(struct ieee80211_hw *hw, int radio_idx, u32 changed)
 				b43_txbf_update_slots(dev);
 		}
 
-		if (ac && dev->cac_pending != cac_was)
-			b43_ac_cac_match_gate(dev, !dev->cac_pending);
+		if (dev->cac_pending != cac_was)
+			b43_cac_match_gate(dev, !dev->cac_pending);
 	}
 
 	if (changed & IEEE80211_CONF_CHANGE_RETRY_LIMITS)
@@ -6101,11 +6111,10 @@ static void b43_op_bss_info_changed(struct ieee80211_hw *hw,
 			b43_write_mac_bssid_templates(dev);
 
 		/* Beaconing ends the channel availability check. */
-		if (dev->phy.type == B43_PHYTYPE_AC &&
-		    changed & BSS_CHANGED_BEACON_ENABLED &&
+		if (changed & BSS_CHANGED_BEACON_ENABLED &&
 		    conf->enable_beacon && dev->cac_pending) {
 			dev->cac_pending = false;
-			b43_ac_cac_match_gate(dev, true);
+			b43_cac_match_gate(dev, true);
 		}
 	}
 
@@ -8400,14 +8409,14 @@ static int b43_setup_bands(struct b43_wldev *dev,
 	 * An AP on a radar channel needs the combination to say which widths
 	 * radar detection covers, or cfg80211 refuses the check. Behind
 	 * CONFIG_B43_NEXT_DFS, as ath9k and ath10k do; the pulses are matched
-	 * against the short-pulse radar types (radar_ac.c). 20, 40 and 80 MHz:
-	 * the widths the detector setup is traced at (b43_phy_ac_radar_arm()).
-	 * It is the one above with those widths: the same APs on a radar
-	 * channel as on any other (detection is per channel), and on a
-	 * channel without radar duty cfg80211 does not look at the widths.
+	 * against the radar types (radar.c). 20, 40 and 80 MHz: the widths the
+	 * detector setup is traced at (b43_phy_ac_radar_arm()). It is the one
+	 * above with those widths: the same APs on a radar channel as on any
+	 * other (detection is per channel), and on a channel without radar
+	 * duty cfg80211 does not look at the widths.
 	 */
 	if (IS_ENABLED(CONFIG_B43_NEXT_DFS) && have_5ghz_phy &&
-	    dev->phy.type == B43_PHYTYPE_AC) {
+	    b43_phy_detects_radar(dev)) {
 		hw->wiphy->iface_combinations = &b43_if_comb_dfs;
 		hw->wiphy->n_iface_combinations = 1;
 	}

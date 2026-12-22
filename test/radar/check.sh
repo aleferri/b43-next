@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0
 #
-# check.sh: radar_ac.c against
+# check.sh: radar.c against
 #  - the RT-AC66U B1 runs with known pulses (radar-fifo.zip): every ETSI 1-4
 #    and FCC 0-4 burst run is a radar, the idle AP's beacons and a train of
 #    noise bursts with a radar's timing (noise10) are not;

@@ -1119,8 +1119,8 @@ struct b43_wldev {
 	struct delayed_work ampdu_kick_work;
 
 	/*
-	 * AC PHY: a channel availability check holds transmission back, and
-	 * the configuration the radio was last tuned to by b43_op_config().
+	 * A channel availability check holds transmission back, and the
+	 * configuration the radio was last tuned to by b43_op_config().
 	 */
 	bool cac_pending;
 	struct cfg80211_chan_def tuned_chandef;
@@ -1130,9 +1130,9 @@ struct b43_wldev {
 	 */
 	bool scan_detuned;
 	/*
-	 * AC PHY: the AP on the tuned channel detects radars, which arms the
+	 * The AP on the tuned channel detects radars, which arms the
 	 * detector on the PHY and keeps its work polling it. Set with the
-	 * tune, see b43_ac_radar_arm_wanted().
+	 * tune, see b43_radar_arm_wanted().
 	 */
 	bool radar_arm;
 
@@ -1318,7 +1318,7 @@ struct b43_wl {
 	struct ieee80211_supported_band band_5ghz_ht;
 
 	/*
-	 * The radar types the AC PHY matches (enum b43_radar_region), from
+	 * The radar types the PHY matches (enum b43_radar_region), from
 	 * the DFS region of the regulatory domain (b43_reg_notifier()).
 	 */
 	u8 radar_region;

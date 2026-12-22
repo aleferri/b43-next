@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * Replay radar FIFO reads through b43/radar_ac.c.
+ * Replay radar FIFO reads through b43/radar.c.
  *
  *   replay [-w 20|40|80] [-r all|fcc|etsi] FILE...
  *
@@ -17,7 +17,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "radar_ac.h"
+#include "radar.h"
 
 static struct b43_radar radar;
 

@@ -10163,7 +10163,7 @@ static void b43_phy_ac_radar_fifo(struct b43_wldev *dev, unsigned int fifo,
  * A turn: the levels, the FIFOs drained, the pulses matched. Returns whether
  * they matched a radar type. 0x0251 and 0x0252 are the fill levels in 16-bit
  * words of the two radar pulse FIFOs, 0x0253 and 0x0254 their data ports:
- * four words a pulse, the levels saturating at 0x05fc. radar_ac.c has the
+ * four words a pulse, the levels saturating at 0x05fc. radar.c has the
  * decode and the matching.
  */
 static bool b43_phy_ac_cac_poll(struct b43_wldev *dev)
@@ -10221,7 +10221,7 @@ bool b43_phy_ac_radar_poll(struct b43_wldev *dev)
  * emulated change_chanctx does not call the driver. After the check, when
  * start_ap takes the channel again, the poll keyed on radar_enabled stopped
  * for good and the FIFOs filled up undrained. radar_enabled is read here
- * instead, to report. B43_RADAR_POLL_MS is radar_ac.h's.
+ * instead, to report. B43_RADAR_POLL_MS is radar.h's.
  */
 static void b43_phy_ac_radar_work(struct work_struct *work)
 {

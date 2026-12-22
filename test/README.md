@@ -24,7 +24,7 @@ its bus, for the LCN40-PHY against the HP 2230's BCM43142; see
 `phy_lcn40/README.md`.
 
 Three smaller ones check one piece each: **`radar/`** replays recorded and
-synthetic radar FIFO reads through `b43-next/radar_ac.c`, **`sprom/`**
+synthetic radar FIFO reads through `b43-next/radar.c`, **`sprom/`**
 diffs the SROM rev 11 extractor and the NVRAM path against the boards' dumps
 and decodes rev 8-10 SROMs into an nvram (`decode_r8`, `decode_r9`,
 `decode_r10`),
