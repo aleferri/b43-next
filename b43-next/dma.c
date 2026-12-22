@@ -1790,14 +1790,15 @@ epoch:
  * still valid.
  */
 struct b43_dma_ampdu_sta {
+	struct ieee80211_sta *sta;
 	struct b43_sta *bsta;
 	struct ieee80211_vif *vif;
 	u8 ra[ETH_ALEN];
 	u8 tid;
 	u16 queue;
 	bool looked_up;
-	/* the MPDUs of this status queued again, in ring order */
-	struct sk_buff_head resend;
+	/* the frames of this status completed and queued again, in ring order */
+	struct sk_buff_head done, resend;
 };
 
 static void b43_dma_ampdu_sta(struct b43_dma_ampdu_sta *a,
@@ -1819,6 +1820,7 @@ static void b43_dma_ampdu_sta(struct b43_dma_ampdu_sta *a,
 	a->queue = skb_get_queue_mapping(skb);
 	a->vif = info->control.vif;
 	memcpy(a->ra, hdr->addr1, ETH_ALEN);
+	a->sta = sta;
 	a->bsta = (struct b43_sta *)sta->drv_priv;
 }
 
@@ -2490,6 +2492,7 @@ static bool dma_txstatus_stale_cookie(struct b43_wldev *dev,
 		ring->index, status->cookie, firstused, frames, ssn,
 		status->ba_ssn, s);
 	status->ba_bitmap = 0;
+	status->ba_unknown = true;
 	return true;
 
 not_taken:
@@ -2638,6 +2641,8 @@ dma_handle_txstatus_one(struct b43_wldev *dev, struct b43_txstatus *status,
 				mpdu = *status;
 				mpdu.acked = b43_txstatus_mpdu_acked(status,
 								     meta->skb);
+				if (!mpdu.acked)
+					status->mpdus_lost++;
 				if (!mpdu.acked && (!bar ||
 				    bar->npend < B43_AMPDU_RESEND_MAX) &&
 				    b43_dma_ampdu_resend(&a->resend, meta->skb)) {
@@ -2646,11 +2651,8 @@ dma_handle_txstatus_one(struct b43_wldev *dev, struct b43_txstatus *status,
 					meta->skb = B43_DMA_PTR_POISON;
 					goto slot_done;
 				}
-				if (!mpdu.acked) {
-					mpdu.mpdus_lost = ++status->mpdus_lost;
-					if (bar)
-						b43_ampdu_bar_lost(bar, seq);
-				}
+				if (!mpdu.acked && bar)
+					b43_ampdu_bar_lost(bar, seq);
 				txstat = &mpdu;
 			} else {
 				txstat = status;
@@ -2669,8 +2671,7 @@ dma_handle_txstatus_one(struct b43_wldev *dev, struct b43_txstatus *status,
 #endif /* DEBUG */
 			b43_ps_tx_status(dev, meta->skb,
 					 info->flags & IEEE80211_TX_STAT_ACK);
-			/* Reported by b43_rx_deliver(), outside wl->mutex. */
-			skb_queue_tail(&dev->wl->txstatus_queue, meta->skb);
+			__skb_queue_tail(&a->done, meta->skb);
 
 			/* skb will be freed by ieee80211_tx_status_skb().
 			 * Poison our pointer. */
@@ -2706,6 +2707,34 @@ slot_done:
 }
 
 /*
+ * One rate control sample for each A-MPDU sent, MPDUs queued again counted
+ * as lost: on its last completed MPDU, as minstrel ignores the others, or
+ * by itself when all of them go out again.
+ */
+static void b43_dma_ampdu_sample(struct b43_wldev *dev,
+				 struct b43_dma_ampdu_sta *a,
+				 const struct b43_txstatus *status)
+{
+	struct sk_buff *skb = skb_peek_tail(&a->done);
+	struct ieee80211_tx_info rc;
+
+	if (dev->phy.type != B43_PHYTYPE_AC || status->ba_unknown)
+		return;
+	if (skb) {
+		if (IEEE80211_SKB_CB(skb)->flags & IEEE80211_TX_CTL_AMPDU)
+			b43_fill_txstatus_ampdu(IEEE80211_SKB_CB(skb), status);
+		return;
+	}
+	skb = skb_peek(&a->resend);
+	if (!skb || !a->sta)
+		return;
+	rc = *IEEE80211_SKB_CB(skb);
+	b43_fill_txstatus_report(dev, &rc, status);
+	b43_fill_txstatus_ampdu(&rc, status);
+	ieee80211_tx_rate_update(dev->wl->hw, a->sta, &rc);
+}
+
+/*
  * A status of the AC microcode can cover an A-MPDU: status->mpdus frames
  * posted in a row on the ring, the first named by the cookie, all reported
  * from the one status.
@@ -2717,7 +2746,7 @@ void b43_dma_handle_txstatus(struct b43_wldev *dev,
 	struct b43_dma_ampdu_sta a = {};
 	struct b43_dmaring *ring;
 
-	mpdu.mpdus_lost = 0;
+	__skb_queue_head_init(&a.done);
 	__skb_queue_head_init(&a.resend);
 	rcu_read_lock();
 	for (mpdu.mpdu_index = 0; ; mpdu.mpdu_index++) {
@@ -2732,7 +2761,11 @@ void b43_dma_handle_txstatus(struct b43_wldev *dev,
 		int next = first_used_slot(ring);
 
 		ring->txst_last_next = next < ring->nr_slots ? next : 0;
+		b43_dma_ampdu_sample(dev, &a, &mpdu);
 	}
+	/* Reported by b43_rx_deliver(), outside wl->mutex. */
+	scoped_guard(spinlock_irqsave, &dev->wl->txstatus_queue.lock)
+		skb_queue_splice_tail_init(&a.done, &dev->wl->txstatus_queue);
 	b43_dma_ampdu_resend_flush(dev, &a.resend);
 	/*
 	 * A frame queued again can be freed without its second status (a key
