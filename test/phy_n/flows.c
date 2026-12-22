@@ -315,6 +315,12 @@ int n_run_flow(const char *name)
 	} else if (!strcmp(name, "switch")) {
 		/* A channel switch on a PHY already up, as mac80211's config */
 		b43_nphy_op_switch_channel(dev, chan.hw_value);
+	} else if (!strcmp(name, "aci")) {
+		dev->phy.radio_on = true;
+		b43_nphy_aci_tick(dev);
+		b43_nphy_aci_tick(dev);
+	} else if (!strcmp(name, "aci-on")) {
+		b43_nphy_aci_mitigate(dev, true);
 	} else if (!strcmp(name, "perical")) {
 		/*
 		 * Every phase of the multi-phase periodic calibration, on a
@@ -407,6 +413,31 @@ void mutex_unlock(struct mutex *lock) { }
 void ieee80211_queue_work(struct ieee80211_hw *h, struct work_struct *w)
 {
 	n_core("ieee80211_queue_work");
+}
+
+/* The channels next to the operating one, for the interference scan */
+struct ieee80211_channel *ieee80211_get_channel_khz(struct wiphy *wiphy, u32 freq)
+{
+	static struct ieee80211_channel c[13];
+	int i = (KHZ_TO_MHZ(freq) - 2412) / 5;
+
+	if (freq < MHZ_TO_KHZ(2412) || i >= ARRAY_SIZE(c))
+		return NULL;
+	c[i].band = NL80211_BAND_2GHZ;
+	c[i].center_freq = 2412 + 5 * i;
+	c[i].hw_value = i + 1;
+	return &c[i];
+}
+
+void cfg80211_chandef_create(struct cfg80211_chan_def *chandef,
+			     struct ieee80211_channel *c,
+			     enum nl80211_channel_type type)
+{
+	*chandef = (struct cfg80211_chan_def) {
+		.chan = c,
+		.width = NL80211_CHAN_WIDTH_20,
+		.center_freq1 = c->center_freq,
+	};
 }
 
 /*

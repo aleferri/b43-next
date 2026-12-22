@@ -884,6 +884,31 @@ struct b43_phy_n_iq_comp {
 	s16 b1;
 };
 
+#define B43_NPHY_ACI_WINDOW	8
+#define B43_NPHY_ACI_REGS	29
+#define B43_NPHY_ACI_CELLS	4
+
+/* The adjacent channel interference on the operating channel */
+struct b43_nphy_aci {
+	u16 freq;
+	u16 last_count;
+	/* The false CRSs of the last seconds and their sum */
+	u16 glitches[B43_NPHY_ACI_WINDOW];
+	u32 sum;
+	u8 index;
+	/* Since the last scan, or the last chance of one */
+	u8 seconds;
+	/* The scans in a row that found nothing, with the mitigation on */
+	u8 clear;
+	bool scan_due;
+	bool on;
+	/* The registers hold the mitigation, these what it replaced */
+	bool applied;
+	u16 regs[B43_NPHY_ACI_REGS];
+	u16 cells[B43_NPHY_ACI_CELLS];
+	u16 radio[2];
+};
+
 struct b43_phy_n_rssical_cache {
 	u16 rssical_radio_regs_2G[2];
 	u16 rssical_phy_regs_2G[12];
@@ -966,6 +991,8 @@ struct b43_phy_n {
 	unsigned long perical_last;
 	/* The periodic calibration that runs is the first on its channel */
 	bool perical_first;
+
+	struct b43_nphy_aci aci;
 
 	bool txpwrctrl;
 	bool pwg_gain_5ghz;
