@@ -328,10 +328,15 @@ static struct ieee80211_channel b43_5ghz_nphy_chantable[] = {
 	CHAN5G(182, 0),
 };
 
-/* Radio 2057 rev 9's: the channels radio_2057.c has tuning values for. */
+/*
+ * Radio 2057 rev 9's: the channels radio_2057.c has tuning values for. 34 to
+ * 46 are Japan's (b43_restrict_5ghz()).
+ */
 static struct ieee80211_channel b43_5ghz_nphy_chantable_r2057_rev9[] = {
-	CHAN5G(36, 0),		CHAN5G(40, 0),
-	CHAN5G(44, 0),		CHAN5G(48, 0),
+	CHAN5G(34, 0),		CHAN5G(36, 0),
+	CHAN5G(38, 0),		CHAN5G(40, 0),
+	CHAN5G(42, 0),		CHAN5G(44, 0),
+	CHAN5G(46, 0),		CHAN5G(48, 0),
 	CHAN5G(52, 0),		CHAN5G(56, 0),
 	CHAN5G(60, 0),		CHAN5G(64, 0),
 	CHAN5G(100, 0),		CHAN5G(104, 0),
@@ -339,9 +344,10 @@ static struct ieee80211_channel b43_5ghz_nphy_chantable_r2057_rev9[] = {
 	CHAN5G(116, 0),		CHAN5G(120, 0),
 	CHAN5G(124, 0),		CHAN5G(128, 0),
 	CHAN5G(132, 0),		CHAN5G(136, 0),
-	CHAN5G(140, 0),		CHAN5G(149, 0),
-	CHAN5G(153, 0),		CHAN5G(157, 0),
-	CHAN5G(161, 0),		CHAN5G(165, 0),
+	CHAN5G(140, 0),		CHAN5G(144, 0),
+	CHAN5G(149, 0),		CHAN5G(153, 0),
+	CHAN5G(157, 0),		CHAN5G(161, 0),
+	CHAN5G(165, 0),
 };
 
 static struct ieee80211_channel b43_5ghz_aphy_chantable[] = {
@@ -8713,13 +8719,23 @@ static void b43_wireless_exit(struct b43_bus_dev *dev, struct b43_wl *wl)
 }
 #endif
 
+/* The centres of 802.11's 40 MHz pairs: 38 to 142 and 151, 159, 8 apart */
+static bool b43_5ghz_ht40_centre(u16 freq)
+{
+	unsigned int chan = (freq - 5000) / 5;
+
+	return chan < 149 ? chan % 8 == 6 : chan % 8 == 7;
+}
+
 /*
  * cfg80211 allows 40 MHz on any two adjacent channels, such as 40 and 44
  * (centre 5210 MHz), and sets the HT40 flags again on each regulatory
  * change, before it calls the notifier: keep the 5 GHz channels of the
- * radios with a table (the radio_tunes op) to its channels and pairs here.
+ * radios with a table (the radio_tunes op) to its channels and to 802.11's
+ * pairs here. Channels 34, 38, 42 and 46 are Japan's old ones, and wl has
+ * them there only.
  */
-static void b43_restrict_5ghz(struct b43_wl *wl)
+static void b43_restrict_5ghz(struct b43_wl *wl, bool japan)
 {
 	struct ieee80211_supported_band *band =
 		wl->hw->wiphy->bands[NL80211_BAND_5GHZ];
@@ -8733,11 +8749,14 @@ static void b43_restrict_5ghz(struct b43_wl *wl)
 		return;
 	for (i = 0; i < band->n_channels; i++) {
 		c = &band->channels[i];
-		if (!dev->phy.ops->radio_tunes(dev, c->center_freq))
+		if (!dev->phy.ops->radio_tunes(dev, c->center_freq) ||
+		    (!japan && c->hw_value <= 46 && c->hw_value % 4 == 2))
 			c->flags |= IEEE80211_CHAN_DISABLED;
-		if (!dev->phy.ops->radio_tunes(dev, c->center_freq + 10))
+		if (!b43_5ghz_ht40_centre(c->center_freq + 10) ||
+		    !dev->phy.ops->radio_tunes(dev, c->center_freq + 10))
 			c->flags |= IEEE80211_CHAN_NO_HT40PLUS;
-		if (!dev->phy.ops->radio_tunes(dev, c->center_freq - 10))
+		if (!b43_5ghz_ht40_centre(c->center_freq - 10) ||
+		    !dev->phy.ops->radio_tunes(dev, c->center_freq - 10))
 			c->flags |= IEEE80211_CHAN_NO_HT40MINUS;
 	}
 }
@@ -8753,7 +8772,7 @@ static void b43_reg_notifier(struct wiphy *wiphy,
 	struct b43_wl *wl = hw_to_b43_wl(wiphy_to_ieee80211_hw(wiphy));
 	u8 region;
 
-	b43_restrict_5ghz(wl);
+	b43_restrict_5ghz(wl, !strncmp(request->alpha2, "JP", 2));
 	if (!IS_ENABLED(CONFIG_B43_NEXT_DFS))
 		return;
 
