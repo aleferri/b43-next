@@ -1140,6 +1140,8 @@ struct b43_wldev {
 
 	struct work_struct restart_work;
 
+	bool psmclk_done;	/* The PSM's clock was measured (b43_psmclk_probe()) */
+
 	/* encryption/decryption */
 	u16 ktp;		/* Key table pointer */
 	struct b43_key key[B43_NR_GROUP_KEYS * 2 + B43_NR_PAIRWISE_KEYS];
