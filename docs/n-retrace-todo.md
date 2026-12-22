@@ -103,12 +103,11 @@ says.
 - On N-PHY rev 7 and later, the T/R switch forced to 2 on both cores in the
   TX I/Q-LO calibration, and 0x2ff bit 13 released after it and after the RX
   I/Q one; on revs 16 and 17, the carrier search off until the samples play.
+- The interference mitigation and the CRS threshold from the noise: next
+  section.
 
 Open:
 
-- wl's interference mitigation: once associated it lowers the initial RX gain
-  (0x020/0x021, 0x2a7/0x2a8, table 7 at 0x106) and moves the CRS threshold
-  (0x27d, 0x280, 0x283) with the noise it measures.
 - wl 6.30.223.248 caps the capture's 5 GHz powers further, below channel 149
   most, by its locale; b43 has cfg80211's limits.
 - After the band inits these still differ: the TX power control (0x1e7,
@@ -131,6 +130,50 @@ Open:
   40 MHz) authenticates, associates and uploads 20 A-MPDUs, 324 frames, on
   channels 36 and 157, and at 20 MHz on 36 and 6. The chip does not model the
   analog side: what the calibrations find needs the board.
+
+## The BCM43228's interference mitigation
+
+wl 6.30.223.248 in the capture, and 6.30.223.271 as a station on Revèrbd's
+`hp-182c` with the false CRSs, the wideband samples and the noise chosen from
+outside; its interference mode is the default, 3 (automatic). The rules below
+are what those runs fit.
+
+At 2.4 GHz and 20 MHz, `b43_nphy_aci_tick()`:
+
+- Once a second wl reads the false CRSs (SHM 0x10e; the bad PLCPs at 0x10c do
+  not count). A mean of 100 a second over 8 s asks for a scan, checked every
+  2 s; so does a new channel, once.
+- The scan tunes to the channels 4 below and 4 above, those that exist, and
+  takes 100 wideband samples of each core (0x1c9, 0x1ca) at the RX gain
+  0x24f. A mean square of 336^2 on either core is an interferer, 335^2 is
+  not.
+- With one, the 29 PHY registers, 4 table cells and 2 radio registers of
+  `b43_nphy_aci_mitigate()` change, the same at every power (#1734290 in the
+  capture). Then wl scans every 15 s, and puts them back at the fifth scan in
+  a row that finds nothing. Off the channel they are back too.
+- wl 7.14.89.14 as an AP, in the same mode, never scanned in 20 minutes at
+  640 false CRSs a second, without a station: b43 scans as a station only.
+
+In both bands and widths, `b43_nphy_noise_adapt()`:
+
+- After the first calibration on a channel wl takes the microcode's noise
+  samples for 8 ms with the carrier search off, and writes the low byte of
+  0x27d, 0x280 and 0x283, at least 0x40: 8 log2(P) less 48 at 5 GHz and 40
+  MHz, less 40 elsewhere, P the mean of the noisier core's 4 lowest samples.
+  For more than 0x54 at 5 GHz and 20 MHz, 0x4c elsewhere, it leaves the
+  init's.
+- wl 7.14.89.14 as an AP writes the same values for the same noise at 5 GHz
+  and at 2.4, and is the only one seen at 40 MHz there. The formula is one
+  step above wl at some points (10000 and 20000).
+- On the noise of the capture's five windows at 5 GHz and 40 MHz b43 writes
+  wl's values: 0x43, 0x4c, 0x42, 0x49, 0x49 (flow `noise-crs`).
+- wl loses the threshold at a scan's band init; b43 puts it back on the
+  return to the channel.
+
+Not copied: after the first association wl 6.30 also writes 0x020/0x021,
+0x280/0x283 and table 7 at 0x106 with values it saved at an earlier init, and
+the first scan undoes them; 7.14 does not. Not seen: the mitigation at 40 MHz
+at 2.4 GHz.
 
 ## wl's calibration at `up`, as measured
 
