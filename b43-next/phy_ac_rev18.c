@@ -628,6 +628,117 @@ static void b43_phy_ac_rev18_farrow_setup(struct b43_wldev *dev,
 }
 
 /*
+ * The high byte of the CRS registers: 0x20 at every width, 0x36 on rev 1.
+ * [capture-ref: bcm43602-rev1/macbook-pro-2015 vfio-sta-2g6-20; 10741-10756]
+ */
+static void b43_phy_ac_rev18_crs_regs_write_high(struct b43_wldev *dev, u16 val)
+{
+	unsigned int i;
+
+	for (i = 0; i < ARRAY_SIZE(b43_phy_ac_crs_regs); i++)
+		b43_phy_maskset(dev, b43_phy_ac_crs_regs[i],
+				(u16)~0xff00, val);
+}
+
+/*
+ * The CRS threshold of ladder entry @idx, always with the 4 that
+ * b43_phy_ac_crs_min_pwr() adds when cold or on rev 0 and 1: macOS goes to 0x54
+ * at 20 MHz and 0x43 at 40 and 80 MHz. Neither is in its row of the ladder, and
+ * both are an entry plus 4.
+ */
+static u8 b43_phy_ac_rev18_crs_min_pwr(struct b43_wldev *dev, unsigned int idx)
+{
+	return (u8)(b43_phy_ac_crs_ladder[b43_ppr_bw(dev->phy.ac->cal_width)][idx] + 4);
+}
+
+/* As b43_phy_ac_crs_write(), for the rev 18 functions it calls. */
+static void b43_phy_ac_rev18_crs_write(struct b43_wldev *dev, unsigned int idx,
+				       bool cold, bool bank)
+{
+	/*
+	 * b43_phy_ac_crs_regs in the order of macOS
+	 * [capture-ref: bcm43602-rev1/macbook-pro-2015 vfio-sta-2g6-20;
+	 *   10693-10708]
+	 */
+	static const u16 regs[8] = {
+		0x0324, 0x0321, 0x032a, 0x0327,
+		0x0330, 0x032d, 0x0333, 0x0336,
+	};
+	u8 crs = b43_phy_ac_rev18_crs_min_pwr(dev, idx);
+	unsigned int i;
+
+	for (i = 0; i < ARRAY_SIZE(regs); i++)
+		b43_phy_maskset(dev, regs[i], (u16)~0x00ff, crs);
+	dev->phy.ac->crs_low = crs;
+
+	if (bank) {
+		b43_phy_ac_prog_bank_0910(dev);
+		b43_phy_ac_crs_note_prog(dev, idx);
+	} else {
+		dev->phy.ac->crs_prog[0] = (u8)idx;
+	}
+
+	b43_cal_begin(dev, B43_CAL_CRS);
+	b43_cal_report(dev, AC_CAL_CRS_WRITTEN, idx, crs);
+}
+
+/*
+ * As b43_phy_ac_chanspec_tail() for 2.4 GHz at 20 MHz, but a start with no
+ * noise sample takes the constant CRS index (macOS writes 0x3a after each of
+ * the 31 chip starts in the four sta captures), the ten raw values are those of
+ * rev 18, and it ends with radio 0x08ec.
+ * [capture-ref: bcm43602-rev1/macbook-pro-2015 vfio-sta-2g6-20;
+ *   321923-322014]
+ */
+static void b43_phy_ac_rev18_chanspec_tail(struct b43_wldev *dev)
+{
+	B43_AC_FN();
+	/*
+	 * 0x00ec-0x00f5, the same on every channel and width of the BCM43602
+	 * captures.
+	 */
+	static const u16 raw[10] = {
+		0x0edb, 0x01cb, 0x0003, 0x0d1d, 0x0192,
+		0x0003, 0x0c33, 0x00f3, 0x0003, 0x0076,
+	};
+	const u16 gain = 0x00ff;
+	unsigned int crs_idx;
+	unsigned int i;
+
+	/*
+	 * CRS minimum power. The sample is latched by the watchdog, which runs
+	 * after this, so the index in force is the one the previous cycle left:
+	 * the first block of a cycle repeats the standing value, and only a
+	 * sub-band change resets it to the floor.
+	 */
+	if (dev->phy.ac->status_mask & B43_PHY_AC_STATE_FIRST_BRINGUP ||
+	    !dev->phy.ac->crs_ring_len)
+		crs_idx = 4;	/* 0x3a, entry 4 of the ladder plus 4 */
+	else
+		crs_idx = b43_phy_ac_crs_index(dev, 0);
+
+	b43_phy_maskset(dev, 0x0164, (u16)~0x0010, 0x0000);
+	b43_phy_maskset(dev, 0x030f, (u16)~0xc000, 0x0000);
+
+	b43_phy_write(dev, 0x031c, gain);
+	b43_phy_write(dev, 0x031d, gain);
+	b43_phy_write(dev, 0x031e, gain);
+	b43_phy_write(dev, 0x031f, gain);
+
+	b43_phy_ac_rev18_crs_write(dev, crs_idx, true, true);
+	b43_phy_ac_rev18_crs_regs_write_high(dev, 0x2000);
+
+	/* One access here, two on rev 1. No bit of it changes in the capture. */
+	b43_phy_mask(dev, 0x03a9, (u16)~0x0840);
+
+	for (i = 0; i < ARRAY_SIZE(raw); i++)
+		b43_phy_write(dev, (u16)(0x00ec + i), raw[i]);
+
+	b43_radio_mask(dev, 0x08ec, (u16)~0x0040);
+	b43_radio_mask(dev, 0x08ec, (u16)~0x0001);
+}
+
+/*
  * As b43_phy_ac_avvmid_cell() for 2.4 GHz. The MacBook Pro 2015 has pdgain2g
  * 24, one more than the default sets go. macOS writes Av 2 and Vmid 120 for the
  * three chains on every channel of the captures.
@@ -844,6 +955,8 @@ static void b43_phy_ac_rev18_channel_setup(struct b43_wldev *dev,
 	 */
 	for (i = 0; i < 6; i++)
 		b43_phy_write(dev, B43_PHY_AC_BW1A + i, e->phy_bw[i]);
+
+	b43_phy_ac_rev18_chanspec_tail(dev);
 }
 
 /*
