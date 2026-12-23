@@ -1109,7 +1109,7 @@ static void b43_radio_2057_init_post(struct b43_wldev *dev)
 {
 	b43_radio_set(dev, R2057_XTALPUOVR_PINCTRL, 0x1);
 
-	if (0) /* FIXME: Is this BCM43217 specific? */
+	if (dev->phy.radio_rev == 9 || dev->phy.radio_rev == 14)
 		b43_radio_set(dev, R2057_XTALPUOVR_PINCTRL, 0x2);
 
 	b43_radio_set(dev, R2057_RFPLL_MISC_CAL_RESETN, 0x78);
