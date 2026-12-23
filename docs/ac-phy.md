@@ -224,9 +224,9 @@ the limit off.
   PHY bandwidth clock, the rev 42 MAC init, register read-backs and the
   template layout of each AC ucode. On the AC cores also: up to four APs on
   one radio, TX pulled from the mac80211 queues with AQL, A-MSDU on TX (of
-  full-size MSDUs) and on RX, LDPC reception, RX buffers from a page pool,
-  and received frames and TX statuses handed to mac80211 outside
-  `wl->mutex`.
+  full-size MSDUs, and of short ones for a station also sent full-size ones)
+  and on RX, LDPC reception, RX buffers from a page pool, and received frames
+  and TX statuses handed to mac80211 outside `wl->mutex`.
 - **bcma/ssb** (`bcma-next/`, `include/`): PMU init, the PCI ID,
   `ledbh4..15`, `boardflags3`, `AvVmid` and `pdoffset2g40ma`.
 

@@ -4610,9 +4610,9 @@ static void b43_op_tx(struct ieee80211_hw *hw,
  * b43_op_tx().
  */
 /*
- * Only full-size MSDUs go into an A-MSDU: with a OnePlus Nord 2 two rooms
- * away, aggregating everything took its uplink from 121 to 85 Mbit/s (the
- * TCP ACKs we send it wait for a partner), aggregating MSDUs of 1000
+ * A station sent only short MSDUs gets no A-MSDUs: with a OnePlus Nord 2 two
+ * rooms away, aggregating everything took its uplink from 121 to 85 Mbit/s
+ * (the TCP ACKs we send it wait for a partner), aggregating MSDUs of 1000
  * bytes and more kept it (125) and its downlink (172 against 173).
  *
  * And only onto a frame of the fast transmit path: that one has the room for
@@ -4630,9 +4630,22 @@ static bool b43_op_can_aggregate_in_amsdu(struct ieee80211_hw *hw,
 					  struct sk_buff *head,
 					  struct sk_buff *skb)
 {
-	return skb->len >= 1000 &&
-	       IEEE80211_SKB_CB(head)->control.flags &
-	       IEEE80211_TX_CTRL_FAST_XMIT;
+	const struct ieee80211_tx_info *info = IEEE80211_SKB_CB(head);
+	const struct ieee80211_hdr *hdr = (const void *)head->data;
+	struct ieee80211_sta *sta;
+	unsigned long full;
+
+	if (!(info->control.flags & IEEE80211_TX_CTRL_FAST_XMIT))
+		return false;
+	if (skb->len >= B43_TX_FULL_MSDU_LEN)
+		return true;
+	if (!ieee80211_hw_check(hw, TX_FRAG_LIST))
+		return false;
+	sta = ieee80211_find_sta(info->control.vif, hdr->addr1);
+	if (!sta)
+		return false;
+	full = READ_ONCE(((struct b43_sta *)sta->drv_priv)->tx_full_jiffies);
+	return time_in_range(jiffies, full, full + HZ / 10);
 }
 
 static bool b43_tx_pulls(struct b43_wldev *dev)
@@ -4676,6 +4689,7 @@ static int b43_tx_pull_round(struct b43_wldev *dev, int ac, bool ofdm_op)
 	struct ieee80211_hw *hw = wl->hw;
 	struct b43_ampdu_tx_tid *t;
 	struct ieee80211_txq *txq;
+	struct b43_sta *bsta;
 	struct sk_buff *skb;
 	bool ht = b43_ampdu_tx_host(dev);
 	int err, taken = 0;
@@ -4714,6 +4728,11 @@ static int b43_tx_pull_round(struct b43_wldev *dev, int ac, bool ofdm_op)
 				break;
 			}
 			b43_tx_update_hwps(dev, skb);
+			if (!ht && txq->sta &&
+			    skb_headlen(skb) >= B43_TX_FULL_MSDU_LEN) {
+				bsta = (struct b43_sta *)txq->sta->drv_priv;
+				WRITE_ONCE(bsta->tx_full_jiffies, jiffies);
+			}
 			err = b43_dma_tx(dev, skb);
 			if (err == -ENOSPC) {
 				skb_queue_head(&wl->tx_queue[ac], skb);
@@ -7720,14 +7739,17 @@ static int b43_op_sta_state(struct ieee80211_hw *hw, struct ieee80211_vif *vif,
 			    enum ieee80211_sta_state old_state,
 			    enum ieee80211_sta_state new_state)
 {
+	struct b43_sta *bsta = (struct b43_sta *)sta->drv_priv;
 	struct b43_wl *wl = hw_to_b43_wl(hw);
 	struct b43_wldev *dev;
 	bool removed = old_state == IEEE80211_STA_NONE &&
 		       new_state == IEEE80211_STA_NOTEXIST;
 
 	if (old_state == IEEE80211_STA_NOTEXIST &&
-	    new_state == IEEE80211_STA_NONE)
-		((struct b43_sta *)sta->drv_priv)->vif = vif;
+	    new_state == IEEE80211_STA_NONE) {
+		bsta->vif = vif;
+		bsta->tx_full_jiffies = jiffies - HZ;
+	}
 
 	guard(mutex)(&wl->mutex);
 	dev = wl->current_dev;
@@ -8246,8 +8268,8 @@ static int b43_setup_bands(struct b43_wldev *dev,
 		 */
 		ieee80211_hw_set(hw, TX_AMSDU);
 		/*
-		 * The subframes stay on the frag_list, each mapped into a DMA
-		 * slot of its own (dma_tx_map_payload()): otherwise mac80211
+		 * The subframes stay on the frag_list, those of a long A-MSDU
+		 * in a DMA slot each (dma_tx_map_payload()): otherwise mac80211
 		 * copies every A-MSDU into one buffer first.
 		 */
 		ieee80211_hw_set(hw, TX_FRAG_LIST);

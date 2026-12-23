@@ -1667,8 +1667,8 @@ static int dma_tx_map_linear(struct b43_dmaring *ring, struct sk_buff *skb)
 }
 
 /*
- * Maps the payload of @skb into the slots after its header: the subframes
- * of an A-MSDU as mac80211 chained them (IEEE80211_HW_TX_FRAG_LIST), else
+ * Maps the payload of @skb into the slots after its header: the subframes of
+ * a long A-MSDU as mac80211 chained them (IEEE80211_HW_TX_FRAG_LIST), else
  * the frame in one buffer. On error nothing is mapped and no slot taken.
  */
 static int dma_tx_map_payload(struct b43_dmaring *ring, struct sk_buff *skb)
@@ -1676,7 +1676,7 @@ static int dma_tx_map_payload(struct b43_dmaring *ring, struct sk_buff *skb)
 	struct sk_buff *bufs[B43_TX_MAX_FRAGS];
 	int n;
 
-	if (skb_has_frag_list(skb)) {
+	if (skb_has_frag_list(skb) && skb->len >= B43_TX_FULL_MSDU_LEN) {
 		n = dma_tx_chain(ring, skb, bufs);
 		if (n && !dma_tx_map_chain(ring, skb, bufs, n))
 			return 0;
