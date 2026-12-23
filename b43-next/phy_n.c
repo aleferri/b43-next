@@ -2609,6 +2609,16 @@ static void b43_nphy_gain_ctl_workarounds_rev19(struct b43_wldev *dev)
 	/* TODO */
 }
 
+/* The TX to RX sequence with a first delay of 0x46, not 8: wl writes it
+ * after the gain control of radio 2057 revs 9 and 14. */
+static void b43_nphy_tx2rx_sequence_long(struct b43_wldev *dev)
+{
+	u8 events[] = { 4, 3, 5, 2, 1, 8, 31 };
+	u8 delays[] = { 0x46, 4, 4, 4, 4, 6, 1 };
+
+	b43_nphy_set_rf_sequence(dev, 1, events, delays, ARRAY_SIZE(events));
+}
+
 /*
  * What wl 7.14.164.18 writes after its gain control on the BCM43217 (radio
  * 2057 rev 14, external PA, 2.4 GHz), the same on every channel: table 7 at
@@ -2625,8 +2635,6 @@ static void b43_nphy_workarounds_2057_rev14_epa_tail(struct b43_wldev *dev)
 	static const u16 t8_18[] = { 0x8f, 0x9f, 0x9f, 0x89 };
 	static const u16 t8_0c[] = { 0x2, 0x2, 0x2, 0x0 };
 	static const u16 t16[] = { 0x14, 0x14, 0x10, 0x10 };
-	u8 tx2rx_events[] = { 4, 3, 5, 2, 1, 8, 31 };
-	u8 tx2rx_delays[] = { 0x46, 4, 4, 4, 4, 6, 1 };
 	unsigned int i;
 
 	b43_ntab_write_bulk(dev, B43_NTAB16(7, 0x050), 3, t7_50);
@@ -2659,9 +2667,7 @@ static void b43_nphy_workarounds_2057_rev14_epa_tail(struct b43_wldev *dev)
 		b43_ntab_write(dev, B43_NTAB16(16, 0x108 + i), t16[i]);
 	b43_phy_mask(dev, B43_PHY_N(0x21e), ~0x0001);
 
-	/* Then the TX to RX sequence again, its first delay 0x46, not 8 */
-	b43_nphy_set_rf_sequence(dev, 1, tx2rx_events, tx2rx_delays,
-				 ARRAY_SIZE(tx2rx_events));
+	b43_nphy_tx2rx_sequence_long(dev);
 }
 
 /* Radio 2057 rev 14 with an external PA at 2.4 GHz (BCM43217 on the ASUS
@@ -2770,6 +2776,7 @@ static void b43_nphy_gain_ctl_workarounds_2057_rev9_2g(struct b43_wldev *dev)
 	b43_phy_write(dev, B43_NPHY_BPHY_CTL1, 0);
 	b43_phy_write(dev, B43_NPHY_CRSHIGHPOWTHRESHOLD1U, 0xcf80);
 	b43_phy_write(dev, B43_NPHY_CRSHIGHPOWTHRESHOLD1L, 0xcf80);
+	b43_nphy_tx2rx_sequence_long(dev);
 }
 
 /*
@@ -2816,6 +2823,7 @@ static void b43_nphy_gain_ctl_workarounds_2057_rev9_5g(struct b43_wldev *dev)
 	b43_phy_write(dev, B43_NPHY_BPHY_CTL1, 0);
 	b43_phy_write(dev, B43_NPHY_CRSHIGHPOWTHRESHOLD1U, 0xa580);
 	b43_phy_write(dev, B43_NPHY_CRSHIGHPOWTHRESHOLD1L, 0xa580);
+	b43_nphy_tx2rx_sequence_long(dev);
 }
 
 static void b43_nphy_gain_ctl_workarounds_rev7(struct b43_wldev *dev)
