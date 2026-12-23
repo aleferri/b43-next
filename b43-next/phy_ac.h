@@ -688,6 +688,7 @@ bool b43_phy_ac_require_failed(struct b43_wldev *dev, u16 want, u16 forbid,
 			   B43_PHY_AC_STATE_HELD_FORBID | (forbid))
 
 extern const struct b43_phy_operations b43_phyops_ac;
+extern const struct b43_phy_operations b43_phyops_ac_rev18;
 
 /* The entries of the calibration statistics, see b43_phy_ac_cal_entries[] */
 enum {

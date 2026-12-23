@@ -3,8 +3,8 @@
 #define B43_PHY_AC_COMMON_H_
 
 /*
- * What phy_ac.c shares with the file of one PHY revision. The definitions have
- * the comments.
+ * What phy_ac.c shares with the file of one PHY revision (phy_ac_rev18.c). The
+ * definitions have the comments.
  */
 
 #include "phy_ac.h"
@@ -125,6 +125,13 @@ void b43_phy_ac_wd_stats_poll_opt(struct b43_wldev *dev,
 void b43_phy_ac_radar_thresh(struct b43_wldev *dev);
 void b43_phy_ac_down(struct b43_wldev *dev);
 u16 b43_phy_ac_seccrs_mask(u16 chanspec);
+int b43_phy_ac_op_allocate(struct b43_wldev *dev);
 void b43_phy_ac_op_prepare_structs(struct b43_wldev *dev);
+
+/* phy_ac_rev18.c */
+int b43_phy_ac_rev18_op_allocate(struct b43_wldev *dev);
+void b43_phy_ac_rev18_op_prepare_structs(struct b43_wldev *dev);
+void b43_phy_ac_rev18_op_software_rfkill(struct b43_wldev *dev, bool blocked);
+void b43_phy_ac_rev18_op_switch_analog(struct b43_wldev *dev, bool on);
 
 #endif /* B43_PHY_AC_COMMON_H_ */

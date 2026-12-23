@@ -101,7 +101,7 @@ static bool b43_phy_ac_rev_supported(struct b43_wldev *dev)
 	return dev->phy.rev <= 1;
 }
 
-static int b43_phy_ac_op_allocate(struct b43_wldev *dev)
+int b43_phy_ac_op_allocate(struct b43_wldev *dev)
 {
 	struct b43_phy_ac *phy_ac;
 
@@ -680,7 +680,7 @@ void b43_radio_2069_rccal(struct b43_wldev *dev)
 
 	u16 chipnum = dev->dev->chip_id;
 
-	if (chipnum != 0x4352 && chipnum != 0x4360) {
+	if (chipnum != 0x4352 && chipnum != 0x4360 && chipnum != 0xaa52) {
 		b43warn(dev->wl, "radio 2069: rccal skipped, chipnum 0x%04x not supported\n",
 		       chipnum);
 		return;
@@ -11127,6 +11127,23 @@ const struct b43_phy_operations b43_phyops_ac = {
 	.pwork_60sec		= b43_phy_ac_op_pwork_60sec,
 	.channel_calibrate	= b43_phy_ac_op_channel_calibrate,
 	.noise_sample_done	= b43_phy_ac_noise_sample_done,
+	.beacon_rate_set	= b43_phy_ac_op_beacon_rate_set,
+	B43_CAL_OPS(b43_phy_ac_cal_entries)
+};
+
+/* PHY revision 18, phy_ac_rev18.c */
+const struct b43_phy_operations b43_phyops_ac_rev18 = {
+	.allocate		= b43_phy_ac_rev18_op_allocate,
+	.free			= b43_phy_ac_op_free,
+	.prepare_structs	= b43_phy_ac_rev18_op_prepare_structs,
+	.phy_read		= b43_phy_ac_op_read,
+	.phy_write		= b43_phy_ac_op_write,
+	.phy_maskset		= b43_phy_ac_op_maskset,
+	.radio_read		= b43_phy_ac_op_radio_read,
+	.radio_write		= b43_phy_ac_op_radio_write,
+	.software_rfkill	= b43_phy_ac_rev18_op_software_rfkill,
+	.switch_analog		= b43_phy_ac_rev18_op_switch_analog,
+	.get_default_chan	= b43_phy_ac_op_get_default_chan,
 	.beacon_rate_set	= b43_phy_ac_op_beacon_rate_set,
 	B43_CAL_OPS(b43_phy_ac_cal_entries)
 };
