@@ -2692,6 +2692,29 @@ static void b43_ac_dump_tx_state(struct b43_wldev *dev, const char *why)
 	}
 }
 
+/*
+ * Where the microcode is: three samples of psmdebug and the PC registers, on
+ * the PHYs whose PSM watchdog b43 handles.
+ */
+static void b43_psm_state_print(struct b43_wldev *dev)
+{
+	u16 dbg[3];
+	unsigned int i;
+
+	if (dev->phy.type != B43_PHYTYPE_AC && !dev->phy.nphy_ht)
+		return;
+
+	for (i = 0; i < ARRAY_SIZE(dbg); i++)
+		dbg[i] = b43_read32(dev, B43_MMIO_PSM_DEBUG) & 0xFFFF;
+	b43err(dev->wl, "Microcode state: psmdebug %04x %04x %04x, "
+	       "0x4d0 %04x, 0x4d4 %04x, MACCTL %08x, IRQ reason %08x\n",
+	       dbg[0], dbg[1], dbg[2],
+	       b43_read16(dev, B43_MMIO_PSM_PC_REG1),
+	       b43_read16(dev, B43_MMIO_PSM_PC_REG3),
+	       b43_read32(dev, B43_MMIO_MACCTL),
+	       b43_read32(dev, B43_MMIO_GEN_IRQ_REASON));
+}
+
 static void b43_ac_report_phy_txerr(struct b43_wldev *dev)
 {
 	u16 base = dev->fw.layout.shm ? dev->fw.layout.shm->txerr : 0;
@@ -2797,12 +2820,7 @@ static void b43_do_interrupt_thread(struct b43_wldev *dev)
 		if (unlikely(reason & B43_IRQ_TIMER0)) {
 			b43err_restart(dev->wl,
 				       "PSM microcode watchdog fired\n");
-			b43err(dev->wl, "Microcode error: psmdebug %04x %04x %04x, 0x4d0 %04x, 0x4d4 %04x\n",
-			       b43_read32(dev, B43_MMIO_PSM_DEBUG) & 0xFFFF,
-			       b43_read32(dev, B43_MMIO_PSM_DEBUG) & 0xFFFF,
-			       b43_read32(dev, B43_MMIO_PSM_DEBUG) & 0xFFFF,
-			       b43_read16(dev, B43_MMIO_PSM_PC_REG1),
-			       b43_read16(dev, B43_MMIO_PSM_PC_REG3));
+			b43_psm_state_print(dev);
 			b43_controller_restart(dev, "PSM watchdog");
 			return;
 		}
@@ -3266,6 +3284,7 @@ static bool b43_mac_request_suspend(struct b43_wldev *dev)
 				      50, 100 * USEC_PER_MSEC, false, dev,
 				      B43_MMIO_GEN_IRQ_REASON)) {
 			b43err(dev->wl, "MAC suspend failed\n");
+			b43_psm_state_print(dev);
 			return false;
 		}
 	}
