@@ -26,8 +26,6 @@ are from `cold-2g6-20`.
 - `ssid` and `bss-up`, what wl does when the BSS starts: b43 runs none of
   it on the N-PHY, and the gate does not score them.
 - 40 MHz: the gate runs at 20 MHz only.
-- The radio registers: b43 reaches the radio through 0x3f6/0x3fa; wl, on
-  core rev 30, through 0x3d8/0x3da (`B43_MMIO_RADIO24_*`).
 
 ## The BCM43228 at 5 GHz
 
