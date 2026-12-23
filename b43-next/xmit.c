@@ -38,6 +38,7 @@
  */
 
 #include "xmit.h"
+#include "main.h"
 #include "rates.h"
 #include "phy_common.h"
 #include "phy_ac.h"
@@ -1026,17 +1027,15 @@ static void b43_txhdr_ac_block(const struct b43_phy_ac *ac,
  * The aggregation fields of an MPDU of a block ack session, as the agcombo's
  * 7.14.43 fills them for a one-stream VHT phone at every width
  * (router-data/vd625-agcombo/rxtx-1s-ht20-40-80.zip: 0x20 0x20 0x1526 0x3f
- * 0x14): 32 MPDUs at most at the primary rate and at the fallback; the
+ * 0x14): the most MPDUs at the primary rate and at the fallback; the
  * longest A-MPDU, 0x152 times 16 us, above the MPDU density in d11.h's
- * "minimum duration index", 6 (8 us); the session's window of 64 less one;
- * and the phone's longest A-MPDU, 2^(13 + 7) bytes, as the exponent. The
- * aggregation queue manager takes no minimum MPDU length
- * (b43_aqm_init_rev42()), so the density is the descriptor's. Whether 6 is
- * the phone's own or the stock driver's floor is not in the capture: the
- * station's, raised to 6, gives the spacing it asks for and the stock
- * one, at the cost of padding behind MPDUs shorter than 8 us. The window
- * is the session's (b43_ampdu_action()); without one the MPDU goes out
- * alone.
+ * "minimum duration index"; the session's window of 64 less one; and the
+ * phone's longest A-MPDU, 2^(13 + 7) bytes, as the exponent. The microcode
+ * writes the queue manager's limits from them before each A-MPDU (0x15F5 on
+ * 928, 0x1428 on 832): AQMAggParams takes up to 64 MPDUs, AQMMinMpduLen is
+ * the density at the frame's rate, and a VHT A-MPDU is not held to the
+ * 65535 bytes of b43_aqm_init_rev42(). The window is the session's
+ * (b43_ampdu_action()); without one the MPDU goes out alone.
  */
 static unsigned int b43_sta_ampdu_exp(const struct ieee80211_sta *sta)
 {
@@ -1046,6 +1045,18 @@ static unsigned int b43_sta_ampdu_exp(const struct ieee80211_sta *sta)
 		return sta->deflink.ht_cap.ampdu_factor;
 	return u32_get_bits(vht->cap,
 			    IEEE80211_VHT_CAP_MAX_A_MPDU_LENGTH_EXPONENT_MASK);
+}
+
+/*
+ * The most MPDUs of an A-MPDU: the capture's 32 for one stream, all that the
+ * microcode's AQMAggParams takes for more. AmpduDur bounds the A-MPDU's
+ * length at the lower rates.
+ */
+static unsigned int b43_txhdr_ac_mpdu_max(const struct b43_wldev *dev,
+					  const struct ieee80211_sta *sta)
+{
+	return min_t(unsigned int, sta->deflink.rx_nss,
+		     hweight8(dev->txchain)) > 1 ? 64 : 32;
 }
 
 /*
@@ -1096,12 +1107,13 @@ static void b43_txhdr_ac_txbf(struct b43_wldev *dev,
 	}
 }
 
-static bool b43_txhdr_ac_ampdu(struct b43_txhdr_ac *txhdr,
+static bool b43_txhdr_ac_ampdu(struct b43_wldev *dev,
+			       struct b43_txhdr_ac *txhdr,
 			       const struct ieee80211_tx_info *info,
 			       struct ieee80211_hdr *hdr)
 {
 	struct ieee80211_sta *sta;
-	unsigned int win = 0, exp = 0, density = 0;
+	unsigned int win = 0, exp = 0, density = 0, mpdus = 0;
 
 	if (!info->control.vif || !ieee80211_is_data_qos(hdr->frame_control))
 		return false;
@@ -1114,20 +1126,39 @@ static bool b43_txhdr_ac_ampdu(struct b43_txhdr_ac *txhdr,
 		win = READ_ONCE(bsta->ampdu_win[ieee80211_get_tid(hdr)]);
 		exp = b43_sta_ampdu_exp(sta);
 		density = sta->deflink.ht_cap.ampdu_density;
+		mpdus = b43_txhdr_ac_mpdu_max(dev, sta);
 	}
 	rcu_read_unlock();
 	if (!win)
 		return false;
 
-	txhdr->mpdu_max = min(win, 32U);
+	txhdr->mpdu_max = min(win, mpdus);
 	txhdr->mpdu_max_fb = txhdr->mpdu_max;
-	density = max_t(unsigned int, density, IEEE80211_HT_MPDU_DENSITY_8);
+	density = max_t(unsigned int, density, b43_ac_ampdu_density(dev));
 	txhdr->ampdu_dur = cpu_to_le16(FIELD_PREP(B43_TXH_AC_AMPDU_MAX_DUR,
 						  0x152) |
 				       (density & B43_TXH_AC_AMPDU_DENSITY));
 	txhdr->ba_win = win - 1;
 	txhdr->max_agg_len = IEEE80211_HT_MAX_AMPDU_FACTOR + exp;
 	return true;
+}
+
+/*
+ * Whether a frame asks for a burst: the microcode then contends for the
+ * first PPDU alone and starts the next ones a SIFS after the response to the
+ * one before (TXE0_CTL 0x4001 in place of 0x481d), up to MAXBFRAMES of them
+ * within MBURST_TXOP us. The agcombo's data frames have the bit (MAC TX
+ * control 0x45c0). An access category with a TXOP limit bursts by that.
+ */
+static bool b43_tx_frameburst(struct b43_wldev *dev, struct sk_buff *skb)
+{
+	const struct ieee80211_hdr *hdr = (const struct ieee80211_hdr *)skb->data;
+	unsigned int queue = skb_get_queue_mapping(skb);
+
+	return b43_modparam_frameburst &&
+	       ieee80211_is_data_present(hdr->frame_control) &&
+	       queue < ARRAY_SIZE(dev->wl->qos_params) &&
+	       !dev->wl->qos_params[queue].p.txop;
 }
 
 /*
@@ -1209,12 +1240,14 @@ static int b43_generate_txhdr_ac(struct b43_wldev *dev, u8 *_txhdr,
 		mac_hi |= B43_TXH_AC_MAC_FIX_RATE;
 	/* IEEE80211_TX_CTL_AMPDU stays only on an MPDU sent as one. */
 	if ((info->flags & IEEE80211_TX_CTL_AMPDU) &&
-	    b43_txhdr_ac_ampdu(txhdr, info, (struct ieee80211_hdr *)skb->data))
+	    b43_txhdr_ac_ampdu(dev, txhdr, info, (struct ieee80211_hdr *)skb->data))
 		mac_lo |= B43_TXH_AC_MAC_AMPDU;
 	else
 		info->flags &= ~IEEE80211_TX_CTL_AMPDU;
 	if (t[0].enc == B43_TX_VHT && !(mac_lo & B43_TXH_AC_MAC_AMPDU))
 		mac_hi |= B43_TXH_AC_MAC_SVHT;
+	if (c->ack && b43_tx_frameburst(dev, skb))
+		mac_lo |= B43_TXH_AC_MAC_MBURST;
 
 	txhdr->mac_ctl_lo = cpu_to_le16(mac_lo);
 	txhdr->mac_ctl_hi = cpu_to_le16(mac_hi);

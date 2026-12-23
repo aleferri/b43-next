@@ -1236,10 +1236,10 @@ ucode revision.
 - **RX under traffic.** With 128 slots no `RX descriptor underrun` while
   stations send single frames (the 2026-10-11 log); with A-MPDUs from the
   phone they underrun, so the 816-02 sets 192 over the 32 of OpenWrt's
-  813; `b43-next/` keeps upstream's 256. The
+  813; `b43-next/` takes 416 (`B43_RXRING_SLOTS` by `B43_DMA_AC_FACTOR`). The
   6.30 driver keeps its receive index 256 descriptors ahead of the engine,
   7.14 500. On the AC a slot holds a 3895-byte MPDU and its header, about
-  1 MiB for 256.
+  1.6 MiB for 416.
 - **Values of the bring-up logs against `cold01-ch36-bw20.txt`**, printed
   since by a `B43_DEBUG` build only. Same as the
   board's own driver: radio `0x040b` reads `0x0169` after power-on, `0x0140`

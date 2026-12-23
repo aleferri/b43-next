@@ -8,8 +8,11 @@
 
 #include "b43.h"
 #include "xmit.h"
+#include "main.h"
 
 extern struct ieee80211_sta *txhdr_sta;
+
+int b43_modparam_frameburst;
 
 u32 cfg80211_calculate_bitrate(struct rate_info *ri)
 {

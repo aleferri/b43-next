@@ -127,6 +127,10 @@ static int modparam_hwtkip;
 module_param_named(hwtkip, modparam_hwtkip, int, 0444);
 MODULE_PARM_DESC(hwtkip, "Enable hardware tkip.");
 
+int b43_modparam_frameburst;
+module_param_named(frameburst, b43_modparam_frameburst, int, 0444);
+MODULE_PARM_DESC(frameburst, "Frame bursting on the AC cores (default off)");
+
 static int modparam_qos = 1;
 module_param_named(qos, modparam_qos, int, 0444);
 MODULE_PARM_DESC(qos, "Enable QOS support (default on)");
@@ -8056,8 +8060,8 @@ static const struct ieee80211_iface_combination b43_if_comb_dfs = {
  * 7.14.43, ch36/80): HT 20/40 with the short guard interval on both, SM
  * power save disabled; VHT at 80 MHz with the short guard interval; MCS 0-7
  * and 0-9 on every receive chain; A-MPDUs of up to 64 KiB in HT and 1 MiB
- * in VHT (exponent 7), MPDUs 8 us apart (A-MPDU parameters 0x1b, VHT
- * capabilities 0x0f8259b2). Left out, because b43 does not do them:
+ * in VHT (exponent 7, VHT capabilities 0x0f8259b2), the MPDUs as far apart
+ * as b43_ac_ampdu_density(). Left out, because b43 does not do them:
  *
  *  - transmitting on more streams than the board has TX chains: HT MCS
  *    and VHT MCS 0-9 go out on up to the txchain's, in the layout of the
@@ -8096,7 +8100,7 @@ static void b43_ac_set_ht_vht_cap(struct b43_wldev *dev,
 		  IEEE80211_HT_CAP_SGI_40 |
 		  FIELD_PREP(IEEE80211_HT_CAP_SM_PS, WLAN_HT_CAP_SM_PS_DISABLED);
 	ht->ampdu_factor = IEEE80211_HT_MAX_AMPDU_64K;
-	ht->ampdu_density = IEEE80211_HT_MPDU_DENSITY_8;
+	ht->ampdu_density = b43_ac_ampdu_density(dev);
 	for (i = 0; i < nss; i++)
 		ht->mcs.rx_mask[i] = 0xff;
 	ht->mcs.tx_params = IEEE80211_HT_MCS_TX_DEFINED;

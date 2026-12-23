@@ -6,6 +6,7 @@
  */
 #include "b43.h"
 #include "xmit.h"
+#include "main.h"
 #include "phy_ac.h"
 #include "phy_ht.h"
 
@@ -213,6 +214,7 @@ static void setup(const struct dev_spec *d)
 				   BIT(0) | BIT(2) | BIT(4);
 	memset(&sta, 0, sizeof(sta));
 	sta.sta.deflink.ht_cap = *ht;
+	sta.sta.deflink.rx_nss = hweight8(d->rxchain);
 	sta.sta.deflink.ht_cap.ampdu_density = 5;
 	sta.sta.deflink.ht_cap.ampdu_factor = 3;
 	sta.sta.deflink.vht_cap.vht_supported = d->vht;
@@ -490,6 +492,54 @@ static void vht(void)
 				}
 }
 
+/* The MPDUs of an A-MPDU by streams, and frame bursting. */
+static void vht_ampdu(void)
+{
+	struct dev_spec d = {
+		"ac-3tx", B43_PHYTYPE_AC, false, &b43_ac_hdr_784,
+		NL80211_BAND_5GHZ, 5180, 5210, NL80211_CHAN_WIDTH_80,
+		7, 7, true, true,
+	};
+	static const u8 chains[] = { 1, 3, 7 };
+	unsigned int i;
+	char name[48];
+
+	busdev.core_rev = 42;
+	for (i = 0; i < ARRAY_SIZE(chains); i++) {
+		struct tx_case c = {
+			.name = name,
+			.r = { { i << 4 | 8, VHT | W80 | SGI },
+			       { i << 4 | 7, VHT | W80 | SGI } },
+			.info_flags = IEEE80211_TX_CTL_AMPDU,
+			.ampdu_win = 64,
+		};
+
+		d.rxchain = d.txchain = chains[i];
+		setup(&d);
+		snprintf(name, sizeof(name), "ampdu %uss", i + 1);
+		run(&c);
+		c.ampdu_win = 16;
+		snprintf(name, sizeof(name), "ampdu %uss window 16", i + 1);
+		run(&c);
+	}
+	busdev.core_rev = 40;
+	run(&(struct tx_case){ .name = "ampdu 3ss corerev 40",
+		.r = { { 0x28, VHT | W80 | SGI } },
+		.info_flags = IEEE80211_TX_CTL_AMPDU, .ampdu_win = 64 });
+	busdev.core_rev = 42;
+	b43_modparam_frameburst = 1;
+	wl.qos_params[1].p.txop = 0;
+	run(&(struct tx_case){ .name = "ampdu 3ss frameburst",
+		.r = { { 0x28, VHT | W80 | SGI } },
+		.info_flags = IEEE80211_TX_CTL_AMPDU, .ampdu_win = 64 });
+	wl.qos_params[1].p.txop = 62;
+	run(&(struct tx_case){ .name = "ampdu 3ss frameburst with a TXOP",
+		.r = { { 0x28, VHT | W80 | SGI } },
+		.info_flags = IEEE80211_TX_CTL_AMPDU, .ampdu_win = 64 });
+	b43_modparam_frameburst = 0;
+	busdev.core_rev = 0;
+}
+
 /* Keep the three-chain board out of the unrelated rate sweeps. */
 static void vht_rate_limits(void)
 {
@@ -655,5 +705,6 @@ void txhdr_run(void)
 		rates_ok();
 	}
 	vht_rate_limits();
+	vht_ampdu();
 	rx_rates();
 }

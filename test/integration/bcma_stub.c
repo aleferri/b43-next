@@ -694,7 +694,8 @@ static u32 note_read(struct bcmn_device *core, u16 off, int width)
 			v &= ~B43_DMA64_RXSTAT;
 		if (b43_trace_vendor_rx_ringlo(&vendor_lo) &&
 		    ((v - vendor_lo) & B43_DMA64_RXSTATDPTR) <
-		    B43_RXRING_SLOTS * sizeof(struct b43_dmadesc64))
+		    B43_RXRING_SLOTS * (id_core_rev >= 40 ? B43_DMA_AC_FACTOR : 1) *
+		    sizeof(struct b43_dmadesc64))
 			v = (v & ~B43_DMA64_RXSTATDPTR) |
 			    ((rx_ringlo + (v - vendor_lo)) &
 			     B43_DMA64_RXSTATDPTR);

@@ -244,6 +244,7 @@ struct b43_txhdr_ac {
 #define B43_TXH_AC_MAC_AMPDU		0x0040	/* Aggregatable */
 #define B43_TXH_AC_MAC_IACK		0x0080	/* Expect an immediate ACK */
 #define B43_TXH_AC_MAC_LFRM		0x0100	/* Long frame retry limit */
+#define B43_TXH_AC_MAC_MBURST		0x0400	/* SIFS after the last response */
 #define B43_TXH_AC_MAC_ASEQ		0x0800	/* ucode assigns the sequence number */
 #define B43_TXH_AC_MAC_STMSDU		0x4000	/* First MSDU */
 /* MAC TX control, high */
@@ -283,6 +284,15 @@ bool b43_tx_rates_ok(struct b43_wldev *dev,
 		     const struct ieee80211_tx_info *info);
 bool b43_txstatus_mpdu_acked(const struct b43_txstatus *status,
 			     const struct sk_buff *skb);
+/* The least time between the MPDUs of an A-MPDU on the AC cores, sent and
+ * received. On corerev 42 the beacon of the R7000's 7.14.164 asks for 4 us
+ * (A-MPDU parameters 0x17), that of the agcombo's 7.14.43 for 8 (0x1b). */
+static inline u8 b43_ac_ampdu_density(const struct b43_wldev *dev)
+{
+	return dev->dev->core_rev >= 42 ? IEEE80211_HT_MPDU_DENSITY_4 :
+					  IEEE80211_HT_MPDU_DENSITY_8;
+}
+
 /* A-MPDU membership of one generated TX header. */
 struct b43_txhdr_ampdu {
 	bool first;

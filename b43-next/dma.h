@@ -170,8 +170,12 @@ struct b43_dmadesc_generic {
 #define B43_DMA0_RX_AC_FO		40
 
 /* DMA engine tuning knobs */
-#define B43_TXRING_SLOTS		256
-#define B43_RXRING_SLOTS		256
+/* A TX ring holds an A-MPDU on the air and the next one, three slots an MPDU
+ * with an A-MSDU of two, and TX_SLOTS_MAX free, or it stops: 201 slots with
+ * the 32 MPDUs b43 aggregates itself, 393 with the AC cores' 64. */
+#define B43_TXRING_SLOTS		208
+#define B43_RXRING_SLOTS		208
+#define B43_DMA_AC_FACTOR		2
 #define B43_DMA0_RX_FW598_BUFSIZE	(B43_DMA0_RX_FW598_FO + IEEE80211_MAX_FRAME_LEN)
 #define B43_DMA0_RX_FW351_BUFSIZE	(B43_DMA0_RX_FW351_FO + IEEE80211_MAX_FRAME_LEN)
 /* The shortest frame b43_rx() takes: its PLCP header, then frame control,

@@ -1181,6 +1181,11 @@ struct b43_dmaring *b43_setup_dmaring(struct b43_wldev *dev,
 		nr_slots = B43_TXRING_SLOTS;
 	else
 		nr_slots = B43_RXRING_SLOTS;
+	if (b43_is_ac_core(dev) && type == B43_DMA_64BIT) {
+		BUILD_BUG_ON(max(B43_TXRING_SLOTS, B43_RXRING_SLOTS) * B43_DMA_AC_FACTOR *
+			     sizeof(struct b43_dmadesc64) > B43_DMA64_RINGMEMSIZE);
+		nr_slots *= B43_DMA_AC_FACTOR;
+	}
 
 	ring = kzalloc_flex(*ring, meta, nr_slots);
 	if (!ring)
