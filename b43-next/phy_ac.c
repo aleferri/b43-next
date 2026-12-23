@@ -1399,6 +1399,29 @@ static u8 b43_phy_ac_locale_at(const struct b43_phy_ac_locales *set,
 	return b43_ppr_locale_limit(l->rows, l->n, chan);
 }
 
+/*
+ * The channel a 40 or 80 MHz locale row is looked up by: the lowest 20 MHz
+ * channel of the block of the row's width that holds the primary, the
+ * channel the rows are keyed on. Broadcom's driver 7.14.164.18 (issue #90)
+ * gives 40/80 the targets of 36/80, and 44/80 and 48/80 differ only by the
+ * country's per-primary limit. 20 MHz rows, and a row wider than the
+ * operating width, keep the primary.
+ */
+static u16 b43_phy_ac_locale_chan(const struct b43_phy_ac *ac,
+				  enum nl80211_chan_width width)
+{
+	unsigned int span = 1 << b43_ppr_bw(ac->cal_width);
+	unsigned int row = 1 << b43_ppr_bw(width);
+	unsigned int low, idx;
+
+	if (ac->cal_channel <= 14 || row == 1 || row > span)
+		return ac->cal_channel;
+	/* cal_freq is the centre of the operating channel. */
+	low = ac->cal_freq - 10 * (span - 1);
+	idx = (5000 + 5 * ac->cal_channel - low) / 20;
+	return (low + 20 * (idx - idx % row) - 5000) / 5;
+}
+
 static const struct b43_phy_ac_locales b43_phy_ac_local_max_bw[] = {
 	[B43_PPR_BW_20] = B43_PHY_AC_LOCALES(b43_phy_ac_local_max_20),
 	[B43_PPR_BW_40] = B43_PHY_AC_LOCALES(b43_phy_ac_local_max_40),
@@ -1409,7 +1432,7 @@ static u16 b43_phy_ac_local_max(struct b43_phy_ac *ac,
 				enum nl80211_chan_width width)
 {
 	return b43_phy_ac_locale_at(b43_phy_ac_local_max_bw, width,
-				    ac->cal_channel);
+				    b43_phy_ac_locale_chan(ac, width));
 }
 
 enum b43_phy_ac_chain_site {
@@ -1593,7 +1616,8 @@ static u16 b43_phy_ac_rate_po(const struct b43_phy_ac *ac, u8 dist, u16 cap)
 
 /*
  * The legacy limit for one chain, in quarter-dBm before the margin, per
- * primary channel and width. The legacy rates go out on the chains of
+ * channel and width (a 40 or 80 MHz row by the lowest 20 MHz channel of its
+ * block, b43_phy_ac_locale_chan()). The legacy rates go out on the chains of
  * 0x05d6, and their limit is this one less the CDD offset of that many
  * chains (3 and 5 dB on two and three). The same table serves both chips:
  * the tg789vac (4360, 7.14.89), the agcombo (4360, 7.14.43) and the d6220
@@ -1651,7 +1675,7 @@ static u16 b43_phy_ac_legacy_cap(struct b43_wldev *dev,
 	b43_phy_ac_chain_pair(dev, site, pair_width, pair);
 	chains = min_t(unsigned int, hweight8((u8)pair[0]), 3);
 	limit = b43_phy_ac_locale_at(b43_phy_ac_legacy_bw, width,
-				     ac->cal_channel);
+				     b43_phy_ac_locale_chan(ac, width));
 	return limit ? limit - off_cdd[chains] : 0;
 }
 
@@ -2259,11 +2283,12 @@ static void b43_phy_ac_idle_tssi_meas(struct b43_wldev *dev)
 
 /*
  * The stock driver's own locale, in quarter-dBm before the margin, per
- * primary channel and width. These are conducted limits: the d6220 (5.5 dB
- * antenna gain), the agcombo (5.5) and the tg789vac (4.25), with different
- * maxp5ga and mcsbw*po, write the same target wherever one of these binds,
- * and their own SROM value elsewhere. brcmsmac has the same kind of table
- * (locale_5g_* in channel.c); this one is measured, from PHY.MOD 0x0646
+ * channel and width (a 40 or 80 MHz row by the lowest 20 MHz channel of its
+ * block, b43_phy_ac_locale_chan()). These are conducted limits: the d6220
+ * (5.5 dB antenna gain), the agcombo (5.5) and the tg789vac (4.25), with
+ * different maxp5ga and mcsbw*po, write the same target wherever one of these
+ * binds, and their own SROM value elsewhere. brcmsmac has the same kind of
+ * table (locale_5g_* in channel.c); this one is measured, from PHY.MOD 0x0646
  * mask=0x00ff in every cold segment of the d6220 and the tg789vac-v2. It is
  * combined with cfg80211's limit in b43_phy_ac_reg_ceiling().
  *
@@ -2310,7 +2335,7 @@ static const struct b43_ppr_locale b43_phy_ac_locale_20in[] = {
 static u16 b43_phy_ac_locale_ceiling(struct b43_phy_ac *ac)
 {
 	return b43_phy_ac_locale_at(b43_phy_ac_locale_bw, ac->cal_width,
-				    ac->cal_channel);
+				    b43_phy_ac_locale_chan(ac, ac->cal_width));
 }
 
 static u16 b43_phy_ac_locale_20in_ceiling(struct b43_phy_ac *ac)
