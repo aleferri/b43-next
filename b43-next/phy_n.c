@@ -3441,8 +3441,12 @@ static void b43_nphy_workarounds_rev7plus(struct b43_wldev *dev)
 			u16 freq = phy->chandef->chan->center_freq;
 			if ((freq >= 5180 && freq <= 5230) ||
 			    (freq >= 5745 && freq <= 5805)) {
-				b43_radio_write(dev, 0x7D, 0xFF);
-				b43_radio_write(dev, 0xFE, 0xFF);
+				b43_radio_write(dev,
+						R2057_IPA5G_BIAS_FILTER_CORE0,
+						0xFF);
+				b43_radio_write(dev,
+						R2057_IPA5G_BIAS_FILTER_CORE1,
+						0xFF);
 			}
 		}
 	} else {
