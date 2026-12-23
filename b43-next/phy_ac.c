@@ -11136,6 +11136,7 @@ const struct b43_phy_operations b43_phyops_ac_rev18 = {
 	.allocate		= b43_phy_ac_rev18_op_allocate,
 	.free			= b43_phy_ac_op_free,
 	.prepare_structs	= b43_phy_ac_rev18_op_prepare_structs,
+	.init			= b43_phy_ac_rev18_op_init,
 	.phy_read		= b43_phy_ac_op_read,
 	.phy_write		= b43_phy_ac_op_write,
 	.phy_maskset		= b43_phy_ac_op_maskset,

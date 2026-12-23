@@ -113,6 +113,227 @@ static void b43_radio_2069_rev18_afe_lpf_stage(struct b43_wldev *dev, u16 afe_72
 }
 
 /*
+ * Power-detector setup on rev 18. The block is at 0x05a0-0x05c9. macOS never
+ * writes the rev 1 block at 0x0550-0x0559, on any channel.
+ *
+ * The bits of 0x05a0, 0x05a1, 0x05ab, 0x05ae and 0x05c1 are those that change
+ * on the first call of a start. macOS also writes back 0x05ac, 0x05ad, 0x05ca
+ * and, on the second call, 0x03a9 with no change.
+ * [capture-ref: bcm43602-rev1/macbook-pro-2015 vfio-sta-2g6-20;
+ *   318332-318377, 318850-318906]
+ */
+static void b43_phy_ac_rev18_set_pdet(struct b43_wldev *dev, bool full)
+{
+	b43_phy_set(dev, 0x05a0, 0xfffd);
+	b43_phy_maskset(dev, 0x05a1, (u16)~0x000f, 0x0005);
+	b43_phy_maskset(dev, 0x05a1, (u16)~0x00f0, 0x0050);
+	b43_phy_write(dev, 0x05a2, 0x0000);
+	b43_phy_write(dev, 0x05a3, 0x0000);
+	b43_phy_write(dev, 0x05a4, 0x0bb8);
+	b43_phy_write(dev, 0x05a5, 0x0bb8);
+	b43_phy_write(dev, 0x05a6, 0x03e8);
+	b43_phy_write(dev, 0x05a7, 0x03e8);
+	b43_phy_write(dev, 0x05c6, 0x0bb8);
+	b43_phy_write(dev, 0x05c7, 0x0bb8);
+	b43_phy_write(dev, 0x05c8, 0x03e8);
+	b43_phy_write(dev, 0x05c9, 0x03e8);
+	b43_phy_write(dev, 0x05a8, 0xe848);
+	b43_phy_write(dev, 0x05a9, 0x0001);
+	b43_phy_set(dev, 0x05c1, 0x0004);
+	b43_phy_set(dev, 0x05ab, 0x4000);
+	b43_phy_set(dev, 0x05ab, 0x0200);
+	b43_phy_set(dev, 0x05ab, 0x0004);
+	b43_phy_set(dev, 0x05ae, 0x001e);
+	if (!full)
+		return;
+	b43_phy_write(dev, 0x01ce, 0x0203);
+	b43_phy_write(dev, 0x01f7, 0x1028);
+	b43_phy_write(dev, 0x02f7, 0x204d);
+	b43_phy_write(dev, 0x02f3, 0x204d);
+	b43_phy_write(dev, 0x02e0, 0x07aa);
+	b43_phy_write(dev, 0x019f, 0x0060);
+	b43_phy_write(dev, 0x0358, 0xc07f);
+	b43_phy_write(dev, 0x0359, 0x0064);
+	b43_phy_write(dev, 0x035a, 0x0064);
+}
+
+/*
+ * As b43_phy_ac_pre_init_frontend(), without the per-core part:
+ * b43_phy_ac_rev18_afe_stage() has done it. The registers written after the
+ * power detector are not known, so they have the values of the capture. The
+ * later calls of the power detector do not have them.
+ * [capture-ref: bcm43602-rev1/macbook-pro-2015 vfio-sta-2g6-20]
+ */
+static void b43_phy_ac_rev18_pre_init_frontend(struct b43_wldev *dev)
+{
+	B43_AC_FN();
+	b43_phy_ac_rev18_set_pdet(dev, false);
+
+	b43_phy_write(dev, 0x0c10, 0x1041);
+	b43_phy_write(dev, 0x0141, 0x0a00);
+	b43_phy_write(dev, 0x0c11, 0x2fff);
+	b43_phy_write(dev, 0x17d3, 0x0009);
+	b43_phy_write(dev, 0x16d5, 0x0006);
+	b43_phy_write(dev, 0x1c11, 0x2fff);
+	b43_phy_write(dev, 0x015e, 0x3840);
+	b43_phy_write(dev, 0x17dc, 0x0021);
+	b43_phy_write(dev, 0x17d0, 0xffff);
+	b43_phy_write(dev, 0x17d2, 0x001f);
+	b43_phy_write(dev, 0x17d1, 0xffff);
+	b43_phy_write(dev, 0x17d5, 0x0038);
+	b43_phy_write(dev, 0x17d4, 0x0024);
+	b43_phy_write(dev, 0x17dc, 0x0031);
+	b43_phy_write(dev, 0x17d2, 0x0009);
+
+	b43_phy_maskset(dev, 0x01b0, (u16)~0x8000, 0x8000);
+
+	/* The stock driver reads PHY 0x0000 here, before the PMU regctl. */
+	b43_phy_read_log(dev, 0x0000);
+}
+
+/*
+ * The TX power index of each core, 0x14. After each write macOS forces the
+ * clock and pulses bit 12 of 0x0070 with bit 15 clear and bit 14 set. Rev 1
+ * writes the index alone. What the pulse does is not known.
+ * [capture-ref: bcm43602-rev1/macbook-pro-2015 vfio-sta-2g6-20]
+ */
+static void b43_phy_ac_rev18_txpwr_index(struct b43_wldev *dev)
+{
+	B43_AC_FN();
+	struct b43_phy_ac *ac = dev->phy.ac;
+	unsigned int c;
+	u16 saved;
+
+	for_each_set_bit(c, &ac->coremask, ac->num_cores) {
+		saved = b43_phy_read_log(dev, 0x0070);
+		b43_phy_maskset(dev, 0x0644 + c * 0x200, (u16)~0x007f, 0x0014);
+		b43_phy_force_clock(dev, true);
+		b43_phy_maskset(dev, 0x0070, (u16)~0x8000, 0x0000);
+		b43_phy_maskset(dev, 0x0070, (u16)~0x4000, 0x4000);
+		b43_phy_maskset(dev, 0x0070, (u16)~0x1000, 0x1000);
+		b43_phy_maskset(dev, 0x0070, (u16)~0x1000, 0x0000);
+		b43_phy_write(dev, 0x0070, saved);
+		b43_phy_force_clock(dev, false);
+	}
+}
+
+/*
+ * As b43_phy_ac_init_regs(), but a later bring-up has one pass and does not
+ * cycle the table gate. macOS sets bit 9 of 0x040a and writes the TX power
+ * index before the ADC values, on the first bring-up too.
+ * [capture-ref: bcm43602-rev1/macbook-pro-2015 vfio-sta-2g6-20; 7198-7269]
+ * [capture-ref: bcm43602-rev1/macbook-pro-2015 vfio-sta-2g6-20 vfio-boot;
+ *   18207-18283]
+ */
+static void b43_phy_ac_rev18_init_regs(struct b43_wldev *dev)
+{
+	B43_AC_FN();
+	bool first = dev->phy.do_full_init;
+	unsigned int i;
+
+	b43_phy_write(dev, 0x1645, 0x025c);
+	b43_phy_maskset(dev, 0x040a, (u16)~0x0200, 0x0200);
+	b43_phy_ac_rev18_txpwr_index(dev);
+	for (i = 0; i < ARRAY_SIZE(b43_phy_ac_adc_hi); i++)
+		b43_phy_write(dev, b43_phy_ac_adc_hi[i], first ? 0x097a : 0x03bf);
+	for (i = 0; i < ARRAY_SIZE(b43_phy_ac_adc_lo); i++)
+		b43_phy_write(dev, b43_phy_ac_adc_lo[i], first ? 0x08fa : 0x0340);
+}
+
+/*
+ * As b43_phy_ac_mode_init(), but 0x0410 is cleared after the 0x17xx page, with
+ * 0x1749.
+ * [capture-ref: bcm43602-rev1/macbook-pro-2015 vfio-sta-2g6-20]
+ */
+static void b43_phy_ac_rev18_mode_init(struct b43_wldev *dev)
+{
+	static const u16 clear[] = {
+		0x173e, 0x1725, 0x1722, 0x1723, 0x1724, 0x1725, 0x1726, 0x1727,
+		0x1750, 0x1749, 0x0410,
+	};
+	unsigned int i;
+
+	B43_AC_FN();
+	for (i = 0; i < ARRAY_SIZE(clear); i++)
+		b43_phy_write(dev, clear[i], 0x0000);
+
+	b43_phy_ac_enable_afe(dev, B43_PHY_AC_AFE_ON);
+
+	b43_phy_write(dev, 0x173a, b43_phy_read_log(dev, 0x073a) | 0x0100);
+	b43_phy_write(dev, 0x1725,
+		      b43_phy_read_log(dev, B43_PHY_AC_AFE_C1) | 0x0400);
+}
+
+/* As b43_phy_ac_op_init(), for the rev 18 functions it calls. */
+int b43_phy_ac_rev18_op_init(struct b43_wldev *dev)
+{
+	B43_AC_FN();
+	dev->phy.ac->tuned = false;
+	if (dev->dev->bus_type != B43_BUS_BCMA) {
+		b43err(dev->wl, "AC-PHY is supported only on BCMA bus!\n");
+		return -EOPNOTSUPP;
+	}
+
+	/* PLLCTL3 is set before this runs. It is only logged. */
+	{
+		u32 pllctl3 = bcmn_chipco_pll_read(&dev->dev->bdev->bus->drv_cc,
+						   BCMN_CC_PMU_PLL_CTL3);
+		b43dbg(dev->wl, "AC-PHY: PLLCTL3 = 0x%08x on op_init entry\n",
+		       pllctl3);
+	}
+
+	B43_AC_BLOCK(dev, "probe_cores");
+	b43_phy_ac_probe_cores(dev);
+
+	/*
+	 * Analog front end, run by the stock driver between the radio bring-up
+	 * and op_init proper, before the PMU regctl strobe.
+	 */
+	B43_AC_BLOCK(dev, "pre_init_frontend");
+	b43_phy_ac_rev18_pre_init_frontend(dev);
+
+	/*
+	 * PMU regctl field [24:20] and GPIO.CTL clear. The field is 1 on the
+	 * 4352 and 2 on the 4360, and macOS leaves it at 0.
+	 * [capture-ref: bcm43602-rev1/macbook-pro-2015 vfio-sta-2g6-20;
+	 *   7164-7172]
+	 */
+	B43_AC_BLOCK(dev, "pmu_regctl_gpio");
+	bcmn_chipco_regctl_maskset(&dev->dev->bdev->bus->drv_cc, 0,
+				   ~0x01f00000, 0);
+
+	bcmn_chipco_gpio_control(&dev->dev->bdev->bus->drv_cc, 0xffff, 0);
+
+	B43_AC_BLOCK(dev, "mode_init");
+	b43_phy_ac_rev18_mode_init(dev);
+
+	/*
+	 * macOS loads these tables once, at the first chip start of its driver.
+	 * The later starts of the captures select table 0x0a first.
+	 */
+	if (dev->phy.do_full_init) {
+		B43_AC_BLOCK(dev, "tables_init");
+		b43_phy_ac_tables_init_rev18(dev);
+	}
+
+	B43_AC_BLOCK(dev, "init_regs");
+	b43_phy_ac_rev18_init_regs(dev);
+
+	if (dev->phy.do_full_init)
+		dev->phy.ac->status_mask |= B43_PHY_AC_STATE_FIRST_BRINGUP;
+	else
+		dev->phy.ac->status_mask &= ~B43_PHY_AC_STATE_FIRST_BRINGUP;
+
+	/*
+	 * No trailing mac_suspend: the MAC is already disabled here, so it
+	 * would only raise the refcount, and the suspend/enable pairs of
+	 * op_switch_channel(), which b43_phy_init() calls next, would all
+	 * become no-ops.
+	 */
+	return 0;
+}
+
+/*
  * As b43_phy_ac_switch_analog_once(), with 0x01ec after the radar threshold.
  */
 static void b43_phy_ac_rev18_switch_analog_once(struct b43_wldev *dev, bool on,
