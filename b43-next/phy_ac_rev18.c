@@ -279,6 +279,21 @@ static u16 b43_phy_ac_rev18_post_rfseq_misc_setup(struct b43_wldev *dev)
 }
 
 /*
+ * As b43_phy_ac_coeff_bank_init(), without two of its groups. macOS writes
+ * 0x0250 and 0x0261-0x0263 only when the width changes, so never on 2.4 GHz at
+ * 20 MHz, and never accesses 0x034d-0x0353, 0x028d, 0x04d7 and 0x04db.
+ * [capture-ref: bcm43602-rev1/macbook-pro-2015, all four captures]
+ */
+static void b43_phy_ac_rev18_coeff_bank_init(struct b43_wldev *dev)
+{
+	B43_AC_FN();
+
+	b43_phy_ac_coeff_bank_lut(dev);
+	b43_phy_ac_coeff_bank_0312(dev);
+	b43_phy_ac_coeff_bank_cores(dev);
+}
+
+/*
  * Power-detector setup on rev 18. The block is at 0x05a0-0x05c9. macOS never
  * writes the rev 1 block at 0x0550-0x0559, on any channel.
  *
@@ -529,6 +544,106 @@ static void b43_phy_ac_rev18_set_reg_on_reset(struct b43_wldev *dev)
 }
 
 /*
+ * The second RF sequencer setup of the channel setup. Rev 1 has it before
+ * 0x0197, rev 18 after the AvVmid cells.
+ */
+static void b43_phy_ac_rev18_rfseq_second_setup(struct b43_wldev *dev)
+{
+	{
+		unsigned int core;
+		unsigned int num_cores = dev->phy.ac->num_cores;
+
+		for_each_set_bit(core, &dev->phy.ac->coremask, num_cores) {
+			u16 stride = (u16)(core * 0x200);
+
+			b43_phy_maskset(dev, 0x073a + stride,
+					(u16)~0x0080, 0x0080);
+			b43_phy_maskset(dev, B43_PHY_AC_AFE_C1 + stride,
+					(u16)~0x0200, 0x0200);
+		}
+	}
+
+	{
+		unsigned int core;
+		unsigned int num_cores = dev->phy.ac->num_cores;
+		const u16 (*cmd_tbl)[8] = b43_actab_rfseq_2_cmd[0];
+		const u16 (*dly_tbl)[8] = b43_actab_rfseq_2_dly[0];
+
+		for (core = 0; core < num_cores && core < 3; core++) {
+			u16 cmd_off = (u16)(0x0030 + core * 0x10);
+			u16 dly_off = (u16)(0x00a0 + core * 0x10);
+
+			b43_actab_write_bulk(dev, B43_ACTAB_RFSEQ, cmd_off, 16, 8,
+					     cmd_tbl[core]);
+			b43_actab_write_bulk(dev, B43_ACTAB_RFSEQ, dly_off, 16, 8,
+					     dly_tbl[core]);
+		}
+	}
+}
+
+/*
+ * As b43_phy_ac_farrow_setup() for 2.4 GHz at 20 MHz, but bit 5 of 0x0199 and
+ * 0x01a0 is clear, and macOS changes core 1's word one field at a time.
+ * [capture-ref: bcm43602-rev1/macbook-pro-2015 vfio-sta-2g6-20;
+ *   321766-321780]
+ */
+static void b43_phy_ac_rev18_farrow_setup(struct b43_wldev *dev,
+					  struct ieee80211_channel *channel)
+{
+	u16 core0;
+	B43_AC_FN();
+	const struct b43_phy_ac_farrow_mode *m = &b43_phy_ac_farrow_mode_2g_20;
+	unsigned int freq = channel->center_freq;
+	u32 ratio, dphase;
+	u16 mu;
+
+	B43_PHY_AC_REQUIRE_HELD(dev, 0);
+
+	ratio = (u32)DIV_ROUND_CLOSEST(freq * m->mul * (1u << 18), m->div);
+	dphase = (u32)DIV_ROUND_CLOSEST_ULL(m->dphase_num, m->mul * freq);
+	mu = (u16)(m->mu | ((ratio >> 24) & 0x3) << 7);
+	mu &= (u16)~0x0020;
+
+	b43_phy_write(dev, 0x019a, ratio & 0xffff);
+	b43_phy_write(dev, 0x019b, (ratio >> 16) & 0xff);
+	b43_phy_write(dev, 0x019c, m->cfg);
+	b43_phy_write(dev, 0x0199, mu);
+
+	b43_phy_mask(dev, 0x01a0, (u16)~0x0020);
+	b43_phy_maskset(dev, 0x01a0, (u16)~0x0007, mu & 0x0007);
+	b43_phy_write(dev, 0x01a1, ratio & 0xffff);
+	b43_phy_write(dev, 0x01a2, (ratio >> 16) & 0xff);
+	b43_phy_write(dev, 0x01a3, m->cfg);
+	b43_phy_maskset(dev, 0x01a0, (u16)~0x0180, mu & 0x0180);
+
+	b43_phy_write(dev, 0x1603, dphase & 0xffff);
+	b43_phy_write(dev, 0x1602, dphase >> 16);
+	b43_phy_write(dev, 0x1607, dphase & 0xffff);
+	b43_phy_write(dev, 0x1606, dphase >> 16);
+
+	core0 = b43_phy_read_log(dev, 0x0601);
+
+	b43_phy_write(dev, 0x1601, core0);
+
+}
+
+/*
+ * As b43_phy_ac_avvmid_cell() for 2.4 GHz. The MacBook Pro 2015 has pdgain2g
+ * 24, one more than the default sets go. macOS writes Av 2 and Vmid 120 for the
+ * three chains on every channel of the captures.
+ * [capture-ref: bcm43602-rev1/macbook-pro-2015, all four captures]
+ */
+static u16 b43_phy_ac_rev18_avvmid_cell(struct b43_wldev *dev,
+					unsigned int core)
+{
+	const struct ssbn_sprom *sprom = dev->dev->bus_sprom;
+
+	if (sprom->pdgain2g == 24 && !(sprom->boardflags3 & B43_BFL3_AVVIM))
+		return 120 << 3 | 2;
+	return b43_phy_ac_avvmid_cell(dev, core, true, 0);
+}
+
+/*
  * The channel setup, see b43_phy_ac_channel_setup(). What rev 18 does otherwise
  * is at each place below.
  */
@@ -537,7 +652,8 @@ static void b43_phy_ac_rev18_channel_setup(struct b43_wldev *dev,
 					   struct ieee80211_channel *new_channel)
 {
 	B43_AC_FN();
-	u16 gate;
+	unsigned int i;
+	u16 gate, inner;
 
 	B43_PHY_AC_REQUIRE_HELD(dev, B43_PHY_AC_STATE_AFE_OFF);
 
@@ -646,6 +762,88 @@ static void b43_phy_ac_rev18_channel_setup(struct b43_wldev *dev,
 	}
 
 	b43_phy_ac_rev18_gate_unlock(dev, gate);
+	/* Rev 1 locks the table gate before the bank, macOS after it. */
+	b43_phy_ac_rev18_coeff_bank_init(dev);
+	gate = b43_phy_ac_rev18_gate_lock(dev);
+
+	/*
+	 * Second pass of set_analog_tx_lpf, on stage 8 only, under a lock
+	 * nested in the one above, hence the _locked variant.
+	 *
+	 * The first pass lays down 0x0db, and this one replaces stage 8 with
+	 * 0x16b. Rev 1 keeps 0x0db at 20 MHz.
+	 * [capture-ref: bcm43602-rev1/macbook-pro-2015 vfio-sta-2g6-20;
+	 *   321685-321742]
+	 */
+	inner = b43_phy_ac_rev18_gate_lock(dev);
+	{
+		const u16 base = 0x016b;
+
+		b43_phy_ac_set_analog_tx_lpf_locked(dev, 0x100,
+						    base & 7,
+						    (base >> 6) & 7,
+						    (base >> 3) & 7,
+						    dev->phy.ac->lpf_cap0,
+						    dev->phy.ac->lpf_cap0,
+						    0xffffffff);
+	}
+	b43_phy_ac_rev18_gate_unlock(dev, inner);
+
+	b43_phy_ac_rx_evm_shaping_override(dev);
+
+	/*
+	 * Then unlock the outer gate so that the raw PHY writes that follow get
+	 * through.
+	 * [capture-ref: bcm43602-rev1/macbook-pro-2015 vfio-sta-2g6-20;
+	 *   321757-321765]
+	 */
+	b43_phy_write(dev, 0x0197, 0x0014);
+	b43_phy_write(dev, 0x0198, 0x0010);
+	b43_phy_write(dev, 0x02eb, 0x2055);
+	b43_phy_write(dev, 0x02ef, 0x2055);
+	b43_phy_write(dev, 0x02f7, 0x204d);
+	b43_phy_write(dev, 0x02f3, 0x204d);
+	b43_phy_write(dev, 0x0d32, 0x0014);
+	b43_phy_ac_rev18_gate_unlock(dev, gate);
+
+	b43_phy_ac_rev18_farrow_setup(dev, new_channel);
+
+	gate = b43_phy_ac_rev18_gate_lock(dev);
+
+	{
+		struct b43_phy_ac *ac = dev->phy.ac;
+		unsigned int c;
+
+		for_each_set_bit(c, &ac->coremask, ac->num_cores) {
+			u16 off = (u16)(0x03cd + 0x10 * c);
+			u16 val = b43_phy_ac_rev18_avvmid_cell(dev, c);
+
+			b43_actab_read_log(dev, B43_ACTAB_RFSEQ, off, 1);
+			b43_actab_write_bulk(dev, B43_ACTAB_RFSEQ, off, 16, 1, &val);
+		}
+	}
+
+	b43_phy_ac_rev18_gate_unlock(dev, gate);
+
+	/*
+	 * [capture-ref: bcm43602-rev1/macbook-pro-2015 vfio-sta-2g6-20;
+	 *   321823-321916]
+	 */
+	gate = b43_phy_ac_rev18_gate_lock(dev);
+	b43_phy_maskset(dev, B43_PHY_AC_REG_TBL_WRITE_GATE,
+			(u16)~B43_PHY_AC_RF_SEQ_OVERRIDE_GATE,
+			B43_PHY_AC_RF_SEQ_OVERRIDE_GATE);
+	b43_phy_ac_rev18_rfseq_second_setup(dev);
+	b43_phy_ac_rev18_gate_unlock(dev, gate);
+	b43_phy_maskset(dev, B43_PHY_AC_REG_TBL_WRITE_GATE,
+			(u16)~B43_PHY_AC_RF_SEQ_OVERRIDE_GATE, 0);
+
+	/*
+	 * [capture-ref: bcm43602-rev1/macbook-pro-2015 vfio-sta-2g6-20;
+	 *   321917-321922]
+	 */
+	for (i = 0; i < 6; i++)
+		b43_phy_write(dev, B43_PHY_AC_BW1A + i, e->phy_bw[i]);
 }
 
 /*
