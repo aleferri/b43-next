@@ -134,5 +134,6 @@ void b43_phy_ac_rev18_op_prepare_structs(struct b43_wldev *dev);
 int b43_phy_ac_rev18_op_init(struct b43_wldev *dev);
 void b43_phy_ac_rev18_op_software_rfkill(struct b43_wldev *dev, bool blocked);
 void b43_phy_ac_rev18_op_switch_analog(struct b43_wldev *dev, bool on);
+int b43_phy_ac_rev18_op_switch_channel(struct b43_wldev *dev, unsigned int new_channel);
 
 #endif /* B43_PHY_AC_COMMON_H_ */

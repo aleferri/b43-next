@@ -29,6 +29,105 @@
 #include "calstat.h"
 #include "calibrate.h"
 
+/* The place of radio 0x065e in radio_raw[], see r2069_chantab_regs[] */
+#define R2069_CHANTAB_065E	37
+
+/*
+ * As b43_phy_ac_tbl_write_lock() and unlock(), but a gate that is locked
+ * already is read and not written.
+ * [capture-ref: bcm43602-rev1/macbook-pro-2015 vfio-sta-2g6-20]
+ */
+static u16 b43_phy_ac_rev18_gate_lock(struct b43_wldev *dev)
+{
+	u16 saved = b43_phy_read_log(dev, B43_PHY_AC_REG_TBL_WRITE_GATE);
+
+	if (!(saved & B43_PHY_AC_TBL_WRITE_GATE_LOCK))
+		b43_phy_ac_tbl_write_gate(dev, true);
+	return saved;
+}
+
+static void b43_phy_ac_rev18_gate_unlock(struct b43_wldev *dev, u16 saved)
+{
+	if (!(saved & B43_PHY_AC_TBL_WRITE_GATE_LOCK))
+		b43_phy_ac_tbl_write_gate(dev, false);
+}
+
+/*
+ * As b43_phy_ac_cca_pulse(), with the table write gate locked around the pulse
+ * and a readback after it. The gate register's bit 0x0001 is set for the pulse
+ * as well. All 11 pulses of the capture's last chip start are the same. 0x0403
+ * reads 0 and 0x01f0 reads 0x0101 each time. A few pulses outside of a chip
+ * start read 0x2020 from 0x0403 first, and macOS then reads it once more. This
+ * function does not.
+ * [capture-ref: bcm43602-rev1/macbook-pro-2015 vfio-sta-2g6-20;
+ *   318711-318736]
+ * [capture-ref: bcm43602-rev1/macbook-pro-2015 vfio-sta-2g6-20 vfio-boot;
+ *   119947-119952]
+ */
+static void b43_phy_ac_rev18_reset_cca(struct b43_wldev *dev)
+{
+	B43_AC_FN();
+	struct b43_phy_ac *ac = dev->phy.ac;
+	unsigned int i;
+	u16 gate;
+
+	b43_phy_ac_force_clock(dev, true);
+	gate = b43_phy_ac_rev18_gate_lock(dev);
+	b43_phy_maskset(dev, B43_PHY_AC_REG_TBL_WRITE_GATE,
+			(u16)~B43_PHY_AC_RF_SEQ_OVERRIDE_GATE,
+			B43_PHY_AC_RF_SEQ_OVERRIDE_GATE);
+
+	b43_phy_maskset(dev, B43_PHY_AC_BBCFG, (u16)~B43_PHY_AC_BBCFG_RSTCCA,
+			B43_PHY_AC_BBCFG_RSTCCA);
+	ac->status_mask |= B43_PHY_AC_STATE_CCA_RESET;
+	udelay(1);
+	b43_phy_maskset(dev, B43_PHY_AC_BBCFG, (u16)~B43_PHY_AC_BBCFG_RSTCCA,
+			0);
+	ac->status_mask &= ~B43_PHY_AC_STATE_CCA_RESET;
+
+	for (i = 0; i < 2; i++)
+		b43_phy_read_log(dev, 0x0403);
+	for (i = 0; i < 3; i++)
+		b43_phy_read_log(dev, 0x01f0);
+
+	b43_phy_maskset(dev, B43_PHY_AC_REG_TBL_WRITE_GATE,
+			(u16)~B43_PHY_AC_RF_SEQ_OVERRIDE_GATE, 0);
+	b43_phy_ac_rev18_gate_unlock(dev, gate);
+	b43_phy_ac_force_clock(dev, false);
+	udelay(2);
+}
+
+/*
+ * As b43_phy_ac_channel_switch_prep() for 2.4 GHz, with the CCA reset of
+ * rev 18.
+ */
+static void b43_phy_ac_rev18_channel_switch_prep(struct b43_wldev *dev)
+{
+	B43_AC_FN();
+	struct b43_phy_ac *ac = dev->phy.ac;
+	u16 cur;
+
+	ac->gate_prep_saved =
+		b43_phy_read_log(dev, B43_PHY_AC_REG_TBL_WRITE_GATE);
+	b43_phy_maskset(dev, B43_PHY_AC_REG_TBL_WRITE_GATE,
+			(u16)~B43_PHY_AC_RF_SEQ_OVERRIDE_GATE,
+			B43_PHY_AC_RF_SEQ_OVERRIDE_GATE);
+	b43_phy_maskset(dev, B43_PHY_AC_BANDCTL, (u16)~B43_PHY_AC_BANDCTL_5GHZ,
+			0);
+
+	cur = b43_phy_read_log(dev, B43_PHY_AC_CLASSCTL);
+	b43_phy_write(dev, B43_PHY_AC_CLASSCTL,
+		      (cur & ~0x0007) | B43_PHY_AC_CLASSCTL_WAITEDEN);
+
+	b43_phy_ac_adc_hold(dev, false);
+	b43_phy_ac_clip_det(dev, false);
+	b43_phy_write(dev, 0x0339, 0x0000);
+	b43_phy_ac_rev18_reset_cca(dev);
+
+	ac->status_mask = (ac->status_mask & ~B43_PHY_AC_STATE_RX_ANY) |
+			  B43_PHY_AC_STATE_RX_WAITED;
+}
+
 /*
  * The board values come from SROM rev 12, and the FEM control table is that of
  * femctrl 2, sub-type 4, the MacBook Pro 2015. No capture shows the table of
@@ -521,4 +620,251 @@ void b43_phy_ac_rev18_op_software_rfkill(struct b43_wldev *dev, bool blocked)
 	 * RCCAL_EN cleanup and before the op_init analog reset.
 	 */
 	b43_radio_2069_rev18_afe_lpf_stage(dev, 0x3800);
+}
+
+/*
+ * As b43_phy_ac_op_switch_channel(), for 2.4 GHz at 20 MHz, which the BCM43602
+ * has captures of. macOS never selects table 0x11, although the SROM carries
+ * rpcal, so b43_phy_ac_chan_tables() is not called.
+ * [capture-ref: bcm43602-rev1/macbook-pro-2015, all four captures]
+ */
+int b43_phy_ac_rev18_op_switch_channel(struct b43_wldev *dev, unsigned int new_channel)
+{
+	B43_AC_FN();
+	struct ieee80211_channel *channel = dev->wl->hw->conf.chandef.chan;
+	const struct cfg80211_chan_def *chandef = &dev->wl->hw->conf.chandef;
+	enum nl80211_chan_width width = b43_phy_ac_width(chandef);
+	const struct b43_phy_ac_channeltab_e_radio2069 *e2069;
+	struct b43_phy_ac_channeltab_e_radio2069 row;
+	struct b43_phy *phy = &dev->phy;
+	u16 off;
+	bool stale;
+
+	/*
+	 * b43 keeps the MAC active between channel switches, and this runs with
+	 * it suspended. Suspend only if not already suspended: on bring-up the
+	 * MAC arrives disabled from the core init, and a nested suspend would
+	 * raise the refcount without writing, turning the calibration's
+	 * enable/suspend pairs into no-ops. The enable is the caller's.
+	 *
+	 * MAC_EN in status_mask is maintained by b43_mac_suspend() and
+	 * b43_mac_enable(); setting it here would desynchronise it from the
+	 * refcount.
+	 */
+	if (!dev->mac_suspended)
+		b43_mac_suspend(dev);
+
+	b43info(dev->wl, "phy-ac: set_channel ch%u (%u MHz) start\n",
+	       channel->hw_value, channel->center_freq);
+
+	if (phy->radio_ver != 0x2069 || phy->radio_rev != 7)
+		return -ESRCH;
+
+	e2069 = b43_phy_ac_get_channeltab_e_r2069(dev, channel->center_freq);
+	if (!e2069)
+		return -ESRCH;
+
+	/* The BCM43602 captures at 2.4 GHz are 20 MHz only. */
+	if (channel->band != NL80211_BAND_2GHZ ||
+	    width != NL80211_CHAN_WIDTH_20) {
+		b43warn(dev->wl,
+			"AC-PHY rev 18: chip 0x%04x not validated at %u MHz, width %u\n",
+			dev->dev->chip_id, channel->center_freq,
+			(unsigned int)width);
+		return -EOPNOTSUPP;
+	}
+
+	if (dev->phy.ac->tuned &&
+	    dev->phy.ac->cal_channel == channel->hw_value &&
+	    dev->phy.ac->cal_width == width &&
+	    dev->phy.ac->cac_pending == dev->cac_pending &&
+	    dev->phy.ac->radar_armed == dev->radar_arm)
+		return 0;
+
+	/*
+	 * A previous switch released the forced HT clock at its end; hold it
+	 * again while the PHY is reprogrammed. After a core reset it is held
+	 * already and tuned is clear.
+	 */
+	if (dev->phy.ac->tuned)
+		bcmn_core_set_clockmode(dev->dev->bdev, BCMN_CLKMODE_FAST);
+
+	/*
+	 * The chanspec heads a channel switch, right before its first PHY op.
+	 * On the first switch after the RF bring-up it is already there, and
+	 * the stock driver writes it once.
+	 */
+	if (dev->phy.ac->chanspec != b43_phy_ac_chanspec(chandef))
+		b43_phy_ac_write_chanspec(dev);
+
+	dev->phy.ac->cac_pending = dev->cac_pending;
+	dev->phy.ac->tuned = false;
+	dev->phy.ac->cal_channel = channel->hw_value;
+	dev->phy.ac->cal_width = width;
+	dev->phy.ac->cal_freq = channel->center_freq;
+	B43_AC_BLOCK(dev, "channel_state");
+	b43_phy_ac_crs_note_channel(dev);
+	b43_phy_ac_txpwr_recalc(dev);
+
+	/*
+	 * The MAC is suspended here and no precondition is put on the
+	 * classifier or clip detect: after attach they are clear, on a channel
+	 * change they hold the previous channel's state; both are set further
+	 * down.
+	 */
+	B43_PHY_AC_REQUIRE_RET(dev,
+			       0,
+			       B43_PHY_AC_STATE_MAC_EN | B43_PHY_AC_STATE_CCA_RESET,
+			       -EINVAL);
+
+	/*
+	 * Drop the PMU request before reconfiguring the channel, only if
+	 * raised: on the attach path the preamble has already dropped it.
+	 */
+	if (dev->phy.ac->status_mask & B43_PHY_AC_STATE_PMU_REQ)
+		b43_phy_ac_pmu_req(dev, false);
+
+	B43_AC_BLOCK(dev, "switch_prep");
+	b43_phy_ac_rev18_channel_switch_prep(dev);
+
+	B43_AC_BLOCK(dev, "radio_channel_setup");
+	/*
+	 * The captures of channels 1 to 13 write radio 0x065e with 0x0ff0 set
+	 * on top of the row value. The BCM4360 captures write the row value.
+	 */
+	row = *e2069;
+	row.radio_raw[R2069_CHANTAB_065E] |= 0x0ff0;
+	b43_radio_2069_channel_setup(dev, &row);
+	/*
+	 * What the six writes mean is not known.
+	 * [capture-ref: bcm43602-rev1/macbook-pro-2015 vfio-sta-2g6-20;
+	 *   322743-322752]
+	 */
+	B43_AC_BLOCK(dev, "crs_thresholds");
+	b43_phy_read_log(dev, 0x06dc);
+	b43_phy_read_log(dev, 0x06dd);
+	b43_phy_write(dev, 0x0304, 0x4e51);
+	b43_phy_write(dev, 0x0307, 0x4e51);
+	b43_phy_write(dev, 0x030a, 0x4e51);
+	b43_phy_write(dev, 0x030d, 0x4e51);
+	b43_phy_write(dev, 0x0299, 0x4477);
+	b43_phy_write(dev, 0x03c1, 0x0010);
+
+	B43_AC_BLOCK(dev, "reset_cca");
+	b43_phy_ac_rev18_reset_cca(dev);
+	udelay(1);
+
+	B43_AC_BLOCK(dev, "afecal");
+	b43_radio_2069_afecal(dev);
+
+	B43_AC_BLOCK(dev, "shm_readback");
+	b43_phy_ac_shm_readback_block(dev);
+	/*
+	 * What the radio attenuation cell is for on an AC-PHY is not known.
+	 * [capture-ref: bcm43602-rev1/macbook-pro-2015 vfio-sta-2g6-20;
+	 *   326533-326535]
+	 */
+	b43_shm_write16(dev, B43_SHM_SHARED, B43_SHM_SH_SPUWKUP, 512);
+	b43_mhf_maskset(dev, 4, (u16)~0x0008, 0x0008);
+	b43_shm_write16(dev, B43_SHM_SHARED, B43_SHM_SH_RFATT, 0x0480);
+	/* b43_phy_ac_basic_rate_map() takes its pointers from this scan. */
+	b43_rate_dirmap_read(dev);
+	b43_shm_read16(dev, B43_SHM_SHARED, B43_SHM_SH_KTP);
+	/*
+	 * 0x0056 is the key table pointer. The stock driver clears the key
+	 * table here. In b43 b43_security_init() does it at core init.
+	 */
+	B43_AC_CORE_SITE(dev, KEYS_CLEAR);
+	B43_AC_BLOCK(dev, "shm_mac_config");
+	b43_mhf_maskset(dev, 0, (u16)~0x4000, 0);
+	b43_phy_ac_shm_mac_config_block(dev);
+	b43_phy_ac_wd_stats_poll_opt(dev, false, 1);
+	/*
+	 * The values of rev 1. macOS writes 0x0188 to 0x018f as one block, and
+	 * the capture does not have its values.
+	 */
+	b43_shm_write16(dev, B43_SHM_SHARED, 0x018a, 0xffce);
+	b43_shm_write16(dev, B43_SHM_SHARED, 0x018c, 0xffba);
+	B43_AC_CORE_SITE(dev, MACFILTER_FIRST);
+	b43_phy_ac_wd_stats_poll_opt(dev, true, 0);
+	b43_phy_ac_chainmask_block(dev, B43_PHY_AC_CHAIN_SETUP);
+	b43_phy_ac_prb_rsp_rate_po(dev, B43_PHY_AC_CHAIN_SETUP);
+	b43_mhf_maskset(dev, 3, (u16)~0x0040, 0x0040);
+	b43_ofdm_pctl1_update(dev);
+	/*
+	 * No timeout for the firmware's probe response, what b43_chip_init()
+	 * writes. It overrides the 1 that b43_wireless_core_init() writes
+	 * before the PHY comes up; the offload stays off through HOSTF2 bit 0,
+	 * below.
+	 */
+	B43_AC_BLOCK(dev, "shm_tail");
+	b43_shm_write16(dev, B43_SHM_SHARED, B43_SHM_SH_PRMAXTIME, 0x0000);
+	/*
+	 * Only the first of the map's two passes carries these. The values are
+	 * those of rev 1.
+	 */
+	b43_shm_write16(dev, B43_SHM_SHARED, B43_SHM_SH_MBURST_TXOP, 0x2710);
+	b43_shm_write16(dev, B43_SHM_SHARED, B43_SHM_SH_MIMO_MAXSYM, 0xffff);
+	b43_shm_write16(dev, B43_SHM_SHARED, B43_SHM_SH_WATCHDOG_8TU, 0x000a);
+	b43_phy_ac_chainmask_block(dev, B43_PHY_AC_CHAIN_SETUP);
+	b43_phy_ac_basic_rate_map(dev);
+	B43_AC_BLOCK(dev, "mac_toggles");
+	B43_AC_CORE_SITE(dev, OPMODE_FILTERS);
+	b43_mac_enable(dev);
+	/*
+	 * The four PWRIND_BLKS cells preceding the 0x0308 that crs_note_noise()
+	 * samples, read right after the MAC is re-enabled; nothing consumes
+	 * them.
+	 */
+	for (off = 0x0300; off <= 0x0306; off += 2)
+		b43_shm_read16(dev, B43_SHM_SHARED, off);
+	b43_phy_ac_wd_stats_poll_opt(dev, true, 0);
+	/*
+	 * Bit 15 of HOSTF5 hands the probe requests to the microcode. b43
+	 * leaves the probe responses to hostapd and keeps the bit clear, see
+	 * b43_phy_ac_op_switch_channel().
+	 */
+	if (dev->phy.ac->status_mask & B43_PHY_AC_STATE_FIRST_BRINGUP)
+		b43_mhf_write(dev, 4);
+	/*
+	 * Bit 0 of HOSTF2 keeps the microcode from answering a probe request
+	 * itself. The ucode load clears the cell, and where the shadow has the
+	 * bit already the maskset writes nothing, so a first bring-up writes
+	 * the word out.
+	 */
+	stale = (dev->phy.ac->status_mask & B43_PHY_AC_STATE_FIRST_BRINGUP) &&
+		(dev->mhfs[1] & 0x0001);
+	b43_mhf_maskset(dev, 1, (u16)~0x0001, 0x0001);
+	if (stale)
+		b43_mhf_write(dev, 1);
+	b43_mac_suspend(dev);
+	/* The value of rev 1. */
+	b43_shm_write16(dev, B43_SHM_SHARED, B43_SHM_SH_AGING_THRSH, 0x0320);
+	b43_mhf_maskset(dev, 3, (u16)~0x0020, 0x0020);
+	b43_mac_enable(dev);
+	/*
+	 * Here the stock driver stops forcing the HT clock, which it holds
+	 * since the core reset, and writes the IFSCTL1 copy and IHR 0x06c6 with
+	 * the same value.
+	 */
+	bcmn_core_set_clockmode(dev->dev->bdev, BCMN_CLKMODE_DYNAMIC);
+	b43_shm_write16(dev, B43_SHM_SHARED, B43_SHM_SH_IFSCTL1, 0x0f0f);
+	b43_write16(dev, 0x06c6, 0x0f0f);
+	b43_phy_maskset(dev, 0x0042, (u16)~0x8000, 0x8000);
+	b43_mhf_maskset(dev, 1, (u16)~0x0020, 0x0020);
+	b43_mac_suspend(dev);
+	b43_phy_ac_wd_stats_poll_opt(dev, true, 0);
+	B43_AC_CORE_SITE(dev, MACFILTER);
+	b43_phy_ac_basic_rate_map(dev);
+
+	/*
+	 * The mac_enable and the post-channel calibrations the stock driver
+	 * emits next are the caller's: the calibrations need the MAC active,
+	 * and leaving the enable out keeps the window in which the core writes
+	 * the BSS configuration with the MAC suspended.
+	 */
+	B43_AC_BLOCK(dev, "done");
+	dev->phy.ac->txpwr_adjust_due = true;
+	dev->phy.ac->tuned = true;
+	return 0;
 }

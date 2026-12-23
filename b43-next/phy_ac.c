@@ -11144,6 +11144,7 @@ const struct b43_phy_operations b43_phyops_ac_rev18 = {
 	.radio_write		= b43_phy_ac_op_radio_write,
 	.software_rfkill	= b43_phy_ac_rev18_op_software_rfkill,
 	.switch_analog		= b43_phy_ac_rev18_op_switch_analog,
+	.switch_channel		= b43_phy_ac_rev18_op_switch_channel,
 	.get_default_chan	= b43_phy_ac_op_get_default_chan,
 	.beacon_rate_set	= b43_phy_ac_op_beacon_rate_set,
 	B43_CAL_OPS(b43_phy_ac_cal_entries)
