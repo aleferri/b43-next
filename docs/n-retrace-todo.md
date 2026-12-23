@@ -104,6 +104,9 @@ says.
   5. The writes are wl's at both widths; wl 7.14.89.14 starts the full pass at
   17 (0x29f), wl 6.30.223.248 and b43 at 25.
 - `TSSIA` 0x21 at 5 GHz, the TSSI gain the power loop runs with.
+- The antenna switch control (table 9) at 0x10-0x18 and 0x30-0x38 at 5 GHz,
+  the 2.4 GHz values 0x10 cells further, and the first TX to RX delay (table
+  7 at 0x090) 0x46 on both bands.
 - On N-PHY rev 7 and later, the T/R switch forced to 2 on both cores in the
   TX I/Q-LO calibration, and 0x2ff bit 13 released after it and after the RX
   I/Q one; on revs 16 and 17, the carrier search off until the samples play.
@@ -117,10 +120,9 @@ Open:
 - After the band inits these still differ: the TX power control (0x1e7,
   0x1e9, 0x222, 0x297/0x298, 0x29b/0x29c),
   the RSSI calibration's results (0x1a4-0x1b7, radio 0x0b4/0x139), 0x0e7
-  and 0x0ec, 0x2ff, 0x342/0x343 and table
-  9 at 0x010-0x038; at 40 MHz also 0x08f, 0x091/0x092, 0x0a5, radio
+  and 0x0ec, 0x2ff and 0x342/0x343; at 40 MHz also 0x08f, 0x091/0x092, 0x0a5, radio
   0x17a/0x17b and 0x19a/0x19b, and table 17 (zero in wl, b43's calibration
-  tone); at 2.4 GHz 0x340/0x341, 0x343 and table 7 at 0x090.
+  tone); at 2.4 GHz 0x340/0x341 and 0x343.
 - wl 6.30.223.248 differs from the BCM43227's wl that b43's 2.4 GHz code
   follows: it writes the band init's tail at band inits only (b43 on every
   switch), never 0x324, on every 2.4 GHz switch table 16 at 0x12-0x15 and
