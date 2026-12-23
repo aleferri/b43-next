@@ -1492,13 +1492,14 @@ static inline void b43_maskset32(struct b43_wldev *dev, u16 offset, u32 mask,
 }
 
 /*
- * MACCTL as written. On the HT-PHY's core G mode is the I/O control's
- * (B43_BCMA_IOCTL_GMODE) and MACCTL only reads it back: the stock driver
- * never writes it, as brcmsmac never writes MCTL_GMODE.
+ * MACCTL as written. On the HT-PHY's core, and on the N-PHY's from rev 17, G
+ * mode is the I/O control's (B43_BCMA_IOCTL_GMODE) and MACCTL only reads it
+ * back: the stock driver never writes it, as brcmsmac never writes MCTL_GMODE.
  */
 static inline void b43_macctl_write(struct b43_wldev *dev, u32 value)
 {
-	if (dev->phy.type == B43_PHYTYPE_HT)
+	if (dev->phy.type == B43_PHYTYPE_HT ||
+	    (dev->phy.type == B43_PHYTYPE_N && dev->dev->core_rev >= 17))
 		value &= ~B43_MACCTL_GMODE;
 	b43_write32(dev, B43_MMIO_MACCTL, value);
 }

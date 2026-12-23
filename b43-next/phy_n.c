@@ -8533,7 +8533,7 @@ static void b43_nphy_superswitch_init(struct b43_wldev *dev, bool init)
 #endif
 		}
 
-		b43_maskset32(dev, B43_MMIO_MACCTL, ~B43_MACCTL_GPOUTSMSK, 0);
+		b43_macctl_maskset(dev, ~B43_MACCTL_GPOUTSMSK, 0);
 		b43_maskset16(dev, B43_MMIO_GPIO_MASK, ~0, 0xFC00);
 		b43_maskset16(dev, B43_MMIO_GPIO_CONTROL, (~0xFC00 & 0xFFFF),
 			      0);
