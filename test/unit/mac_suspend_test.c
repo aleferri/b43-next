@@ -23,6 +23,7 @@ static unsigned int errors, polls;
 #define B43_SHM_SH_UCODESTAT_SUSP 3
 #define B43_SHM_SH_UCODESTAT_SLEEP 4
 #define b43err(...) (++errors)
+#define b43_psm_state_print(...) ((void)0)
 #define B43_PS_AWAKE 1
 typedef uint16_t u16;
 
