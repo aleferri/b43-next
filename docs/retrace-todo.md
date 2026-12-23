@@ -48,6 +48,24 @@ ucode42's 784, from the two programs of the DSL-3580L's wl object. The TX
 FIFOs are 928's, FIFO 5's pointer included, and the AQM is ac0initvals40's.
 A capture of a wl 6.30.102 on D11 40 would settle the FIFO sizes.
 
+On the R6200 v1 (two chains, AP on 40 at 80 MHz) a station associates and
+carries about 20 Mbit/s, until the TX statuses go out of order; after the
+restart the MAC does not suspend any more. Open:
+
+- **TX fault 0x0004** on every beacon (`00c5 0029 0000`) while a station has
+  traffic, and none on an idle AP: about 20 beacons at the association, then
+  again under iperf. One VHT frame (`80c7 0000 0009`) has it too. The PLCP
+  words of a beacon's fault are the last VHT frame's.
+- **Suppression reason 3** (previous fragment failed) on a frame whose
+  predecessor in the ring got no status. The microcode gives it to the head of
+  a FIFO while bit 3 of `[0x0B,off0]` is set (0x029E).
+- **RTS with a wrong PHY control word**, `c1d7 0006 6053`, fault 0x0080, just
+  before the restart.
+
+A fault with frame 0, `01c3 0000 0024` and PLCP `02ab` is not one of them: it
+is a dummy VHT frame ucode40 alone sends once after its start (0x0BA3), on
+three cores, and it clears the PHY's error register itself.
+
 ### BCM4360 AC ucode 802.208 on D11 40 and 42
 
 Changed, to confirm. R6200 wl 6.30.163.2002 on a QEMU/Reverbd vboard
