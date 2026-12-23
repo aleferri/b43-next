@@ -3550,6 +3550,8 @@ static void b43_nphy_tables_init_rev7_volatile(struct b43_wldev *dev)
 		for (core = 0; core < 2; core++) {
 			for (i = 0; i < ARRAY_SIZE(antswlut0_values[0]); i++) {
 				offset = core ? 0x20 : 0x00;
+				if (b43_current_band(dev->wl) == NL80211_BAND_5GHZ)
+					offset += 0x10;
 				offset += antswlut0_offsets[i];
 				b43_ntab_write(dev, B43_NTAB8(9, offset),
 					       antswlut0_values[core][i]);
