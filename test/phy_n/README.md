@@ -61,10 +61,8 @@ Every run prints, on stderr:
   b43 sets bit 6 on a board with an external LNA; wl never accesses it),
   PHY 0x009, 0x0c01 and 0x0c0a, MMIO 0x492, and one radio 0x35e read more
   than wl's. They are served from b43's own writes, or 0.
-- **radio accesses through 0x3f6/0x3fa**: b43's N-PHY reaches the radio
-  through the registers of core revs before 24; wl, on this core rev 30,
-  through 0x3d8/0x3da. The harness prints both as `RAD.*`, so the stream
-  compares the radio registers; the count says how many go the other way.
+- **radio accesses through 0x3f6/0x3fa**: none. They are the registers of
+  core revs before 24; b43 and wl, on this core rev 30, use 0x3d8/0x3da.
 - **b43 messages**: none. Before the 2.4 GHz EPA TX gain table of radio
   2057 rev 14, "No 2GHz EPA gain table available for this device", twice.
 
