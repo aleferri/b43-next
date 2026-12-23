@@ -22,6 +22,7 @@
 
 */
 
+#include <linux/cpumask.h>
 #include <linux/delay.h>
 #include <linux/init.h>
 #include <linux/module.h>
@@ -2938,6 +2939,8 @@ static void b43_rx_deliver(struct b43_wl *wl)
 	local_bh_enable();
 }
 
+static void b43_tx_fill(struct b43_wl *wl);
+
 static irqreturn_t b43_interrupt_thread_handler(int irq, void *dev_id)
 {
 	struct b43_wldev *dev = dev_id;
@@ -2945,6 +2948,12 @@ static irqreturn_t b43_interrupt_thread_handler(int irq, void *dev_id)
 	scoped_guard(mutex, &dev->wl->mutex)
 		b43_do_interrupt_thread(dev);
 	b43_rx_deliver(dev->wl);
+	if (dev->phy.type == B43_PHYTYPE_AC && num_online_cpus() == 1) {
+		local_bh_disable();
+		scoped_guard(mutex_try, &dev->wl->mutex)
+			b43_tx_fill(dev->wl);
+		local_bh_enable();
+	}
 
 	return IRQ_HANDLED;
 }
@@ -4499,16 +4508,14 @@ static bool b43_tx_is_ofdm(struct b43_wldev *dev, struct sk_buff *skb)
 	return rate && b43_is_ofdm_rate(rate->hw_value);
 }
 
-static void b43_tx_work(struct work_struct *work)
+static void b43_tx_fill(struct b43_wl *wl)
 {
-	struct b43_wl *wl = container_of(work, struct b43_wl, tx_work);
 	struct b43_wldev *dev;
 	struct sk_buff *skb;
 	bool ofdm_seen = false;
 	int queue_num;
 	int err = 0;
 
-	guard(mutex)(&wl->mutex);
 	dev = wl->current_dev;
 	if (unlikely(!dev || b43_status(dev) < B43_STAT_STARTED))
 		return;
@@ -4553,6 +4560,14 @@ again:
 #if B43_DEBUG
 	dev->tx_count++;
 #endif
+}
+
+static void b43_tx_work(struct work_struct *work)
+{
+	struct b43_wl *wl = container_of(work, struct b43_wl, tx_work);
+
+	guard(mutex)(&wl->mutex);
+	b43_tx_fill(wl);
 }
 
 static void b43_op_tx(struct ieee80211_hw *hw,
@@ -7076,7 +7091,7 @@ static int b43_txfifo_init_ht(struct b43_wldev *dev)
 
 	lockdep_assert_held(&dev->wl->mutex);
 	/* Run only during core initialization, before allocating DMA rings.
-	 * tx_work cannot submit before STARTED and holds this same mutex. */
+	 * b43_tx_fill() submits nothing before STARTED, under this mutex. */
 	if (b43_status(dev) != B43_STAT_UNINIT || !dev->mac_suspended ||
 	    (b43_read32(dev, B43_MMIO_MACCTL) & B43_MACCTL_ENABLED))
 		return -EBUSY;

@@ -222,6 +222,7 @@ void _raw_spin_unlock_irqrestore(void *l, unsigned long f) { }
 void __mutex_init(void *l, const char *n, void *k) { }
 void mutex_lock(void *l) { }
 void mutex_unlock(void *l) { }
+int mutex_trylock(void *l) { return 1; }
 int mutex_is_locked(void *l) { return 0; }
 
 /* --- time: nothing waits, see the comment at the top ------------------ */
@@ -388,6 +389,7 @@ unsigned long _find_next_bit(const unsigned long *addr1, unsigned long nbits,
 
 void __local_bh_enable_ip(unsigned long ip, unsigned int cnt) { }
 char pcpu_hot[256];
+int __num_online_cpus = 1;
 int __preempt_count;
 
 /* Referenced by the networking headers' inline code; b43 never calls them. */
