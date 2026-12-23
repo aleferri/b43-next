@@ -1281,14 +1281,14 @@ static void b43_set_slot_time(struct b43_wldev *dev, u16 slot_time)
 	/*
 	 * The shared-memory slot time was left alone here because writing it
 	 * hurt the transmit rate on BCM4311, and that was never understood. It
-	 * is still left alone on those cores. From revision 42 both are
+	 * is still left alone on those cores. On the AC cores both are
 	 * written on either band, the IFS slot register first: the bus
 	 * captures of the agcombo (7.14) and of the MacBookAir6,1 (6.30) write
 	 * 0x0207 and then 9 on 5 GHz. The BCM43227 takes both too: without it
 	 * the shared-memory slot time stays 20 us in a short-slot BSS. The
 	 * BCM4313's wl writes both, as brcms_b_update_slot_timing().
 	 */
-	if (dev->dev->core_rev >= 42 || dev->phy.nphy_ht ||
+	if (b43_is_ac_core(dev) || dev->phy.nphy_ht ||
 	    dev->phy.type == B43_PHYTYPE_LCN) {
 		b43_write16(dev, B43_MMIO_IFSSLOT, 510 + slot_time);
 		b43_shm_write16(dev, B43_SHM_SHARED, B43_SHM_SH_SLOTT,
@@ -3467,11 +3467,10 @@ static void b43_adjust_opmode(struct b43_wldev *dev)
 	 * Beacon TSF offset. Both the 6.30 and the 7.14 AC microcode start from
 	 * 0x183, the band initvals' value; 7.14 moves it to 0x3a in the BSS
 	 * setup of an AP, and the 6.30 station keeps 0x183. The R6200
-	 * vboard AP also switches SHM 0x1c to 0x3a on D11 40 and 42
-	 * with 802.208. IBSS has no capture and takes the AP value.
+	 * vboard AP also switches SHM 0x1c to 0x3a on D11 40 and 42, with
+	 * 802.208 and 928. IBSS has no capture and takes the AP value.
 	 */
-	if (dev->dev->core_rev >= 42 ||
-	    (b43_amt_wide(dev) && dev->fw.rev == 802)) {
+	if (b43_is_ac_core(dev)) {
 		bool sta = (ctl & B43_MACCTL_INFRA) && !(ctl & B43_MACCTL_AP);
 
 		/* A beaconing BSS restarts its DTIM count, as on the agcombo. */
@@ -7239,7 +7238,7 @@ static int b43_wireless_core_init(struct b43_wldev *dev)
 	 * and so is HOSTF5 bit 15, with which the microcode keeps probe
 	 * requests for itself.
 	 */
-	if (dev->dev->core_rev >= 42 || phy->type == B43_PHYTYPE_LP ||
+	if (b43_is_ac_core(dev) || phy->type == B43_PHYTYPE_LP ||
 	    phy->type == B43_PHYTYPE_LCN || phy->type == B43_PHYTYPE_LCN40) {
 		b43_shm_write16(dev, B43_SHM_SHARED,
 				B43_SHM_SH_MAXBFRAMES, 8);
@@ -7257,7 +7256,7 @@ static int b43_wireless_core_init(struct b43_wldev *dev)
 	/* The AC-PHY scans them in b43_phy_ac_op_switch_channel() */
 	if (phy->type == B43_PHYTYPE_LCN)
 		b43_rate_dirmap_read(dev);
-	if (dev->dev->core_rev >= 42 || phy->type == B43_PHYTYPE_LP ||
+	if (b43_is_ac_core(dev) || phy->type == B43_PHYTYPE_LP ||
 	    phy->type == B43_PHYTYPE_LCN40) {
 		if (phy->type == B43_PHYTYPE_LP ||
 		    phy->type == B43_PHYTYPE_LCN40)
