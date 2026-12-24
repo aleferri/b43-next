@@ -1223,8 +1223,16 @@ static int b43_generate_txhdr_ac(struct b43_wldev *dev, u8 *_txhdr,
 	txhdr->frame_len = cpu_to_le16(len);
 	if (key) {
 		u8 kidx = key->hw_key_idx;
-		u8 cipher = b43_sec_algo_fw(dev, dev->key[kidx].algorithm);
+		u8 cipher;
 
+		/*
+		 * As in the older header path: a slot that no longer holds a
+		 * key drops the frame rather than send it with no cipher.
+		 */
+		if (B43_WARN_ON(kidx >= ARRAY_SIZE(dev->key)) ||
+		    unlikely(!dev->key[kidx].keyconf))
+			return -ENOKEY;
+		cipher = b43_sec_algo_fw(dev, dev->key[kidx].algorithm);
 		txhdr->cipher_bss = FIELD_PREP(B43_TXH_AC_CIPHER, cipher);
 		txhdr->key_idx = b43_kidx_to_fw(dev, kidx);
 	}

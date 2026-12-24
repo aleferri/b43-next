@@ -6305,8 +6305,10 @@ static int b43_op_set_key(struct ieee80211_hw *hw, enum set_key_cmd cmd,
 		 * still has its hw_key_idx. Clear the slot only while it holds
 		 * this key, so a stale disable cannot evict whatever took it.
 		 */
-		if (dev->key[key->hw_key_idx].keyconf != key)
+		if (dev->key[key->hw_key_idx].keyconf != key) {
+			err = 0;
 			break;
+		}
 		err = b43_key_clear(dev, key->hw_key_idx);
 		if (err)
 			return err;
@@ -7518,10 +7520,18 @@ static void b43_sta_beside(struct b43_wldev *dev, struct ieee80211_vif *vif)
 
 		if (!k || algorithm != B43_SEC_ALGO_AES)
 			continue;
+		/*
+		 * With no row free, put the key back in its group key slot:
+		 * mac80211 still has hw_key_idx on it.
+		 */
 		b43_key_clear(dev, i);
 		if (b43_key_write(dev, -1, algorithm, k->key, k->keylen,
-				  zero, k))
+				  zero, k)) {
 			b43warn(wl, "AP group key not moved to a per-row slot\n");
+			if (b43_key_write(dev, i, algorithm, k->key, k->keylen,
+					  NULL, k))
+				b43err(wl, "AP group key %u lost\n", i);
+		}
 	}
 	b43_sta_amt_upload(dev);
 }
@@ -8363,9 +8373,8 @@ static int b43_setup_bands(struct b43_wldev *dev,
 
 	/*
 	 * The station's self row is the last MBSS row (B43_AMT_STA_SELF). The
-	 * APs beside it, capped at B43_STA_AP_MAX, take the rows above it, so
-	 * it must stay below the lowest of theirs. This ties the cap to the
-	 * row: raising B43_STA_AP_MAX to B43_MBSS_MAX would overlap them.
+	 * APs beside it, capped at B43_STA_AP_MAX by the interface combination,
+	 * take the rows above it, so it must stay below the lowest of theirs.
 	 */
 	BUILD_BUG_ON(B43_AMT_STA_SELF >= B43_AMT_MBSS(B43_STA_AP_MAX - 1));
 
