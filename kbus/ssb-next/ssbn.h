@@ -17,6 +17,23 @@
 #endif
 #define SSBN_BFL2_HI_ANAPACTRL_5G	SSB_BFL2_HI_ANAPACTRL_5G
 
+/* The kernel's bcma has no SDIO host: no such board's values */
+struct ssbn_sprom_sdio {
+	s8 cck_pwr_idx_corr;
+	u8 rfreg033;
+	u8 pacalidx2g;
+	u8 bphyscale;
+	u32 swctrlmap_5g[5];
+};
+
+static inline const struct ssbn_sprom_sdio *
+ssbn_sprom_sdio(const struct ssb_sprom *sprom)
+{
+	static const struct ssbn_sprom_sdio none;
+
+	return &none;
+}
+
 #define ssbn_block_read ssb_block_read
 #define ssbn_block_write ssb_block_write
 #define SSBN_BOARD_BCM4309G SSB_BOARD_BCM4309G

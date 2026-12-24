@@ -111,6 +111,26 @@ static const struct b43_fw_range b43_fw_revs_pre_ac[] = {
 			 .new_kidx_api = true, .g_chanid_number = true } },
 };
 
+/*
+ * rx_pio_pad: seen with 727.317, the BCM4330's (the microcode its firmware
+ * 5.90.195.114 uploads), whose PIO was run behind SDIO.
+ */
+static const struct b43_fw_range b43_fw_revs_ucode25_lcn[] = {
+	{ 0, 350, { B43_FW_PRE_AC, .hdr = &b43_hdr_351,
+		      .deprecated = true } },
+	{ 351, 409, { B43_FW_PRE_AC, .hdr = &b43_hdr_351,
+		      .new_kidx_api = true, .deprecated = true } },
+	{ 410, 507, { B43_FW_PRE_AC, .hdr = &b43_hdr_410,
+		      .new_kidx_api = true } },
+	{ 508, 597, { B43_FW_PRE_AC, .hdr = &b43_hdr_410,
+		      .new_kidx_api = true, .g_chanid_number = true } },
+	{ 598, 726, { B43_FW_PRE_AC, .hdr = &b43_hdr_598,
+		      .new_kidx_api = true, .g_chanid_number = true } },
+	{ 727, 0xffff, { B43_FW_PRE_AC, .hdr = &b43_hdr_598,
+			 .new_kidx_api = true, .g_chanid_number = true,
+			 .rx_pio_pad = true } },
+};
+
 static const struct b43_fw_range b43_fw_revs_ucode24_lcn[] = {
 	{ 0, 350, { B43_FW_PRE_AC, .hdr = &b43_hdr_351,
 		      .deprecated = true } },
@@ -233,7 +253,7 @@ B43_FW_FAMILY(ucode16_lp, b43_fw_revs_pre_ac);
 B43_FW_FAMILY(ucode16_mimo, b43_fw_revs_pre_ac);
 B43_FW_FAMILY(ucode22_mimo, b43_fw_revs_pre_ac);
 B43_FW_FAMILY(ucode24_lcn, b43_fw_revs_ucode24_lcn);
-B43_FW_FAMILY(ucode25_lcn, b43_fw_revs_pre_ac);
+B43_FW_FAMILY(ucode25_lcn, b43_fw_revs_ucode25_lcn);
 B43_FW_FAMILY(ucode25_mimo, b43_fw_revs_pre_ac);
 B43_FW_FAMILY(ucode26_mimo, b43_fw_revs_pre_ac);
 B43_FW_FAMILY(ucode29_mimo, b43_fw_revs_pre_ac);

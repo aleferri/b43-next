@@ -57,6 +57,15 @@ struct ssbn_sprom_rxgains {
 	u8 trelnabyp[3];
 };
 
+/* What only the file of an SDIO board has */
+struct ssbn_sprom_sdio {
+	s8 cck_pwr_idx_corr;	/* cckPwrIdxCorr */
+	u8 rfreg033;
+	u8 pacalidx2g;
+	u8 bphyscale;
+	u32 swctrlmap_5g[5];
+};
+
 struct ssbn_sprom {
 	u8 revision;
 	u8 il0mac[6] __aligned(sizeof(u16));	/* MAC address for 802.11b/g */
@@ -233,6 +242,7 @@ struct ssbn_sprom {
 	/* from sromrev 10 */
 	u16 cckpwroffset;
 	u32 swctrlmap_2g[5];
+	struct ssbn_sprom_sdio sdio;
 
 	/* SROM rev 11. Populated by the rev 11 extractor from the device's
 	 * SPROM, or by bcm47xx_sprom from NVRAM on a board without one; zero
@@ -293,6 +303,12 @@ struct ssbn_sprom {
 	u16 tssifloor2g;
 	u16 tssifloor5g[4];
 };
+
+static inline const struct ssbn_sprom_sdio *
+ssbn_sprom_sdio(const struct ssbn_sprom *sprom)
+{
+	return &sprom->sdio;
+}
 
 /*
  * A SROM rev 11 antenna gain byte, agbg0 or aga0, in quarter dB: whole dB in

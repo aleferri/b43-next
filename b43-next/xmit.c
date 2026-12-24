@@ -1807,55 +1807,33 @@ static bool b43_rx_ht_sig_by_crc(struct b43_wldev *dev, u32 macstat)
 	       dev->phy.type == B43_PHYTYPE_LCN40;
 }
 
+/*
+ * The HT-SIG of a received MPDU, NULL if it is not a valid one. The first MPDU
+ * of an A-MPDU has it, the later ones have zeros there.
+ */
 static const u8 *b43_rx_ht_plcp(struct b43_wldev *dev, const u8 *plcp,
-				u32 macstat, u16 mactime, u16 channel)
+				u32 macstat)
 {
-	u64 now;
-	u32 tsf;
-
 	if (get_unaligned_le32(plcp) || get_unaligned_le16(plcp + 4)) {
-		dev->rx_ht_valid = false;
 		if ((plcp[0] & 0x7f) >= 8 * hweight8(dev->rxchain))
 			return NULL;
 		if (b43_rx_ht_sig_by_crc(dev, macstat) &&
 		    !b43_ht_sig_crc_valid(plcp))
 			return NULL;
-		if ((plcp[3] & 0x08) && !(macstat & B43_RX_MAC_RXST_VALID)) {
-			now = ktime_get_ns();
-			tsf = b43_read32(dev, B43_MMIO_REV3PLUS_TSF_LOW);
+		if ((plcp[3] & 0x08) && !(macstat & B43_RX_MAC_RXST_VALID))
 			memcpy(dev->rx_ht_plcp, plcp, sizeof(dev->rx_ht_plcp));
-			dev->rx_ht_tsf = tsf - (u16)(tsf - mactime);
-			dev->rx_ht_channel = channel;
-			dev->rx_ht_deadline = now + 64 * NSEC_PER_MSEC;
-			dev->rx_ht_valid = true;
-		}
 		return plcp;
 	}
 
-	if (!dev->rx_ht_valid || (u16)dev->rx_ht_tsf != mactime ||
-	    dev->rx_ht_channel != channel ||
-	    ktime_get_ns() >= dev->rx_ht_deadline)
-		goto invalid;
-	/* Resolve the TSF epoch too: equal low 16 bits can belong to a later
-	 * PPDU even when an older first member was processed only recently. */
-	tsf = b43_read32(dev, B43_MMIO_REV3PLUS_TSF_LOW);
-	if (tsf - (u16)(tsf - mactime) != dev->rx_ht_tsf)
-		goto invalid;
-	if (macstat & B43_RX_MAC_RXST_VALID)
-		dev->rx_ht_valid = false;
-	return dev->rx_ht_plcp;
-
-invalid:
 	/*
-	 * An MPDU without an HT-SIG that no first MPDU of its PPDU vouches
-	 * for (why the HT-SIG is missing is not known). Its FCS is good, only
-	 * its rate is unknown: it gets the last HT-SIG's, as dropping it loses
-	 * an MPDU the block ack already acknowledged and mac80211's reorder
-	 * buffer waits out every such hole. On a BCM4331 receiving MCS 15
-	 * A-MPDUs with the short guard interval that was 2% of them, and TCP
-	 * fell to 13 Mbit/s.
+	 * An MPDU without an HT-SIG gets the last one, also if its first MPDU
+	 * was not seen (why the HT-SIG is missing then is not known). Its FCS
+	 * is good, only its rate is unknown: dropping it loses an MPDU the
+	 * block ack already acknowledged and mac80211's reorder buffer waits
+	 * out every such hole. On a BCM4331 receiving MCS 15 A-MPDUs with the
+	 * short guard interval that was 2% of them, and TCP fell to
+	 * 13 Mbit/s.
 	 */
-	dev->rx_ht_valid = false;
 	return dev->rx_ht_plcp;
 }
 
@@ -2134,8 +2112,6 @@ void b43_rx(struct b43_wldev *dev, struct sk_buff *skb, const void *_rxhdr)
 	if (b43_ht_core(dev) &&
 	    (phystat0 & B43_RX_PHYST0_FTYPE) == B43_RX_PHYST0_STD_N)
 		goto drop;
-	if (ht && !(phystat0 & B43_RX_PHYST0_PRE_N))
-		dev->rx_ht_valid = false;
 
 	if (unlikely(macstat & B43_RX_MAC_FCSERR)) {
 		/* The BCM43227's microcode counts all of them. */
@@ -2155,7 +2131,7 @@ void b43_rx(struct b43_wldev *dev, struct sk_buff *skb, const void *_rxhdr)
 		    !(status.flag & RX_FLAG_FAILED_PLCP_CRC) &&
 		    skb->len >= sizeof(struct b43_plcp_hdr6) + padding)
 			ht_plcp = b43_rx_ht_plcp(dev, skb->data + padding,
-						 macstat, mactime, chanstat);
+						 macstat);
 	}
 	/*
 	 * Decryption with the given key failed: drop the packet, which the key
@@ -2393,8 +2369,6 @@ void b43_rx(struct b43_wldev *dev, struct sk_buff *skb, const void *_rxhdr)
 #endif
 	return;
 drop:
-	if (!ht_plcp)
-		dev->rx_ht_valid = false;
 	dev_kfree_skb_any(skb);
 }
 

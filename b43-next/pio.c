@@ -241,7 +241,9 @@ int b43_pio_init(struct b43_wldev *dev)
 
 	b43_write32(dev, B43_MMIO_MACCTL, b43_read32(dev, B43_MMIO_MACCTL)
 		    & ~B43_MACCTL_BE);
-	b43_shm_write16(dev, B43_SHM_SHARED, B43_SHM_SH_RXPADOFF, 0);
+	/* The older microcodes' word; 727's initial values put a 2 there */
+	if (!dev->fw.layout.rx_pio_pad)
+		b43_shm_write16(dev, B43_SHM_SHARED, B43_SHM_SH_RXPADOFF, 0);
 
 	pio->tx_queue_AC_BK = b43_setup_pioqueue_tx(dev, 0);
 	if (!pio->tx_queue_AC_BK)
@@ -613,8 +615,9 @@ static bool pio_rx_frame(struct b43_pio_rxqueue *q)
 	struct b43_wl *wl = dev->wl;
 	u16 len;
 	u32 macstat = 0;
-	unsigned int padding;
+	unsigned int padding, fifo_pad, n;
 	int timedout;
+	u8 *data;
 	struct sk_buff *skb;
 	const char *err_msg = NULL;
 	struct b43_rxhdr_fw4 *rxhdr =
@@ -655,7 +658,6 @@ static bool pio_rx_frame(struct b43_pio_rxqueue *q)
 	}
 	if (timedout) {
 		b43warn(q->dev->wl, "PIO RX timed out\n");
-		dev->rx_ht_valid = false;
 		return true;
 	}
 
@@ -695,6 +697,15 @@ static bool pio_rx_frame(struct b43_pio_rxqueue *q)
 	 * due to the RX-header being 30 bytes. In case the frame is
 	 * unaligned, we pad another 2 bytes. */
 	padding = (macstat & B43_RX_MAC_PADDING) ? 2 : 0;
+	/*
+	 * b43_rx() takes those 2 before the PLCP header. 727.317, on the
+	 * BCM4330, puts them into the FIFO there, outside the length: 145
+	 * bytes for the 143 of a QoS frame, whose FIFO a read of the length
+	 * alone left a word short, so that no frame came after it. For the
+	 * others the gap is left here.
+	 */
+	fifo_pad = dev->fw.layout.rx_pio_pad ? padding : 0;
+	n = len + fifo_pad;
 	skb = dev_alloc_skb(len + padding + 2);
 	if (unlikely(!skb)) {
 		err_msg = "Out of memory";
@@ -702,11 +713,12 @@ static bool pio_rx_frame(struct b43_pio_rxqueue *q)
 	}
 	skb_reserve(skb, 2);
 	skb_put(skb, len + padding);
+	data = skb->data + padding - fifo_pad;
 	if (q->rev >= 8) {
-		b43_block_read(dev, skb->data + padding, (len & ~3),
+		b43_block_read(dev, data, (n & ~3),
 			       q->mmio_base + B43_PIO8_RXDATA,
 			       sizeof(u32));
-		if (len & 3) {
+		if (n & 3) {
 			u8 *tail = wl->pio_tailspace;
 			BUILD_BUG_ON(sizeof(wl->pio_tailspace) < 4);
 
@@ -714,26 +726,13 @@ static bool pio_rx_frame(struct b43_pio_rxqueue *q)
 			b43_block_read(dev, tail, 4,
 				       q->mmio_base + B43_PIO8_RXDATA,
 				       sizeof(u32));
-			switch (len & 3) {
-			case 3:
-				skb->data[len + padding - 3] = tail[0];
-				skb->data[len + padding - 2] = tail[1];
-				skb->data[len + padding - 1] = tail[2];
-				break;
-			case 2:
-				skb->data[len + padding - 2] = tail[0];
-				skb->data[len + padding - 1] = tail[1];
-				break;
-			case 1:
-				skb->data[len + padding - 1] = tail[0];
-				break;
-			}
+			memcpy(data + (n & ~3), tail, n & 3);
 		}
 	} else {
-		b43_block_read(dev, skb->data + padding, (len & ~1),
+		b43_block_read(dev, data, (n & ~1),
 			       q->mmio_base + B43_PIO_RXDATA,
 			       sizeof(u16));
-		if (len & 1) {
+		if (n & 1) {
 			u8 *tail = wl->pio_tailspace;
 			BUILD_BUG_ON(sizeof(wl->pio_tailspace) < 2);
 
@@ -741,7 +740,7 @@ static bool pio_rx_frame(struct b43_pio_rxqueue *q)
 			b43_block_read(dev, tail, 2,
 				       q->mmio_base + B43_PIO_RXDATA,
 				       sizeof(u16));
-			skb->data[len + padding - 1] = tail[0];
+			data[n - 1] = tail[0];
 		}
 	}
 
@@ -750,7 +749,6 @@ static bool pio_rx_frame(struct b43_pio_rxqueue *q)
 	return true;
 
 rx_error:
-	dev->rx_ht_valid = false;
 	if (err_msg)
 		b43warn(q->dev->wl, "PIO RX error: %s\n", err_msg);
 	if (q->rev >= 8)

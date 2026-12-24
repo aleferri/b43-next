@@ -829,6 +829,13 @@ struct b43_dma {
 	bool parity; /* Check for parity */
 	bool index_is_addr; /* DMA64 index registers hold descriptor addresses */
 	bool need_sync; /* Streaming buffers need syncs: not DMA coherent */
+	/*
+	 * Behind SDIO the rings and their buffers in the chip's own RAM:
+	 * ram_size bytes from address 0 of its backplane, 0 where they are
+	 * in the host's memory. ram_next is the first byte not yet given to
+	 * a ring.
+	 */
+	u32 ram_size, ram_next;
 };
 
 struct b43_pio_txqueue;
@@ -1057,12 +1064,8 @@ struct b43_wldev {
 	u8 rxchain;
 	/* Channel of the N-PHY noise round in progress. */
 	unsigned int noise_channel;
-	/* HT receive rate context, protected by wl->mutex. */
-	u64 rx_ht_deadline;
-	u32 rx_ht_tsf;
-	u16 rx_ht_channel;
+	/* The last A-MPDU's HT-SIG, protected by wl->mutex. */
 	u8 rx_ht_plcp[6];
-	bool rx_ht_valid;
 	/* Acked A-MPDU TX status awaiting its Block Ack bitmap package. */
 	u32 ampdu_txstat[2];
 	bool ampdu_txstat_pending;

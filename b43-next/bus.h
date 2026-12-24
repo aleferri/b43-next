@@ -35,6 +35,15 @@ struct b43_bus_dev {
 	void (*block_write)(struct b43_bus_dev *dev, const void *buffer,
 			    size_t count, u16 offset, u8 reg_width);
 	bool flush_writes;
+	/*
+	 * The chip's own RAM, where the DMA rings go behind SDIO: the RAM made
+	 * ready and its size, then words read or written at an address of the
+	 * chip's backplane, to or from a buffer the host can DMA. NULL where
+	 * the rings are in the host's memory.
+	 */
+	int (*ram_init)(struct b43_bus_dev *dev, u32 *size);
+	int (*ram_rw)(struct b43_bus_dev *dev, u32 addr, void *buf,
+		      size_t len, bool write);
 
 	struct device *dev;
 	struct device *dma_dev;
@@ -88,12 +97,24 @@ static inline bool b43_bus_host_is_pci(struct b43_bus_dev *dev)
 
 static inline bool b43_bus_host_is_sdio(struct b43_bus_dev *dev)
 {
-#ifdef CONFIG_B43_NEXT_SSB
-	return (dev->bus_type == B43_BUS_SSB &&
-		dev->sdev->bus->bustype == SSBN_BUSTYPE_SDIO);
-#else
-	return false;
+#ifdef CONFIG_B43_NEXT_BCMA
+	if (dev->bus_type == B43_BUS_BCMA)
+		return (dev->bdev->bus->hosttype == BCMN_HOSTTYPE_SDIO);
 #endif
+#ifdef CONFIG_B43_NEXT_SSB
+	if (dev->bus_type == B43_BUS_SSB)
+		return (dev->sdev->bus->bustype == SSBN_BUSTYPE_SDIO);
+#endif
+	return false;
+}
+
+/*
+ * Whether a 16-bit access reaches the register twice, as bcma-next's SDIO
+ * host has to make them: no good for a data port that steps.
+ */
+static inline bool b43_bus_16bit_twice(struct b43_bus_dev *dev)
+{
+	return b43_bus_is_bcma(dev) && b43_bus_host_is_sdio(dev);
 }
 
 struct b43_bus_dev *b43_bus_dev_bcma_init(struct bcmn_device *core);

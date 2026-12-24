@@ -2,8 +2,10 @@
 /*
  * Driver side of the LCN-PHY harness, built against the kernel headers like
  * the driver. It compiles phy_lcn.c into this file to reach its static
- * functions, puts a BCM4313 (chip rev 1, core rev 24, LCN-PHY rev 1, radio
- * 2064 rev 1) on a bus whose accesses go to trace.cpp, and runs one flow.
+ * functions, puts a chip on a bus whose accesses go to trace.cpp, and runs one
+ * flow. The chip is a BCM4313 (chip rev 1, core rev 24, LCN-PHY rev 1, radio
+ * 2064 rev 1) unless LCN_CHIP, LCN_CHIP_REV, LCN_CORE_REV, LCN_PHY_REV,
+ * LCN_RADIO and LCN_RADIO_REV say another.
  * Nothing of b43 is modified.
  */
 #include "lcn_trace.h"
@@ -85,7 +87,8 @@ static void fill_sprom(void)
 	sprom.boardflags_hi = bf >> 16;
 	sprom.boardflags2_lo = bf2 & 0xffff;
 	sprom.boardflags2_hi = bf2 >> 16;
-	sprom.maxpwr_bg = lcn_nvram("pa0maxpwr", 0);
+	/* a SDIO board's file has the second name */
+	sprom.maxpwr_bg = lcn_nvram("pa0maxpwr", lcn_nvram("maxp2ga0", 0));
 	sprom.itssi_bg = lcn_nvram("pa0itssit", 0);
 	sprom.pa0b0 = lcn_nvram("pa0b0", 0);
 	sprom.pa0b1 = lcn_nvram("pa0b1", 0);
@@ -103,6 +106,18 @@ static void fill_sprom(void)
 	sprom.rssismf2g = lcn_nvram("rssismf2g", 0);
 	sprom.rssismc2g = lcn_nvram("rssismc2g", 0);
 	sprom.rssisav2g = lcn_nvram("rssisav2g", 0);
+	sprom.pa1lob0 = lcn_nvram("pa1lob0", 0);
+	sprom.pa1lob1 = lcn_nvram("pa1lob1", 0);
+	sprom.pa1lob2 = lcn_nvram("pa1lob2", 0);
+	sprom.pa1b0 = lcn_nvram("pa1b0", 0);
+	sprom.pa1b1 = lcn_nvram("pa1b1", 0);
+	sprom.pa1b2 = lcn_nvram("pa1b2", 0);
+	sprom.pa1hib0 = lcn_nvram("pa1hib0", 0);
+	sprom.pa1hib1 = lcn_nvram("pa1hib1", 0);
+	sprom.pa1hib2 = lcn_nvram("pa1hib2", 0);
+	sprom.rssismf5g = lcn_nvram("rssismf5g", 0);
+	sprom.rssismc5g = lcn_nvram("rssismc5g", 0);
+	sprom.rssisav5g = lcn_nvram("rssisav5g", 0);
 	sprom.tri2g = lcn_nvram("tri2g", 0);
 	sprom.fem.ghz2.tssipos = lcn_nvram("tssipos2g", 0);
 	sprom.fem.ghz2.tr_iso = lcn_nvram("triso2g", 0);
@@ -114,12 +129,25 @@ static void fill_sprom(void)
 	sprom.freqoffset_corr = lcn_nvram("freqoffset_corr", 0);
 	sprom.iqcal_swp_dis = lcn_nvram("iqcal_swp_dis", 0);
 	sprom.hw_iqcal_en = lcn_nvram("hw_iqcal_en", 0);
+	for (k = 0; k < ARRAY_SIZE(sprom.swctrlmap_2g); k++)
+		sprom.swctrlmap_2g[k] = lcn_nvram_at("swctrlmap_2g", k, 0);
+	for (k = 0; k < ARRAY_SIZE(sprom.sdio.swctrlmap_5g); k++)
+		sprom.sdio.swctrlmap_5g[k] = lcn_nvram_at("swctrlmap_5g", k, 0);
+	sprom.cckpwroffset = lcn_nvram("cckPwrOffset", 0);
+	sprom.sdio.cck_pwr_idx_corr = lcn_nvram("cckPwrIdxCorr", 0);
+	sprom.sdio.rfreg033 = lcn_nvram("rfreg033", 0);
+	sprom.sdio.pacalidx2g = lcn_nvram("pacalidx2g", 0);
+	sprom.sdio.bphyscale = lcn_nvram("bphyscale", 0);
 }
 
 static struct b43_wldev *setup(void)
 {
 	chan.hw_value = lcn_env("LCN_CHANNEL", 1);
 	chan.center_freq = chan.hw_value == 14 ? 2484 : 2407 + 5 * chan.hw_value;
+	if (chan.hw_value > 14) {
+		chan.band = NL80211_BAND_5GHZ;
+		chan.center_freq = 5000 + 5 * chan.hw_value;
+	}
 	hw.conf.chandef.chan = &chan;
 	hw.conf.chandef.width = NL80211_CHAN_WIDTH_20;
 	hw.conf.chandef.center_freq1 = chan.center_freq;
@@ -141,9 +169,9 @@ static struct b43_wldev *setup(void)
 	busdev.read32 = bus_read32;
 	busdev.write32 = bus_write32;
 	busdev.flush_writes = false;
-	busdev.chip_id = 0x4313;
-	busdev.chip_rev = 1;
-	busdev.core_rev = 24;
+	busdev.chip_id = lcn_env("LCN_CHIP", 0x4313);
+	busdev.chip_rev = lcn_env("LCN_CHIP_REV", 1);
+	busdev.core_rev = lcn_env("LCN_CORE_REV", 24);
 	busdev.bus_sprom = &sprom;
 	fill_sprom();
 	busdev.board_rev = sprom.board_rev;
@@ -153,9 +181,9 @@ static struct b43_wldev *setup(void)
 	wldev.phy.ops = &b43_phyops_lcn;
 	wldev.phy.lcn = &phy_lcn;
 	wldev.phy.type = B43_PHYTYPE_LCN;
-	wldev.phy.rev = 1;
-	wldev.phy.radio_ver = 0x2064;
-	wldev.phy.radio_rev = 1;
+	wldev.phy.rev = lcn_env("LCN_PHY_REV", 1);
+	wldev.phy.radio_ver = lcn_env("LCN_RADIO", 0x2064);
+	wldev.phy.radio_rev = lcn_env("LCN_RADIO_REV", 1);
 	wldev.phy.channel = chan.hw_value;
 	wldev.phy.chandef = &hw.conf.chandef;
 	lcn_dev = &wldev;

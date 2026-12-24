@@ -172,6 +172,112 @@ static void bcmn_pmu2_pll_init0(struct bcmn_drv_cc *cc, u32 xtalfreq)
 	/* TODO: Do we need to update OTP? */
 }
 
+/* The PLL of the BCM4330 behind SDIO, at 960 MHz, for each crystal (kHz) */
+struct bcmn_pmu1_xtaltab {
+	u16 fref;
+	u8 xf;			/* for the PMU control register */
+	u8 p1div;
+	u8 ndiv_int;
+	u32 ndiv_frac;
+};
+
+static const struct bcmn_pmu1_xtaltab bcmn_pmu1_xtaltab_960[] = {
+	{ 12000,  1, 1, 0x50, 0x000000 }, { 13000,  2, 1, 0x49, 0xd89d89 },
+	{ 14400,  3, 1, 0x42, 0xaaaaaa }, { 15360,  4, 1, 0x3e, 0x800000 },
+	{ 16200,  5, 1, 0x39, 0x425ed0 }, { 16800,  6, 1, 0x39, 0x249249 },
+	{ 19200,  7, 1, 0x32, 0x000000 }, { 19800,  8, 1, 0x30, 0x7c1f07 },
+	{ 20000,  9, 1, 0x30, 0x000000 }, { 25000, 10, 1, 0x26, 0x666666 },
+	{ 26000, 11, 1, 0x24, 0xec4ec4 }, { 30000, 12, 1, 0x20, 0x000000 },
+	{ 37400, 13, 2, 0x33, 0x563ef9 }, { 38400, 14, 2, 0x32, 0x000000 },
+	{ 40000, 15, 2, 0x30, 0x000000 }, { 48000, 16, 2, 0x28, 0x000000 },
+};
+
+static u32 bcmn_pmu_4330_alp_clock(struct bcmn_drv_cc *cc)
+{
+	u32 xf = FIELD_GET(BCMN_CC_PMU_CTL_XTALFREQ,
+			   bcmn_pmu_read32(cc, BCMN_CC_PMU_CTL));
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(bcmn_pmu1_xtaltab_960); i++)
+		if (bcmn_pmu1_xtaltab_960[i].xf == xf)
+			return bcmn_pmu1_xtaltab_960[i].fref * 1000;
+	return 37400 * 1000;
+}
+
+static void bcmn_pmu_4330_pll_init(struct bcmn_drv_cc *cc, u32 xtalfreq)
+{
+	struct bcmn_bus *bus = cc->core->bus;
+	const struct bcmn_pmu1_xtaltab *xt = NULL;
+	static const u32 masks[4] = {
+		BCMN_CC_PMU1_PLL0_PC0_P1DIV_MASK |
+		BCMN_CC_PMU1_PLL0_PC0_P2DIV_MASK,
+		0xffffffff,
+		BCMN_CC_PMU1_PLL0_PC2_M5DIV_MASK |
+		BCMN_CC_PMU1_PLL0_PC2_M6DIV_MASK |
+		BCMN_CC_PMU1_PLL0_PC2_NDIV_MODE_MASK |
+		BCMN_CC_PMU1_PLL0_PC2_NDIV_INT_MASK,
+		BCMN_CC_PMU1_PLL0_PC3_NDIV_FRAC_MASK,
+	};
+	u32 ctl[4], val;
+	bool set = true;
+	int i;
+
+	/* Strapped for USB the PLL runs at 1440 MHz */
+	if ((cc->status & BCMN_CC_CHIPST_4330_MODE) >=
+	    BCMN_CC_CHIPST_4330_MODE_USB) {
+		bcmn_err(bus, "PLL setup for the USB strap is not known\n");
+		return;
+	}
+	for (i = 0; i < ARRAY_SIZE(bcmn_pmu1_xtaltab_960); i++)
+		if (bcmn_pmu1_xtaltab_960[i].fref == xtalfreq)
+			xt = &bcmn_pmu1_xtaltab_960[i];
+	if (!xt) {
+		bcmn_err(bus, "No PLL setup for a crystal of %u kHz\n",
+			 xtalfreq);
+		return;
+	}
+
+	ctl[0] = FIELD_PREP(BCMN_CC_PMU1_PLL0_PC0_P1DIV_MASK, xt->p1div) |
+		 FIELD_PREP(BCMN_CC_PMU1_PLL0_PC0_P2DIV_MASK, 1);
+	ctl[1] = 0x01010101 * (960 / 80);		/* M1 to M4: 80 MHz */
+	ctl[2] = FIELD_PREP(BCMN_CC_PMU1_PLL0_PC2_M5DIV_MASK, 960 / 160) |
+		 FIELD_PREP(BCMN_CC_PMU1_PLL0_PC2_M6DIV_MASK, 960 / 80) |
+		 FIELD_PREP(BCMN_CC_PMU1_PLL0_PC2_NDIV_MODE_MASK,
+			    BCMN_CC_PMU1_PLL0_PC2_NDIV_MODE_MFB) |
+		 FIELD_PREP(BCMN_CC_PMU1_PLL0_PC2_NDIV_INT_MASK, xt->ndiv_int);
+	ctl[3] = FIELD_PREP(BCMN_CC_PMU1_PLL0_PC3_NDIV_FRAC_MASK, xt->ndiv_frac);
+
+	for (i = 0; i < ARRAY_SIZE(ctl); i++) {
+		val = bcmn_chipco_pll_read(cc, BCMN_CC_PMU_PLL_CTL0 + i);
+		if ((val & masks[i]) != ctl[i])
+			set = false;
+	}
+	val = bcmn_pmu_read32(cc, BCMN_CC_PMU_CTL);
+	if (set && FIELD_GET(BCMN_CC_PMU_CTL_XTALFREQ, val) == xt->xf) {
+		bcmn_debug(bus, "PLL already set for %u kHz\n", xt->fref);
+		return;
+	}
+
+	/* Off while it changes: the backplane is on the crystal's clock then */
+	val = (u32)~(BCMN_RES_4330_HT_AVAIL | BCMN_RES_4330_MACPHY_CLKAVAIL);
+	bcmn_pmu_mask32(cc, BCMN_CC_PMU_MINRES_MSK, val);
+	bcmn_pmu_mask32(cc, BCMN_CC_PMU_MAXRES_MSK, val);
+	fsleep(100);
+	bcmn_wait_value(cc->core, BCMN_CLKCTLST, BCMN_CLKCTLST_HAVEHT, 0,
+			msecs_to_jiffies(20));
+
+	for (i = 0; i < ARRAY_SIZE(ctl); i++)
+		bcmn_chipco_pll_maskset(cc, BCMN_CC_PMU_PLL_CTL0 + i,
+					~masks[i], ctl[i]);
+	bcmn_pmu_set32(cc, BCMN_CC_PMU_CTL, BCMN_CC_PMU_CTL_PLL_UPD);
+	bcmn_pmu_maskset32(cc, BCMN_CC_PMU_CTL,
+			   ~(BCMN_CC_PMU_CTL_ILP_DIV | BCMN_CC_PMU_CTL_XTALFREQ),
+			   FIELD_PREP(BCMN_CC_PMU_CTL_ILP_DIV,
+				      DIV_ROUND_UP(xt->fref, 128) - 1) |
+			   FIELD_PREP(BCMN_CC_PMU_CTL_XTALFREQ, xt->xf));
+	bcmn_info(bus, "PLL set for a crystal of %u kHz\n", xt->fref);
+}
+
 /* BCM4352/BCM4360: only chip rev 3 has been captured. */
 static void bcmn_pmu_4360_pll_init(struct bcmn_drv_cc *cc)
 {
@@ -224,10 +330,62 @@ static void bcmn_pmu_pll_init(struct bcmn_drv_cc *cc)
 			xtalfreq = 20000;
 		bcmn_pmu2_pll_init0(cc, xtalfreq);
 		break;
+	case BCMN_CHIP_ID_BCM4330:
+		/* What the board says over what the 32 kHz clock measures */
+		bcmn_pmu_4330_pll_init(cc, bus->xtalfreq ?: xtalfreq);
+		break;
 	case BCMN_CHIP_ID_BCM4352:
 	case BCMN_CHIP_ID_BCM4360:
 		bcmn_pmu_4360_pll_init(cc);
 		break;
+	}
+}
+
+/*
+ * The resources' up and down times and what they depend on, as the firmware
+ * 5.90.195.114 sets them on a chip just powered. They outlive everything but
+ * the loss of its power: a driver loaded later finds them set.
+ */
+static void bcmn_pmu_4330_resources_init(struct bcmn_drv_cc *cc)
+{
+	static const struct {
+		u32 res;
+		u32 updown;
+	} times[] = {
+		{ BCMN_RES_4330_HT_AVAIL, 0x0e02 },
+		{ BCMN_RES_4330_XTAL_PU, 0x2401 },
+		{ BCMN_RES_4330_CBUCK_PWM, 0x0201 },
+		{ BCMN_RES_4330_CBUCK_LP_PWM, 0x0401 },
+	};
+	static const struct {
+		u32 res;
+		u32 clear;
+		u32 set;
+	} deps[] = {
+		/* Without these the 5 GHz switches stay off at 2.4 GHz too */
+		{ BCMN_RES_4330_MACPHY_CLKAVAIL, 0,
+		  BCMN_RES_4330_5GRX_PWRSW_PU | BCMN_RES_4330_5GTX_PWRSW_PU |
+		  BCMN_RES_4330_5G_LOGEN_PWRSW_PU },
+		{ BCMN_RES_4330_SYNTH_PWRSW_PU,
+		  BCMN_RES_4330_CBUCK_BURST | BCMN_RES_4330_CBUCK_LP_PWM |
+		  BCMN_RES_4330_CBUCK_PWM | BCMN_RES_4330_LNLDO_PU, 0 },
+		{ BCMN_RES_4330_XTAL_PU,
+		  BCMN_RES_4330_CBUCK_LP_PWM | BCMN_RES_4330_CBUCK_PWM, 0 },
+		{ BCMN_RES_4330_LNLDO_PU,
+		  BCMN_RES_4330_CBUCK_LP_PWM | BCMN_RES_4330_CBUCK_PWM, 0 },
+	};
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(times); i++) {
+		bcmn_pmu_write32(cc, BCMN_CC_PMU_RES_TABSEL,
+				 __ffs(times[i].res));
+		bcmn_pmu_write32(cc, BCMN_CC_PMU_RES_UPDNTM, times[i].updown);
+	}
+	for (i = 0; i < ARRAY_SIZE(deps); i++) {
+		bcmn_pmu_write32(cc, BCMN_CC_PMU_RES_TABSEL,
+				 __ffs(deps[i].res));
+		bcmn_pmu_maskset32(cc, BCMN_CC_PMU_RES_DEPMSK, ~deps[i].clear,
+				   deps[i].set);
 	}
 }
 
@@ -259,6 +417,15 @@ static void bcmn_pmu_resources_init(struct bcmn_drv_cc *cc)
 			  BCMN_RES_4314_MACPHY_RET |
 			  BCMN_RES_4314_WL_CORE_READY;
 		max_msk = 0x3FFFFFFF;
+		break;
+	case BCMN_CHIP_ID_BCM4330:
+		bcmn_pmu_4330_resources_init(cc);
+		min_msk = BCMN_RES_4330_CBUCK_LPOM |
+			  BCMN_RES_4330_CLDO_PU |
+			  BCMN_RES_4330_DIS_INT_RESET_PD |
+			  BCMN_RES_4330_LDO3P3_PU |
+			  BCMN_RES_4330_SYNTH_PWRSW_PU;
+		max_msk = 0x0fffffff;
 		break;
 	case BCMN_CHIP_ID_BCM4352:
 	case BCMN_CHIP_ID_BCM4360:
@@ -347,6 +514,10 @@ static void bcmn_pmu_workarounds(struct bcmn_drv_cc *cc)
 						    BCMN_CCTRL_43224B0_12MA_LED_DRIVE);
 		}
 		break;
+	case BCMN_CHIP_ID_BCM4330:
+		/* The core buck regulator at 1.5 V, not its default 1.8 V */
+		bcmn_chipco_regctl_maskset(cc, 3, ~0x1f, 0);
+		break;
 	default:
 		bcmn_debug(bus, "Workarounds unknown or not needed for device 0x%04X\n",
 			   bus->chipinfo.id);
@@ -424,6 +595,8 @@ u32 bcmn_pmu_get_alp_clock(struct bcmn_drv_cc *cc)
 			return 20000 * 1000;
 	case BCMN_CHIP_ID_BCM43142:
 		return bcmn_pmu2_alp_clock(cc);
+	case BCMN_CHIP_ID_BCM4330:
+		return bcmn_pmu_4330_alp_clock(cc);
 	default:
 		bcmn_warn(bus, "No ALP clock specified for %04X device, pmu rev. %d, using default %d Hz\n",
 			  bus->chipinfo.id, cc->pmu.rev, BCMN_CC_PMU_ALP_CLOCK);

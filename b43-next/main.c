@@ -159,6 +159,9 @@ static const struct bcmn_device_id b43_bcma_tbl[] = {
 	BCMN_CORE(BCMN_MANUF_BCM, BCMN_CORE_80211, 0x16, BCMN_ANY_CLASS),
 	BCMN_CORE(BCMN_MANUF_BCM, BCMN_CORE_80211, 0x17, BCMN_ANY_CLASS),
 	BCMN_CORE(BCMN_MANUF_BCM, BCMN_CORE_80211, 0x18, BCMN_ANY_CLASS),
+#ifdef CONFIG_BCMN_HOST_SDIO
+	BCMN_CORE(BCMN_MANUF_BCM, BCMN_CORE_80211, 0x19, BCMN_ANY_CLASS),
+#endif
 	BCMN_CORE(BCMN_MANUF_BCM, BCMN_CORE_80211, 0x1C, BCMN_ANY_CLASS),
 	BCMN_CORE(BCMN_MANUF_BCM, BCMN_CORE_80211, 0x1D, BCMN_ANY_CLASS),
 	BCMN_CORE(BCMN_MANUF_BCM, BCMN_CORE_80211, 0x1E, BCMN_ANY_CLASS),
@@ -376,7 +379,10 @@ static struct ieee80211_channel b43_5ghz_acphy_chantable[] = {
 	CHAN5G(165, 0),
 };
 
-/* The HT-PHY's: the channels radio_2059.c has tuning values for. */
+/*
+ * The HT-PHY's: the channels radio_2059.c has tuning values for. The LCN-PHY's
+ * radio_2066 has them for the same ones.
+ */
 static struct ieee80211_channel b43_5ghz_htphy_chantable[] = {
 	CHAN5G(36, 0),		CHAN5G(40, 0),
 	CHAN5G(44, 0),		CHAN5G(48, 0),
@@ -839,7 +845,6 @@ static void b43_tsf_write_locked(struct b43_wldev *dev, u64 tsf)
 
 void b43_tsf_write(struct b43_wldev *dev, u64 tsf)
 {
-	dev->rx_ht_valid = false;
 	b43_time_lock(dev);
 	b43_tsf_write_locked(dev, tsf);
 	b43_time_unlock(dev);
@@ -913,6 +918,7 @@ void b43_macfilter_set(struct b43_wldev *dev, u16 offset, const u8 *mac)
 {
 	static const u8 zero_addr[ETH_ALEN] = { 0 };
 	u16 data;
+	int i;
 
 	if (!mac)
 		mac = zero_addr;
@@ -940,6 +946,16 @@ void b43_macfilter_set(struct b43_wldev *dev, u16 offset, const u8 *mac)
 			return;
 		}
 		b43_amt_write(dev, index, mac, flags);
+		return;
+	}
+
+	/* Without the step: a 16-bit write is two there (bcma-next/host_sdio.c) */
+	if (b43_bus_16bit_twice(dev->dev)) {
+		for (i = 0; i < ETH_ALEN / 2; i++) {
+			b43_write16(dev, B43_MMIO_MACFILTER_CONTROL, offset + i);
+			b43_write16(dev, B43_MMIO_MACFILTER_DATA,
+				    get_unaligned_le16(mac + i * 2));
+		}
 		return;
 	}
 
@@ -1879,14 +1895,22 @@ void b43_wireless_core_phy_pll_reset(struct b43_wldev *dev)
 	}
 }
 
+/* Whether the core requests the PHY PLL in psm_corectlsts, not clk_ctl_st */
+static bool b43_phy_pll_in_corectl(struct b43_wldev *dev)
+{
+	return dev->dev->chip_id == BCMN_CHIP_ID_BCM43142 ||
+	       dev->dev->chip_id == BCMN_CHIP_ID_BCM4330;
+}
+
 /*
- * The BCM43142's request of the PHY PLL. wl makes it in psm_corectlsts where
- * brcms_b_core_phypll_ctl() makes the other chips' in clk_ctl_st: at the end
- * of every core reset, and it takes it back before it disables the core.
- * What it waits for in its two reads after the request is not known: every
- * read of the captures has bits 13-15 set.
+ * The request of the PHY PLL on the BCM43142 and the BCM4330. wl, and the
+ * latter's firmware, make it in psm_corectlsts where brcms_b_core_phypll_ctl()
+ * makes the other chips' in clk_ctl_st: at the end of every core reset, and
+ * they take it back before they disable the core. What they wait for in the two
+ * reads after the request is not known: every read of the captures has bits
+ * 13-15 set.
  */
-static void b43_bcm43142_phy_pll_ctl(struct b43_wldev *dev, bool on)
+static void b43_corectl_phy_pll_ctl(struct b43_wldev *dev, bool on)
 {
 	if (on) {
 		b43_maskset16(dev, B43_MMIO_PSM_CORECTLSTS, 0xffff,
@@ -1972,13 +1996,18 @@ static void b43_bcma_wireless_core_reset(struct b43_wldev *dev, bool gmode)
 	 * alike: both status bits are already up when it reads clk_ctl_st.
 	 * Requesting them only when they are not keeps that sequence and does
 	 * not leave the core without them on a board where they are down.
-	 * On the BCM43142 wl requests neither there.
+	 * On the BCM43142 wl requests neither there, nor does the BCM4330's
+	 * firmware.
 	 */
-	if (dev->dev->chip_id == BCMN_CHIP_ID_BCM43142)
-		b43_bcm43142_phy_pll_ctl(dev, true);
-	else if (!b43_is_ac_core(dev) ||
-		 (bcmn_read32(dev->dev->bdev, BCMN_CLKCTLST) & status) != status)
+	if (b43_phy_pll_in_corectl(dev)) {
+		/* psm_corectlsts is an IHR: as the firmware, with those on */
+		if (dev->dev->chip_id == BCMN_CHIP_ID_BCM4330)
+			b43_macctl_write(dev, B43_MACCTL_IHR_ENABLED);
+		b43_corectl_phy_pll_ctl(dev, true);
+	} else if (!b43_is_ac_core(dev) ||
+		   (bcmn_read32(dev->dev->bdev, BCMN_CLKCTLST) & status) != status) {
 		bcmn_core_pll_ctl(dev->dev->bdev, req, status, true);
+	}
 }
 #endif
 
@@ -2830,11 +2859,8 @@ static void b43_do_interrupt_thread(struct b43_wldev *dev)
 	 * Check the DMA reason registers for received data. An underrun is a
 	 * full ring, and reading it gives the buffers back.
 	 */
-	if (dma_reason[0] & B43_DMAIRQ_RDESC_UFLOW) {
+	if (dma_reason[0] & B43_DMAIRQ_RDESC_UFLOW)
 		b43warn(dev->wl, "RX descriptor underrun\n");
-		/* Frames were lost: an A-MPDU's HT-SIG may not apply. */
-		dev->rx_ht_valid = false;
-	}
 	if (dma_reason[0] & (B43_DMAIRQ_RX_DONE | B43_DMAIRQ_RDESC_UFLOW)) {
 		if (b43_using_pio_transfers(dev))
 			b43_pio_rx(dev->pio.rx_queue);
@@ -4504,7 +4530,7 @@ static void b43_tx_work(struct work_struct *work)
 	struct b43_wl *wl = container_of(work, struct b43_wl, tx_work);
 	struct b43_wldev *dev;
 	struct sk_buff *skb;
-	bool ofdm_seen = false;
+	bool ofdm_seen = false, ofdm_op;
 	int queue_num;
 	int err = 0;
 
@@ -4543,7 +4569,10 @@ again:
 		if (!err)
 			wl->tx_queue_stopped[queue_num] = false;
 	}
-	if (b43_tx_pull(dev, !ofdm_seen && dev->phy.ops->ofdm_tx)) {
+	ofdm_op = b43_tx_pull(dev, !ofdm_seen && dev->phy.ops->ofdm_tx);
+	/* Behind SDIO, the frames posted so far to the chip's RAM */
+	b43_dma_ram_kick(dev);
+	if (ofdm_op) {
 		/* The pull stopped before its first OFDM or HT frame. */
 		dev->phy.ops->ofdm_tx(dev);
 		ofdm_seen = true;
@@ -6395,7 +6424,6 @@ redo:
 	}
 	mask = b43_read32(dev, B43_MMIO_GEN_IRQ_MASK);
 	B43_WARN_ON(mask != 0xFFFFFFFF && mask);
-	dev->rx_ht_valid = false;
 
 	/* Drain all TX queues. */
 	for (queue_num = 0; queue_num < B43_QOS_QUEUE_NUM; queue_num++) {
@@ -6571,7 +6599,7 @@ static int b43_phy_versioning(struct b43_wldev *dev)
 #endif
 #ifdef CONFIG_B43_NEXT_PHY_LCN
 	case B43_PHYTYPE_LCN:
-		if (phy_rev > 1)
+		if (phy_rev > 1 && phy_rev != 3)
 			unsupported = 1;
 		break;
 #endif
@@ -6679,7 +6707,7 @@ static int b43_phy_versioning(struct b43_wldev *dev)
 			unsupported = 1;
 		break;
 	case B43_PHYTYPE_LCN:
-		if (radio_id != 0x2064)
+		if (radio_id != (phy_rev == 3 ? 0x2066 : 0x2064))
 			unsupported = 1;
 		break;
 	case B43_PHYTYPE_LCN40:
@@ -6735,7 +6763,6 @@ static void setup_struct_phy_for_init(struct b43_wldev *dev,
 static void setup_struct_wldev_for_init(struct b43_wldev *dev)
 {
 	dev->dfq_valid = false;
-	dev->rx_ht_valid = false;
 	dev->ps = false;
 	dev->hwps = false;
 	dev->ps_tbtt = false;
@@ -6948,8 +6975,8 @@ static void b43_wireless_core_exit(struct b43_wldev *dev)
 	dev->phy.ops->switch_analog(dev, 0);
 	b43_beacon_release(dev->wl);
 
-	if (dev->dev->chip_id == BCMN_CHIP_ID_BCM43142)
-		b43_bcm43142_phy_pll_ctl(dev, false);
+	if (b43_phy_pll_in_corectl(dev))
+		b43_corectl_phy_pll_ctl(dev, false);
 	b43_device_disable(dev, 0);
 	b43_bus_may_powerdown(dev);
 }
@@ -7353,8 +7380,19 @@ static int b43_wireless_core_init(struct b43_wldev *dev)
 
 	b43dbg(dev->wl, "init: DMA\n");
 
-	if (b43_bus_host_is_pcmcia(dev->dev) ||
-	    b43_bus_host_is_sdio(dev->dev)) {
+	if (dev->dev->ram_init && !dev->use_pio) {
+		/* DMA with the rings in the chip's RAM (dma.c), else PIO */
+		dev->__using_pio_transfers = false;
+		err = b43_dma_init(dev);
+		if (err) {
+			b43warn(dev->wl,
+				"No DMA in the chip's RAM (%d), using PIO\n",
+				err);
+			dev->__using_pio_transfers = true;
+			err = b43_pio_init(dev);
+		}
+	} else if (b43_bus_host_is_pcmcia(dev->dev) ||
+		   b43_bus_host_is_sdio(dev->dev)) {
 		dev->__using_pio_transfers = true;
 		err = b43_pio_init(dev);
 	} else if (dev->use_pio && phy->type == B43_PHYTYPE_AC) {
@@ -7791,6 +7829,10 @@ static void b43_op_sw_scan_complete_notifier(struct ieee80211_hw *hw,
 		b43_hf_write(dev, b43_hf_read(dev) & ~B43_HF_SKCFPUP);
 		wl->cck_scanning = false;
 		b43_update_cck_rx(dev, NULL, false);
+		if (dev->phy.cal_pending) {
+			b43_mac_suspend(dev);
+			dev->phy.ops->channel_calibrate(dev, false);
+		}
 	}
 	wl->ps_scanning = false;
 	if (wl->ps_enabled) {
@@ -8278,7 +8320,8 @@ static int b43_setup_bands(struct b43_wldev *dev,
 			hw->wiphy->bands[NL80211_BAND_5GHZ] = limited_5g ?
 				&b43_band_5GHz_nphy_limited :
 				&b43_band_5GHz_nphy;
-	} else if (dev->phy.type == B43_PHYTYPE_HT) {
+	} else if (dev->phy.type == B43_PHYTYPE_HT ||
+		   dev->phy.type == B43_PHYTYPE_LCN) {
 		if (have_5ghz_phy)
 			hw->wiphy->bands[NL80211_BAND_5GHZ] =
 				&b43_band_5GHz_htphy;
@@ -8350,8 +8393,9 @@ static int b43_setup_bands(struct b43_wldev *dev,
 			band->ht_cap = ht_cap;
 			hw->wiphy->bands[NL80211_BAND_2GHZ] = band;
 		}
-		/* The HT-PHY's 5 GHz band, the same as its 2.4 GHz one */
-		if (dev->phy.type == B43_PHYTYPE_HT && have_5ghz_phy) {
+		/* The HT- and LCN-PHY's 5 GHz band, the same as at 2.4 GHz */
+		if ((dev->phy.type == B43_PHYTYPE_HT ||
+		     dev->phy.type == B43_PHYTYPE_LCN) && have_5ghz_phy) {
 			struct ieee80211_supported_band *band =
 				&dev->wl->band_5ghz_ht;
 
@@ -8491,11 +8535,19 @@ static void b43_supported_bands(struct b43_wldev *dev, bool *have_2ghz_phy,
 		*have_2ghz_phy = true;
 		*have_5ghz_phy = true;
 		return;
+	case B43_PHYTYPE_LCN:
+		/*
+		 * Rev 3, the BCM4330, has the 5 GHz paths of wl's firmware:
+		 * there it is for the core to say whether the chip has them.
+		 */
+		*have_2ghz_phy = true;
+		if (dev->phy.rev < 3)
+			*have_5ghz_phy = false;
+		return;
 	case B43_PHYTYPE_G:
 	case B43_PHYTYPE_N:
 	case B43_PHYTYPE_LP:
 	case B43_PHYTYPE_HT:
-	case B43_PHYTYPE_LCN:
 	case B43_PHYTYPE_LCN40:
 		*have_2ghz_phy = true;
 		*have_5ghz_phy = false;
@@ -8534,7 +8586,9 @@ static int b43_wireless_core_attach(struct b43_wldev *dev)
 	case B43_BUS_BCMA:
 		tmp = bcmn_aread32(dev->dev->bdev, BCMN_IOST);
 		have_2ghz_phy = !!(tmp & B43_BCMA_IOST_2G_PHY);
-		have_5ghz_phy = !!(tmp & B43_BCMA_IOST_5G_PHY);
+		/* The BCM4330's has the dual-band bit alone (0x100c) */
+		have_5ghz_phy = !!(tmp & (B43_BCMA_IOST_5G_PHY |
+					  B43_BCMA_IOST_DUALB_PHY));
 		break;
 #endif
 #ifdef CONFIG_B43_NEXT_SSB
@@ -8596,8 +8650,8 @@ static int b43_wireless_core_attach(struct b43_wldev *dev)
 	INIT_WORK(&dev->restart_work, b43_chip_reset);
 
 	dev->phy.ops->switch_analog(dev, 0);
-	if (dev->dev->chip_id == BCMN_CHIP_ID_BCM43142)
-		b43_bcm43142_phy_pll_ctl(dev, false);
+	if (b43_phy_pll_in_corectl(dev))
+		b43_corectl_phy_pll_ctl(dev, false);
 	b43_device_disable(dev, 0);
 	b43_bus_may_powerdown(dev);
 
@@ -8711,7 +8765,7 @@ static void b43_htphy_restrict_5ghz(struct b43_wl *wl)
 	struct ieee80211_channel *c;
 	unsigned int i;
 
-	if (!dev || !band || band->channels != b43_5ghz_htphy_chantable)
+	if (!dev || dev->phy.type != B43_PHYTYPE_HT || !band)
 		return;
 	for (i = 0; i < band->n_channels; i++) {
 		c = &band->channels[i];

@@ -14,6 +14,8 @@
 #endif
 #define BCMN_CHIPCTL_4331_EXTPA_ANA_EN	BCMA_CHIPCTL_4331_EXTPA_ANA_EN
 
+#define BCMN_CHIP_ID_BCM4330	0x4330	/* bcma-next's bcmn.h */
+
 #define BCMN_ANY_CLASS BCMA_ANY_CLASS
 #define bcmn_aread32 bcma_aread32
 #define bcmn_awrite32 bcma_awrite32
@@ -82,6 +84,7 @@
 #define bcmn_host_pci_irq_ctl bcma_host_pci_irq_ctl
 #define bcmn_host_pci_up bcma_host_pci_up
 #define BCMN_HOSTTYPE_PCI BCMA_HOSTTYPE_PCI
+#define BCMN_HOSTTYPE_SDIO BCMA_HOSTTYPE_SDIO
 #define BCMN_IOCTL BCMA_IOCTL
 #define BCMN_IOCTL_FGC BCMA_IOCTL_FGC
 #define BCMN_IOST BCMA_IOST

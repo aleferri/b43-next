@@ -248,6 +248,9 @@ u32 bcmn_core_dma_translation(struct bcmn_device *core)
 	switch (core->bus->hosttype) {
 	case BCMN_HOSTTYPE_SOC:
 		return 0;
+	case BCMN_HOSTTYPE_SDIO:
+		/* The engines' own backplane, the rings in the chip's RAM */
+		return BCMN_DMA_TRANSLATION_NONE;
 	case BCMN_HOSTTYPE_PCI:
 		if (bcmn_aread32(core, BCMN_IOST) & BCMN_IOST_DMA64)
 			return BCMN_DMA_TRANSLATION_DMA64_CMT;

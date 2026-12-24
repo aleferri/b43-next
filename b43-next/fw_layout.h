@@ -119,6 +119,7 @@ struct b43_fw_layout {
 	bool dfq_valid;		/* B43_MACCMD_DFQ_VALID from init on */
 	bool ampdu;		/* aggregates the frames flagged A-MPDU */
 	bool txbf;		/* transmit beamforming block */
+	bool rx_pio_pad;	/* PIO: the RX pad bytes in the FIFO, not the length */
 	bool deprecated;	/* warned about at load */
 	bool unknown;		/* a revision the table does not list */
 };

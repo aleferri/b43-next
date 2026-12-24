@@ -110,6 +110,22 @@ extern int __init bcmn_host_pci_init(void);
 extern void bcmn_host_pci_exit(void);
 #endif /* CONFIG_BCMN_HOST_PCI */
 
+/* host_sdio.c, host_sdio_nvram.c */
+#ifdef CONFIG_BCMN_HOST_SDIO
+u32 bcmn_sdio_bp_read32(struct bcmn_bus *bus, u32 addr);
+int bcmn_host_sdio_get_sprom(struct bcmn_bus *bus);
+#else
+static inline u32 bcmn_sdio_bp_read32(struct bcmn_bus *bus, u32 addr)
+{
+	return 0xffffffff;
+}
+
+static inline int bcmn_host_sdio_get_sprom(struct bcmn_bus *bus)
+{
+	return -ENOENT;
+}
+#endif /* CONFIG_BCMN_HOST_SDIO */
+
 /* host_soc.c */
 #if defined(CONFIG_BCMN_HOST_SOC) && defined(CONFIG_OF)
 extern int __init bcmn_host_soc_register_driver(void);

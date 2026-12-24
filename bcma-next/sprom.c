@@ -963,6 +963,9 @@ int bcmn_sprom_get(struct bcmn_bus *bus)
 	if (!bus->drv_cc.core)
 		return -EOPNOTSUPP;
 
+	if (bus->hosttype == BCMN_HOSTTYPE_SDIO)
+		return bcmn_host_sdio_get_sprom(bus);
+
 	if (!bcmn_sprom_ext_available(bus)) {
 		bool sprom_onchip;
 

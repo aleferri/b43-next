@@ -25,7 +25,7 @@ test_nvram: $(NVRAM_OBJS)
 	$(CC) $(LDFLAGS) -o $@ $(NVRAM_OBJS)
 
 ssbn_sprom_gen.h: $(REPO)/include/ssb-next/ssbn.h
-	awk '/^struct ssbn_sprom(_core_pwr_info|_rxgains)? \{$$/ || \
+	awk '/^struct ssbn_sprom(_core_pwr_info|_rxgains|_sdio)? \{$$/ || \
 	     /^static inline s8 ssbn_sprom_antgain_qdb\(/ { p = 1 } \
 	     p { print } p && /^\}/ { p = 0; print "" }' $< > $@
 

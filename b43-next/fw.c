@@ -281,6 +281,8 @@ static int b43_try_request_fw(struct b43_request_fw_context *ctx)
 	case B43_PHYTYPE_LCN:
 		if (rev == 24)
 			filename = "lcn0initvals24";
+		else if (rev == 25)
+			filename = "lcn0initvals25";
 		break;
 	case B43_PHYTYPE_LCN40:
 		if (rev == 33)
@@ -345,6 +347,8 @@ static int b43_try_request_fw(struct b43_request_fw_context *ctx)
 	case B43_PHYTYPE_LCN:
 		if (rev == 24)
 			filename = "lcn0bsinitvals24";
+		else if (rev == 25)
+			filename = "lcn0bsinitvals25";
 		break;
 	case B43_PHYTYPE_LCN40:
 		if (rev == 33)
@@ -439,6 +443,40 @@ out:
 	return err;
 }
 
+/* Words per block of an upload over SDIO */
+#define B43_FW_BLOCK_WORDS	512
+
+/*
+ * Firmware words into the data port, which steps on by itself. Over SDIO a
+ * word takes some 25 us, 0.26 s for a core rev 25 microcode: there they go in
+ * blocks, in the little-endian order of the bus's bytes, which the memory takes
+ * as fast as they come (all of 10240 words of a BCM4330 right).
+ */
+static void b43_upload_fw_words(struct b43_wldev *dev, const __be32 *data,
+				unsigned int len)
+{
+	unsigned int i, j, n;
+	__le32 *buf = NULL;
+
+	if (b43_bus_host_is_sdio(dev->dev))
+		buf = kmalloc_array(B43_FW_BLOCK_WORDS, sizeof(*buf), GFP_KERNEL);
+	if (!buf) {
+		for (i = 0; i < len; i++) {
+			b43_write32(dev, B43_MMIO_SHM_DATA, be32_to_cpu(data[i]));
+			udelay(10);
+		}
+		return;
+	}
+	for (i = 0; i < len; i += n) {
+		n = min(len - i, B43_FW_BLOCK_WORDS);
+		for (j = 0; j < n; j++)
+			buf[j] = cpu_to_le32(be32_to_cpu(data[i + j]));
+		b43_block_write(dev, buf, n * sizeof(*buf), B43_MMIO_SHM_DATA,
+				sizeof(u32));
+	}
+	kfree(buf);
+}
+
 int b43_upload_microcode(struct b43_wldev *dev)
 {
 	struct wiphy *wiphy = dev->wl->hw->wiphy;
@@ -470,10 +508,7 @@ int b43_upload_microcode(struct b43_wldev *dev)
 	data = (__be32 *) (dev->fw.ucode.data->data + hdr_len);
 	len = (dev->fw.ucode.data->size - hdr_len) / sizeof(__be32);
 	b43_shm_control_word(dev, B43_SHM_UCODE | B43_SHM_AUTOINC_W, 0x0000);
-	for (i = 0; i < len; i++) {
-		b43_write32(dev, B43_MMIO_SHM_DATA, be32_to_cpu(data[i]));
-		udelay(10);
-	}
+	b43_upload_fw_words(dev, data, len);
 
 	if (dev->fw.pcm.data) {
 		/* Upload PCM data. */
@@ -483,10 +518,7 @@ int b43_upload_microcode(struct b43_wldev *dev)
 		b43_write32(dev, B43_MMIO_SHM_DATA, 0x00004000);
 		/* No need for autoinc bit in SHM_HW */
 		b43_shm_control_word(dev, B43_SHM_HW, 0x01EB);
-		for (i = 0; i < len; i++) {
-			b43_write32(dev, B43_MMIO_SHM_DATA, be32_to_cpu(data[i]));
-			udelay(10);
-		}
+		b43_upload_fw_words(dev, data, len);
 	}
 
 	b43_write32(dev, B43_MMIO_GEN_IRQ_REASON, B43_IRQ_ALL);

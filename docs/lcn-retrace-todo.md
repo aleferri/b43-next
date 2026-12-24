@@ -580,7 +580,20 @@ What b43 makes from wl's runs on the virtual CQ57, the variants of
 
 ## Not covered by the capture
 
-- LCN-PHY revs 0 and 2, 5 GHz.
+- LCN-PHY revs 0 and 2. 5 GHz, which rev 3 alone has here.
+- On rev 3 (the BCM4330, `test/phy_lcn/README.md`): the noise measurement,
+  which needs the microcode, the periodic work, what the firmware does on the
+  channels a scan visits, and the PAPD's limit in a search's first trial from
+  channel 149 on (`b43_phy_lcn_papd_trial()`).
+- On rev 3, the TX power at a join. On channel 48 the stock firmware sends
+  15 probe requests before it authenticates, and its first frames rise from
+  -94 to -82 dBm at a monitor within them. b43-next authenticates after
+  mac80211's one probe, at -90 dBm. Its RTS frames held at -82 dBm under
+  pings of 84 bytes and reached -78 within 4 s of pings of 1000, the
+  hardware control's index then 16 (it starts from 80); the firmware's are
+  at -78 too, at the same target (0x4a7 0x30). A capture of the firmware's
+  0x473 and 0x4a4 through a join would tell whether it starts its control
+  from another index.
 - The polling of 0x451 (I/Q-LO calibration) and 0x481 (I/Q estimate):
   hardware timing, b43 polls fewer times than wl.
 

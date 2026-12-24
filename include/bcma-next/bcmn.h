@@ -17,6 +17,7 @@
 
 struct bcmn_device;
 struct bcmn_bus;
+struct sdio_func;
 
 /* As struct bcma_device_id in <linux/mod_devicetable.h> */
 struct bcmn_device_id {
@@ -205,6 +206,9 @@ struct bcmn_host_ops {
 #define BCMN_CHIP_ID_BCM4352	0x4352
 #define BCMN_CHIP_ID_BCM43602	0xaa52
 
+/* Chip IDs of SDIO devices */
+#define BCMN_CHIP_ID_BCM4330	0x4330
+
 /* Chip IDs of SoCs */
 #define BCMN_CHIP_ID_BCM4706	0x5300
 #define  BCMN_PKG_ID_BCM4706L	1
@@ -367,6 +371,13 @@ struct bcmn_bus {
 	bool host_is_pcie2; /* Used for BCMN_HOSTTYPE_PCI only */
 	struct pci_dev *host_pci; /* PCI bus pointer (BCMN_HOSTTYPE_PCI only) */
 
+	/* BCMN_HOSTTYPE_SDIO only */
+	struct sdio_func *host_sdio;	/* function 1, on the backplane */
+	u32 sdio_window;		/* backplane address of its window */
+	u32 scan_addr;			/* backplane address being scanned */
+	void *sdio_buf;			/* under the MMC host's claim */
+	u32 xtalfreq;			/* crystal in kHz, 0 if not known */
+
 	struct bcmn_chipinfo chipinfo;
 
 	struct bcmn_boardinfo boardinfo;
@@ -507,6 +518,16 @@ static inline int bcmn_host_pci_irq_ctl(struct bcmn_bus *bus,
 		return -ENOTSUPP;
 	return 0;
 }
+#endif
+
+#ifdef CONFIG_BCMN_HOST_SDIO
+int bcmn_host_sdio_register(struct bcmn_bus *bus, struct sdio_func *func);
+void bcmn_host_sdio_unregister(struct bcmn_bus *bus);
+int bcmn_host_sdio_irq_ctl(struct bcmn_bus *bus, struct bcmn_device *core,
+			   bool enable);
+int bcmn_host_sdio_ram_init(struct bcmn_bus *bus, u32 *size);
+int bcmn_host_sdio_ram_rw(struct bcmn_bus *bus, u32 addr, void *buf,
+			  size_t len, bool write);
 #endif
 
 extern bool bcmn_core_is_enabled(struct bcmn_device *core);

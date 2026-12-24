@@ -277,6 +277,12 @@ struct b43_phy {
 	/* After power reset full init has to be performed */
 	bool do_full_init;
 
+	/*
+	 * The PHY left the channel's calibrations out while a scan visits it:
+	 * its channel_calibrate is called again if the scan ends there.
+	 */
+	bool cal_pending;
+
 	/* Analog Type */
 	u8 analog;
 	/* B43_PHYTYPE_ */

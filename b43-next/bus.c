@@ -72,6 +72,19 @@ void b43_bus_bcma_block_write(struct b43_bus_dev *dev, const void *buffer,
 	bcmn_block_write(dev->bdev, buffer, count, offset, reg_width);
 }
 
+#ifdef CONFIG_BCMN_HOST_SDIO
+static int b43_bus_bcma_ram_init(struct b43_bus_dev *dev, u32 *size)
+{
+	return bcmn_host_sdio_ram_init(dev->bdev->bus, size);
+}
+
+static int b43_bus_bcma_ram_rw(struct b43_bus_dev *dev, u32 addr, void *buf,
+			       size_t len, bool write)
+{
+	return bcmn_host_sdio_ram_rw(dev->bdev->bus, addr, buf, len, write);
+}
+#endif
+
 struct b43_bus_dev *b43_bus_dev_bcma_init(struct bcmn_device *core)
 {
 	struct b43_bus_dev *dev = devm_kzalloc(&core->dev, sizeof(*dev),
@@ -94,6 +107,12 @@ struct b43_bus_dev *b43_bus_dev_bcma_init(struct bcmn_device *core)
 	dev->write32 = b43_bus_bcma_write32;
 	dev->block_read = b43_bus_bcma_block_read;
 	dev->block_write = b43_bus_bcma_block_write;
+#ifdef CONFIG_BCMN_HOST_SDIO
+	if (core->bus->hosttype == BCMN_HOSTTYPE_SDIO) {
+		dev->ram_init = b43_bus_bcma_ram_init;
+		dev->ram_rw = b43_bus_bcma_ram_rw;
+	}
+#endif
 #ifdef CONFIG_BCM47XX_BCMA
 	if (b43_bus_host_is_pci(dev) &&
 	    bcm47xx_bus_type == BCM47XX_BUS_TYPE_BCMA &&

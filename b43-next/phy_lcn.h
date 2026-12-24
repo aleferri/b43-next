@@ -59,12 +59,17 @@ struct b43_phy_lcn {
 	bool cal_done;
 	/* When the last calibration ran, in jiffies */
 	unsigned long cal_time;
+	/* Rev 3: the channel they and the PAPD's table are of, in MHz */
+	u16 cal_freq;
 	s16 txiqcc[2];
 	u16 txdidq;
 	u16 loft[4];
 	u16 rxiqcomp[2];
 };
 
+
+struct b43_wldev;
+bool b43_phy_lcn_is_5ghz(struct b43_wldev *dev);
 
 struct b43_phy_operations;
 extern const struct b43_phy_operations b43_phyops_lcn;

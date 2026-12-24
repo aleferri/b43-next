@@ -308,6 +308,9 @@ u16 b43_phy_read(struct b43_wldev *dev, u16 reg)
 		return dev->phy.ops->phy_read(dev, reg);
 
 	b43_write16f(dev, B43_MMIO_PHY_CONTROL, reg);
+	/* Once: the tables' data registers step on an access */
+	if (b43_bus_16bit_twice(dev->dev))
+		return b43_read32(dev, B43_MMIO_PHY_CONTROL) >> 16;
 	return b43_read16(dev, B43_MMIO_PHY_DATA);
 }
 
@@ -323,6 +326,10 @@ void b43_phy_write(struct b43_wldev *dev, u16 reg, u16 value)
 	if (dev->phy.ops->phy_write)
 		return dev->phy.ops->phy_write(dev, reg, value);
 
+	if (b43_bus_16bit_twice(dev->dev)) {
+		b43_write32(dev, B43_MMIO_PHY_CONTROL, reg | (u32)value << 16);
+		return;
+	}
 	b43_write16f(dev, B43_MMIO_PHY_CONTROL, reg);
 	b43_write16(dev, B43_MMIO_PHY_DATA, value);
 }
@@ -344,7 +351,8 @@ void b43_phy_set(struct b43_wldev *dev, u16 offset, u16 set)
 
 void b43_phy_maskset(struct b43_wldev *dev, u16 offset, u16 mask, u16 set)
 {
-	if (dev->phy.ops->phy_maskset) {
+	/* The op reads and writes the data register with 16 bits */
+	if (dev->phy.ops->phy_maskset && !b43_bus_16bit_twice(dev->dev)) {
 		assert_mac_suspended(dev);
 		dev->phy.ops->phy_maskset(dev, offset, mask, set);
 		dev->phy.writes_counter = 1;
@@ -463,8 +471,6 @@ int b43_switch_channel(struct b43_wldev *dev, unsigned int new_channel)
 	struct b43_phy *phy = &(dev->phy);
 	u16 channelcookie, savedcookie;
 	int err;
-
-	dev->rx_ht_valid = false;
 
 	/*
 	 * The AC microcode's cookie is the chanspec; the LCN40-PHY's stock

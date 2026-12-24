@@ -64,10 +64,23 @@ struct lcn_tx_iir_filter {
 	u16 values[16];
 };
 
+/* The TX filters' types: brcmsmac's numbers, and ours for rev 3's */
+#define B43_LCN_FILTER_REV3		100
+#define B43_LCN_FILTER_REV3_CH14	101
+#define B43_LCN_FILTER_REV3_PAPD	102
+
+/* Twice the TX power index the hardware control starts at on rev 3 */
+#define B43_LCN_REV3_START_IDX_5GHZ	160
+
 enum lcn_sense_type {
 	B43_SENSE_TEMP,
 	B43_SENSE_VBAT,
 };
+
+bool b43_phy_lcn_is_5ghz(struct b43_wldev *dev)
+{
+	return b43_current_band(dev->wl) == NL80211_BAND_5GHZ;
+}
 
 /**************************************************
  * Radio 2064.
@@ -209,11 +222,39 @@ static void b43_radio_2064_channel_setup(struct b43_wldev *dev,
 	}
 }
 
-/* wlc_radio_2064_init */
-static void b43_radio_2064_init(struct b43_wldev *dev)
+/* The radio's R calibration */
+static void b43_radio_2064_rcal(struct b43_wldev *dev)
 {
 	int i;
 
+	b43_radio_mask(dev, 0x05b, (u16) ~0xff02);
+	b43_radio_set(dev, 0x004, 0x40);
+	b43_radio_set(dev, 0x120, 0x10);
+	b43_radio_set(dev, 0x078, 0x80);
+	b43_radio_set(dev, 0x129, 0x2);
+	b43_radio_set(dev, 0x057, 0x1);
+	b43_radio_set(dev, 0x05b, 0x2);
+
+	for (i = 0; i < 100; i++) {
+		if (b43_radio_read(dev, 0x05c) & 0x20)
+			break;
+		udelay(10);
+	}
+	if (b43_radio_read(dev, 0x05c) & 0x20)
+		b43_radio_read(dev, 0x05c);
+	else
+		b43err(dev->wl, "Radio %x R calibration timed out\n",
+		       dev->phy.radio_ver);
+
+	b43_radio_mask(dev, 0x05b, (u16) ~0xff02);
+	b43_radio_mask(dev, 0x057, (u16) ~0xff01);
+	/* wl's (#6100), not brcmsmac's */
+	b43_radio_mask(dev, 0x129, ~0x2);
+}
+
+/* wlc_radio_2064_init */
+static void b43_radio_2064_init(struct b43_wldev *dev)
+{
 	if (b43_current_band(dev->wl) == NL80211_BAND_2GHZ) {
 		b43_radio_write(dev, 0x09c, 0x0020);
 		/* wl's, purpose unknown */
@@ -249,28 +290,7 @@ static void b43_radio_2064_init(struct b43_wldev *dev)
 
 	b43_lcntab_write(dev, B43_LCNTAB16(0x00, 0x55), 0);
 
-	b43_radio_mask(dev, 0x05b, (u16) ~0xff02);
-	b43_radio_set(dev, 0x004, 0x40);
-	b43_radio_set(dev, 0x120, 0x10);
-	b43_radio_set(dev, 0x078, 0x80);
-	b43_radio_set(dev, 0x129, 0x2);
-	b43_radio_set(dev, 0x057, 0x1);
-	b43_radio_set(dev, 0x05b, 0x2);
-
-	for (i = 0; i < 100; i++) {
-		if (b43_radio_read(dev, 0x05c) & 0x20)
-			break;
-		udelay(10);
-	}
-	if (b43_radio_read(dev, 0x05c) & 0x20)
-		b43_radio_read(dev, 0x05c);
-	else
-		b43err(dev->wl, "Radio 2064 R calibration timed out\n");
-
-	b43_radio_mask(dev, 0x05b, (u16) ~0xff02);
-	b43_radio_mask(dev, 0x057, (u16) ~0xff01);
-	/* wl's (#6100), not brcmsmac's */
-	b43_radio_mask(dev, 0x129, ~0x2);
+	b43_radio_2064_rcal(dev);
 
 	b43_phy_write(dev, 0x933, 0x2d6b);
 	b43_phy_write(dev, 0x934, 0x2d6b);
@@ -297,6 +317,198 @@ static void b43_radio_2064_init(struct b43_wldev *dev)
 		b43_radio_write(dev, 0x033, 0x19);
 		b43_radio_write(dev, 0x039, 0x0e);
 	}
+}
+
+/**************************************************
+ * Radio 2066, with the LCN-PHY rev 3: the BCM4330's. From a trace of its
+ * firmware 5.90.195.114 on a board with a crystal of 26 MHz.
+ **************************************************/
+
+static const struct { u16 reg; u8 val; } b43_radio_2066_init_regs[] = {
+	{ 0x005, 0x08 }, { 0x00a, 0x77 }, { 0x00c, 0xaa }, { 0x01d, 0x03 },
+	{ 0x01e, 0x02 }, { 0x02a, 0x0f }, { 0x02c, 0x00 }, { 0x038, 0x07 },
+	{ 0x05e, 0x0f }, { 0x05f, 0xac }, { 0x06b, 0x00 }, { 0x073, 0x01 },
+	{ 0x091, 0x04 }, { 0x0ac, 0x0f }, { 0x0b2, 0x3b }, { 0x0b4, 0x27 },
+	{ 0x0b6, 0x3b }, { 0x0b7, 0x27 }, { 0x0b8, 0x07 }, { 0x0d8, 0x7f },
+	{ 0x0d9, 0x7f }, { 0x0da, 0x7f }, { 0x0ec, 0x11 }, { 0x105, 0x08 },
+	{ 0x032, 0x6a }, { 0x033, 0x19 }, { 0x0c2, 0x6f }, { 0x090, 0x10 },
+	{ 0x010, 0x00 }, { 0x01d, 0x02 }, { 0x01e, 0x06 },
+};
+
+static void b43_radio_2066_init(struct b43_wldev *dev)
+{
+	u8 rfreg033 = ssbn_sprom_sdio(dev->dev->bus_sprom)->rfreg033;
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(b43_radio_2066_init_regs); i++)
+		b43_radio_write(dev, b43_radio_2066_init_regs[i].reg,
+				b43_radio_2066_init_regs[i].val);
+	if (rfreg033)
+		b43_radio_write(dev, 0x033, rfreg033);
+
+	b43_phy_write(dev, 0x4ea, 0x4688);
+	b43_phy_maskset(dev, 0x4eb, ~0x7, b43_phy_lcn_is_5ghz(dev) ? 0x2 : 0x4);
+	b43_phy_maskset(dev, 0x4f2, ~0x600,
+			b43_phy_lcn_is_5ghz(dev) ? 0x200 : 0x400);
+	b43_phy_set(dev, 0x4eb, 0x200);
+	b43_phy_set(dev, 0x4eb, 0x400);
+	b43_phy_write(dev, 0x946, 0);
+	b43_phy_maskset(dev, 0x46a, 0xff00, 0x19);
+
+	b43_lcntab_write(dev, B43_LCNTAB16(0x00, 0x55), 0);
+
+	b43_radio_2064_rcal(dev);
+
+	if (b43_phy_lcn_is_5ghz(dev)) {
+		b43_radio_write(dev, 0x0b4, 0x24);
+		b43_radio_write(dev, 0x0b7, 0x24);
+		b43_radio_write(dev, 0x0b8, 0x3);
+	}
+}
+
+/*
+ * The radio's values of the 5 GHz channels: the PLL's currents, then the
+ * tuning of the receiver's and the transmitter's stages
+ */
+struct b43_radio_2066_chan_5ghz {
+	u8 channel;
+	u8 r03c, r03d;
+	u8 r0ad, r0af, r0b0, r0ba, r0be, r0c9, r0cf, r0d4;
+};
+
+static const struct b43_radio_2066_chan_5ghz b43_radio_2066_chans_5ghz[] = {
+	{ 36, 0x2e, 0x67, 0xff, 0x09, 0x98, 0x99, 0x0d, 0x0f, 0x0f, 0x0f },
+	{ 40, 0x2d, 0x66, 0xff, 0x09, 0x87, 0x99, 0x0a, 0x0c, 0x0f, 0x0f },
+	{ 44, 0x2c, 0x65, 0xfe, 0x08, 0x87, 0x99, 0x0a, 0x0c, 0x0f, 0x0f },
+	{ 48, 0x2d, 0x66, 0xfe, 0x08, 0x87, 0x99, 0x0a, 0x0c, 0x0f, 0x0f },
+	{ 52, 0x2c, 0x65, 0xfe, 0x08, 0x87, 0x99, 0x0a, 0x0c, 0x0f, 0x0f },
+	{ 56, 0x2c, 0x65, 0xfd, 0x08, 0x77, 0x99, 0x0a, 0x0c, 0x0f, 0x0e },
+	{ 60, 0x2b, 0x64, 0xfd, 0x07, 0x77, 0x99, 0x0a, 0x0c, 0x0f, 0x0e },
+	{ 64, 0x2b, 0x64, 0xfc, 0x07, 0x77, 0x99, 0x0a, 0x0c, 0x0f, 0x0e },
+	{ 100, 0x29, 0x61, 0x97, 0x05, 0x66, 0xaa, 0x05, 0x06, 0x08, 0x0b },
+	{ 104, 0x28, 0x60, 0x97, 0x04, 0x66, 0xaa, 0x05, 0x06, 0x08, 0x0b },
+	{ 108, 0x29, 0x61, 0x76, 0x04, 0x66, 0xaa, 0x05, 0x06, 0x08, 0x0b },
+	{ 112, 0x28, 0x60, 0x65, 0x04, 0x66, 0xaa, 0x05, 0x06, 0x08, 0x0a },
+	{ 116, 0x28, 0x60, 0x64, 0x04, 0x66, 0xaa, 0x05, 0x06, 0x08, 0x0a },
+	{ 120, 0x27, 0x5f, 0x53, 0x04, 0x66, 0xaa, 0x05, 0x06, 0x08, 0x0a },
+	{ 124, 0x28, 0x60, 0x42, 0x04, 0x55, 0xaa, 0x05, 0x06, 0x08, 0x09 },
+	{ 128, 0x27, 0x5f, 0x31, 0x03, 0x55, 0xaa, 0x05, 0x06, 0x08, 0x09 },
+	{ 132, 0x27, 0x5f, 0x20, 0x03, 0x55, 0xbb, 0x05, 0x06, 0x08, 0x09 },
+	{ 136, 0x27, 0x5e, 0x20, 0x03, 0x55, 0xbb, 0x05, 0x06, 0x08, 0x09 },
+	{ 140, 0x27, 0x5e, 0x10, 0x03, 0x55, 0xbb, 0x02, 0x03, 0x04, 0x08 },
+	{ 149, 0x26, 0x5d, 0x00, 0x02, 0x44, 0xbb, 0x02, 0x03, 0x04, 0x07 },
+	{ 153, 0x26, 0x5d, 0x00, 0x02, 0x44, 0xbb, 0x02, 0x03, 0x04, 0x07 },
+	{ 157, 0x26, 0x5d, 0x00, 0x02, 0x44, 0xbb, 0x02, 0x03, 0x04, 0x06 },
+	{ 161, 0x26, 0x5d, 0x00, 0x02, 0x44, 0xbb, 0x00, 0x00, 0x01, 0x06 },
+	{ 165, 0x25, 0x5c, 0x00, 0x02, 0x33, 0xbb, 0x00, 0x00, 0x01, 0x05 },
+};
+
+static const struct b43_radio_2066_chan_5ghz *
+b43_radio_2066_get_chan_5ghz(unsigned int channel)
+{
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(b43_radio_2066_chans_5ghz); i++)
+		if (b43_radio_2066_chans_5ghz[i].channel == channel)
+			return &b43_radio_2066_chans_5ghz[i];
+	return NULL;
+}
+
+/*
+ * The RF PLL without the 2064's reference doubler, over twice the crystal:
+ * the VCO's third harmonic at 2.4 GHz, two thirds of the carrier at 5 GHz.
+ * What is the same on every channel of a band and may depend on the crystal
+ * is the trace's. The 5 GHz channel's values, or NULL.
+ */
+static void
+b43_radio_2066_channel_setup(struct b43_wldev *dev, u16 freq,
+			     const struct b43_radio_2066_chan_5ghz *chan)
+{
+	struct bcmn_drv_cc *cc = &dev->dev->bdev->bus->drv_cc;
+	u32 xtal = bcmn_chipco_get_alp_clock(cc) / 1000;
+	u32 num = (chan ? 2 : 3) * freq * 1000, den = (chan ? 6 : 2) * xtal;
+	u32 div_int = num / den, div_frac, set_count;
+	u8 d15, d16;
+	u16 save[2];
+
+	div_frac = b43_phy_lcn_qdiv_roundup(num % den, den, 20);
+
+	b43_radio_write(dev, 0x091, 0x0);
+	b43_radio_write(dev, 0x038, 0x7);
+	b43_radio_write(dev, 0x088, 0xa);
+	if (chan) {
+		b43_radio_write(dev, 0x011, 0x60);
+		b43_radio_write(dev, 0x0ab, 0x7f);
+		b43_radio_maskset(dev, 0x0af, ~0xf, chan->r0af);
+		b43_radio_write(dev, 0x0b0, chan->r0b0);
+		b43_radio_write(dev, 0x0ba, chan->r0ba);
+		b43_radio_maskset(dev, 0x0be, ~0xf, chan->r0be);
+		b43_radio_maskset(dev, 0x0cf, ~0xf, chan->r0cf);
+		b43_radio_maskset(dev, 0x0c9, ~0xf, chan->r0c9);
+		b43_radio_write(dev, 0x0ad, chan->r0ad);
+		b43_radio_maskset(dev, 0x0d4, ~0xf, chan->r0d4);
+		b43_radio_write(dev, 0x0d3, 0x1);
+		b43_radio_maskset(dev, 0x02a, ~0xf, 0xf);
+		b43_radio_write(dev, 0x02c, 0x0);
+		b43_radio_write(dev, 0x0bf, 0xee);
+	} else {
+		b43_radio_write(dev, 0x011, 0x0);
+		b43_radio_write(dev, 0x0ab, 0x78);
+		b43_radio_maskset(dev, 0x02a, ~0xf, 0xf);
+		b43_radio_write(dev, 0x030, 0xa);
+		b43_radio_write(dev, 0x05e, 0xf);
+		b43_radio_write(dev, 0x06c, 0x1);
+		b43_radio_write(dev, 0x02c, 0x0);
+	}
+	/* As the tweaks of rev 1 */
+	b43_radio_set(dev, 0x11f, 0x2);
+	b43_radio_set(dev, 0x0f7, 0x4);
+	b43_radio_mask(dev, 0x0f1, ~0x3);
+	b43_radio_maskset(dev, 0x0f2, ~0xf8, 0x90);
+	b43_radio_maskset(dev, 0x0f3, ~0xf3, 0xa2);
+	b43_radio_maskset(dev, 0x09d, ~0x4, chan ? 0x4 : 0);
+
+	save[0] = b43_radio_read(dev, 0x044);
+	save[1] = b43_radio_read(dev, 0x12b);
+	b43_radio_set(dev, 0x044, 0x7);
+	b43_radio_set(dev, 0x12b, 0xe);
+
+	/* The VCO calibration's clock and count, the 2064's but rounded late */
+	b43_radio_write(dev, 0x04f, 0x02);
+	d15 = xtal * 4 / 5 / 1000;
+	b43_radio_maskset(dev, 0x052, ~0x07, d15 >> 2);
+	b43_radio_maskset(dev, 0x053, ~0x60, (d15 & 0x3) << 5);
+	d16 = xtal * 8 / (d15 + 1) / 1000;
+	b43_radio_write(dev, 0x051, d16);
+	set_count = DIV_ROUND_CLOSEST((d16 + 1) * (d15 + 1) * num,
+				      (chan ? 48 : 32) * xtal) - 1;
+	b43_radio_maskset(dev, 0x053, ~0x0f, (set_count >> 8) & 0x0f);
+	b43_radio_write(dev, 0x054, set_count & 0xff);
+
+	b43_radio_maskset(dev, 0x045, ~0x1f, (div_int >> 4) & 0x1f);
+	b43_radio_maskset(dev, 0x046, ~0xf0, (div_int & 0xf) << 4);
+	b43_radio_maskset(dev, 0x046, ~0x0f, (div_frac >> 16) & 0x0f);
+	b43_radio_write(dev, 0x047, (div_frac >> 8) & 0xff);
+	b43_radio_write(dev, 0x048, div_frac & 0xff);
+
+	/* The loop filter and the charge pump */
+	b43_radio_write(dev, 0x042, chan ? 0x41 : 0x7a);
+	b43_radio_write(dev, 0x043, chan ? 0x25 : 0x29);
+	b43_radio_write(dev, 0x040, 0xfb);
+	b43_radio_write(dev, 0x041, chan ? 0x9b : 0x9a);
+	/* Its currents step down as the VCO's gain grows with the frequency */
+	b43_radio_maskset(dev, 0x03c, ~0x3f,
+			  chan ? chan->r03c : freq <= 2462 ? 0x1a : 0x19);
+	b43_radio_maskset(dev, 0x09e, ~0x60, 0x60);
+	b43_radio_maskset(dev, 0x03d, ~0x7f, chan ? chan->r03d :
+			  freq <= 2447 ? 0x16 : freq <= 2472 ? 0x15 : 0x14);
+	b43_radio_maskset(dev, 0x04a, ~0x2, chan ? 0x2 : 0);
+
+	b43_radio_set(dev, 0x044, 0xc);
+	b43_radio_2064_vco_cal(dev);
+
+	b43_radio_write(dev, 0x044, save[0]);
+	b43_radio_write(dev, 0x12b, save[1]);
 }
 
 /**************************************************
@@ -563,6 +775,9 @@ static u16 b43_phy_lcn_set_tx_pwr_ctrl(struct b43_wldev *dev, u16 mode)
 			mode == B43_LCN_TX_PWR_CTRL_HW ? 0x40 : 0);
 	b43_phy_maskset(dev, 0x6a3, ~0x10,
 			mode == B43_LCN_TX_PWR_CTRL_HW ? 0 : 0x10);
+	if (dev->phy.rev >= 3)
+		b43_phy_maskset(dev, 0x46e, ~0x1,
+				mode == B43_LCN_TX_PWR_CTRL_HW);
 	if (old_mode == mode)
 		return old_mode;
 
@@ -647,6 +862,10 @@ static void b43_phy_lcn_tx_pwr_update_npt(struct b43_wldev *dev)
 /* wlc_lcnphy_rev0_baseband_init */
 static void b43_phy_lcn_rev0_baseband_init(struct b43_wldev *dev)
 {
+	if (dev->phy.rev >= 3) {
+		b43_phy_set(dev, 0x6d7, 0x1);
+		b43_phy_set(dev, 0x631, 0x1800);
+	}
 	b43_radio_write(dev, 0x11c, 0);
 
 	b43_phy_write(dev, 0x43b, 0);
@@ -664,11 +883,14 @@ static void b43_phy_lcn_rev0_baseband_init(struct b43_wldev *dev)
 	b43_phy_set(dev, 0x44a, 0x44);
 	b43_phy_write(dev, 0x44a, 0x80);
 
-	if (!(dev->dev->bus_sprom->boardflags_lo & B43_BFL_FEM))
+	if (dev->phy.rev < 3 &&
+	    !(dev->dev->bus_sprom->boardflags_lo & B43_BFL_FEM))
 		b43_phy_lcn_set_tx_pwr_by_index(dev, 52);
 
-	b43_phy_maskset(dev, 0x634, ~0xff, 0xc);
-	if (dev->dev->bus_sprom->boardflags_lo & B43_BFL_FEM) {
+	b43_phy_maskset(dev, 0x634, ~0xff,
+			ssbn_sprom_sdio(dev->dev->bus_sprom)->bphyscale ?: 0xc);
+	if (dev->phy.rev < 3 &&
+	    dev->dev->bus_sprom->boardflags_lo & B43_BFL_FEM) {
 		b43_phy_maskset(dev, 0x634, ~0xff, 0xa);
 		b43_phy_write(dev, 0x910, 0x1);
 	}
@@ -678,9 +900,91 @@ static void b43_phy_lcn_rev0_baseband_init(struct b43_wldev *dev)
 	b43_phy_maskset(dev, 0x604, ~0x7ff, 0x3ea);
 }
 
+/*
+ * The tweaks of rev 3, from the trace of the BCM4330's firmware: what each
+ * register changes by, so a mask may be wider in the firmware
+ */
+static void b43_phy_lcn_rev3_tweaks(struct b43_wldev *dev)
+{
+	if (b43_phy_lcn_is_5ghz(dev)) {
+		b43_phy_maskset(dev, 0x416, 0xff00, 0x50);
+		b43_phy_maskset(dev, 0x416, 0x00ff, 0x5000);
+	}
+
+	b43_phy_set(dev, 0x805, 0x1);
+	b43_phy_maskset(dev, 0x42f, ~0x7, 0x5);
+	b43_phy_set(dev, 0x030, 0x38);
+	b43_phy_maskset(dev, 0x030, ~0x7, 0x6);
+	b43_phy_write(dev, 0x414, 0x1e10);
+	b43_phy_write(dev, 0x415, 0x0640);
+	b43_phy_maskset(dev, 0x4df, 0x00ff, 0xf700);
+
+	b43_phy_set(dev, 0x44a, 0x44);
+	b43_phy_write(dev, 0x44a, 0x84);
+	b43_phy_write(dev, 0x44a, 0x80);
+
+	b43_phy_maskset(dev, 0x434, 0xff00, 0x00);
+	b43_phy_maskset(dev, 0x416, 0xff00, 0xa1);
+	b43_phy_maskset(dev, 0x416, 0x00ff, 0x9c00);
+	b43_phy_maskset(dev, 0x432, ~0x00f0, 0x00b0);
+	b43_phy_maskset(dev, 0x432, 0x00ff, 0xb900);
+	b43_phy_write(dev, 0x4e1, 0);
+	b43_phy_maskset(dev, 0x4e4, 0x00ff, 0xf600);
+	b43_phy_write(dev, 0x4ec, 0x4210);
+	b43_phy_write(dev, 0x4ed, 0x4210);
+	b43_phy_write(dev, 0x4ef, 0x0210);
+	if (b43_phy_lcn_is_5ghz(dev)) {
+		b43_phy_maskset(dev, 0x423, 0xff00, 0x43);
+		b43_phy_maskset(dev, 0x423, 0x00ff, 0x3100);
+		b43_phy_maskset(dev, 0x424, 0x00ff, 0x2500);
+		b43_phy_maskset(dev, 0x420, 0xff00, 0x12);
+		b43_phy_maskset(dev, 0x4fe, 0xff00, 0xef);
+		b43_phy_maskset(dev, 0x4fe, 0x00ff, 0x0100);
+		b43_phy_maskset(dev, 0x420, 0x00ff, 0x0f00);
+		b43_phy_maskset(dev, 0x500, 0x00ff, 0x0d00);
+		b43_phy_maskset(dev, 0x500, 0xff00, 0x0d);
+		b43_phy_maskset(dev, 0x425, 0xff00, 0x0d);
+		b43_phy_mask(dev, 0x427, ~0x0f00);
+		b43_phy_maskset(dev, 0x426, ~0x000f, 0x000c);
+		b43_phy_maskset(dev, 0x426, ~0x0f00, 0x0c00);
+		b43_phy_maskset(dev, 0x426, ~0x00f0, 0x00c0);
+		b43_phy_maskset(dev, 0x427, ~0x000f, 0x0008);
+		b43_phy_write(dev, 0x4ff, 0x1c00);
+		b43_phy_set(dev, 0x54b, 0x3);
+		b43_phy_maskset(dev, 0x426, 0x0fff, 0x9000);
+		b43_phy_maskset(dev, 0x416, 0xff00, 0xa6);
+		return;
+	}
+	b43_phy_write(dev, 0x550, 0x0188);
+	b43_phy_maskset(dev, 0x420, 0xff00, 0x0a);
+	b43_phy_set(dev, 0x54b, 0x3);
+	b43_phy_set(dev, 0x427, 0x4000);
+	b43_phy_maskset(dev, 0x426, 0x0fff, 0x9000);
+	b43_phy_maskset(dev, 0x411, 0xff00, 0x10);
+	b43_phy_maskset(dev, 0x411, 0x00ff, 0x0300);
+	b43_phy_mask(dev, 0x54e, ~0x1);
+	b43_phy_maskset(dev, 0x4ad, ~0x0f00, 0x0300);
+	b43_phy_maskset(dev, 0x423, 0xff00, 0x49);
+	b43_phy_maskset(dev, 0x420, 0x00ff, 0x0a00);
+	b43_phy_maskset(dev, 0x427, ~0x000f, 0x000f);
+	b43_phy_maskset(dev, 0x424, 0x00ff, 0x2800);
+	b43_phy_maskset(dev, 0x423, 0x00ff, 0x3a00);
+	b43_phy_maskset(dev, 0x427, ~0x0f00, 0x0600);
+	b43_phy_maskset(dev, 0x425, 0xff00, 0x0d);
+	b43_phy_maskset(dev, 0x500, 0xff00, 0x0d);
+	b43_phy_maskset(dev, 0x500, 0x00ff, 0x0d00);
+	b43_phy_maskset(dev, 0x416, 0xff00, 0xa4);
+	b43_phy_maskset(dev, 0x416, 0x00ff, 0x9f00);
+}
+
 /* wlc_lcnphy_bu_tweaks */
 static void b43_phy_lcn_bu_tweaks(struct b43_wldev *dev)
 {
+	if (dev->phy.rev >= 3) {
+		b43_phy_lcn_rev3_tweaks(dev);
+		return;
+	}
+
 	b43_phy_set(dev, 0x805, 0x1);
 
 	b43_phy_maskset(dev, 0x42f, ~0x7, 0x5);
@@ -734,6 +1038,9 @@ static void b43_phy_lcn_bu_tweaks(struct b43_wldev *dev)
 static u16 b43_phy_lcn_rfseq_tbl_adc_pwrup(struct b43_wldev *dev)
 {
 	u16 n1, n2, n3, n4, n5, n6, n;
+
+	if (dev->phy.rev >= 3 && b43_phy_lcn_is_5ghz(dev))
+		return 400;
 
 	n1 = b43_phy_read(dev, 0x4a5) & 0xff;
 	n2 = 1 << ((b43_phy_read(dev, 0x4a5) >> 12) & 0x7);
@@ -895,6 +1202,13 @@ static bool b43_phy_lcn_load_tx_iir_cck_filter(struct b43_wldev *dev,
 			613, 1864, 128, 384, 288 } },
 		{ 30, { 1, 302, 1841, 61, 122, 61, 658, 1720, 205, 410, 205,
 			754, 1760, 170, 340, 170 } },
+		/* The BCM4330's, on rev 3, and its one on channel 14 */
+		{ B43_LCN_FILTER_REV3, { 1, 447, 0xff31, 280, 0xfe0e, 280, 903,
+			0xfe61, 0xff16, 380, 0xff16, 896, 0xfe78, 0xff8f, 147,
+			0xff8f } },
+		{ B43_LCN_FILTER_REV3_CH14, { 1, 443, 0xff19, 0xffc3, 29, 0xffc3,
+			875, 0xfe61, 0xff66, 72, 0xff66, 892, 0xfe78, 0xff56,
+			79, 0xff56 } },
 	};
 
 	for (i = 0; i < ARRAY_SIZE(tx_iir_filters_cck); i++) {
@@ -904,6 +1218,9 @@ static bool b43_phy_lcn_load_tx_iir_cck_filter(struct b43_wldev *dev,
 			for (j = 0; j < 16; j++)
 				b43_phy_write(dev, phy_regs[j],
 					      tx_iir_filters_cck[i].values[j]);
+			if (dev->phy.rev >= 3)
+				b43_phy_write(dev, 0x912, filter_type ==
+					B43_LCN_FILTER_REV3_CH14 ? 8 : 9);
 			b43_lcn_latch_tx_iir_filter(dev);
 			return true;
 		}
@@ -927,6 +1244,13 @@ static bool b43_phy_lcn_load_tx_iir_ofdm_filter(struct b43_wldev *dev,
 		{ 2, { 0, 375, 0xff16, 0xffdb, 0xffb4, 0xffdb, 799, 0xfe74,
 		       0xffe0, 0xffec, 0xffe0, 748, 0xfef2, 0xff6c, 35,
 		       0xff6c } },
+		/* The BCM4330's, on rev 3 */
+		{ B43_LCN_FILTER_REV3, { 0, 471, 0xff0b, 0xffee, 0xffdc, 0xffee,
+		       935, 0xfe3c, 0xffec, 23, 0xffec, 882, 0xfe85, 0xfeae,
+		       504, 0xfeae } },
+		{ B43_LCN_FILTER_REV3_PAPD, { 0, 453, 0xff1d, 0xffe0, 0xffc0,
+		       0xffe0, 0, 0, 0xff00, 0, 0, 875, 0xfe82, 0xffe7,
+		       0xffcc, 0xffe7 } },
 	};
 
 	for (i = 0; i < ARRAY_SIZE(tx_iir_filters_ofdm); i++) {
@@ -936,6 +1260,9 @@ static bool b43_phy_lcn_load_tx_iir_ofdm_filter(struct b43_wldev *dev,
 			for (j = 0; j < 16; j++)
 				b43_phy_write(dev, phy_regs[j],
 					      tx_iir_filters_ofdm[i].values[j]);
+			if (dev->phy.rev >= 3)
+				b43_phy_write(dev, 0x911, filter_type ==
+					B43_LCN_FILTER_REV3_PAPD ? 8 : 7);
 			b43_lcn_latch_tx_iir_filter(dev);
 			return true;
 		}
@@ -979,12 +1306,25 @@ static void b43_phy_lcn_set_tssi_mux_ext(struct b43_wldev *dev)
 	b43_phy_mask(dev, 0x637, (u16)~0xc000);
 }
 
+/* The TSSI from the radio 2066 */
+static void b43_phy_lcn_set_tssi_mux_rev3(struct b43_wldev *dev)
+{
+	b43_phy_mask(dev, 0x4d9, ~0x4);
+	b43_phy_set(dev, 0x4d9, 0x8);
+	b43_radio_set(dev, 0x086, 0x4);
+	b43_radio_write(dev, 0x07d, 0x0);
+	b43_phy_mask(dev, 0x637, (u16)~0xc000);
+}
+
 /* wlc_lcnphy_pwrctrl_rssiparams */
 static void b43_phy_lcn_pwrctrl_rssiparams(struct b43_wldev *dev)
 {
 	struct ssbn_sprom *sprom = dev->dev->bus_sprom;
-	u16 vmid = (2 << 8) | (sprom->rssismc2g << 4) | sprom->rssismf2g;
-	u16 rssi = vmid | (sprom->rssisav2g << 12);
+	bool is_5ghz = b43_phy_lcn_is_5ghz(dev);
+	u8 vmidfine = is_5ghz ? sprom->rssismf5g : sprom->rssismf2g;
+	u8 vmidcourse = is_5ghz ? sprom->rssismc5g : sprom->rssismc2g;
+	u8 gain = is_5ghz ? sprom->rssisav5g : sprom->rssisav2g;
+	u16 rssi = (2 << 8) | (vmidcourse << 4) | vmidfine | (gain << 12);
 	u16 temp = ((2 << 8) | (8 << 4) | 4) | (2 << 12);
 	/* wl's 0x40b, in every write of the capture; brcmsmac's is temp */
 	u16 temp_40b = ((2 << 8) | (8 << 4)) | (2 << 12);
@@ -997,6 +1337,8 @@ static void b43_phy_lcn_pwrctrl_rssiparams(struct b43_wldev *dev)
 	b43_phy_maskset(dev, 0x40a, ~0x73ff, rssi);
 	b43_phy_maskset(dev, 0x40b, ~0x73ff, temp_40b);
 	b43_phy_maskset(dev, 0x40c, ~0x73ff, temp);
+	if (dev->phy.rev >= 3)
+		return;
 	b43_radio_set(dev, 0x082, 0x20);
 	b43_radio_set(dev, 0x07c, 0x1);
 }
@@ -1005,7 +1347,8 @@ static void b43_phy_lcn_pwrctrl_rssiparams(struct b43_wldev *dev)
 static void b43_phy_lcn_tssi_setup(struct b43_wldev *dev)
 {
 	bool fem = dev->dev->bus_sprom->boardflags_lo & B43_BFL_FEM;
-	int i;
+	bool is_5ghz = b43_phy_lcn_is_5ghz(dev);
+	int i, cck_offset;
 
 	for (i = 0; i < 128; i++)
 		b43_lcntab_write(dev, B43_LCNTAB32(0x7, i), i);
@@ -1015,7 +1358,9 @@ static void b43_phy_lcn_tssi_setup(struct b43_wldev *dev)
 	b43_phy_mask(dev, 0x503, ~0x1);
 	b43_phy_mask(dev, 0x503, ~0x4);
 	b43_phy_set(dev, 0x503, 0x10);
-	if (fem)
+	if (dev->phy.rev >= 3)
+		b43_phy_lcn_set_tssi_mux_rev3(dev);
+	else if (fem)
 		b43_phy_lcn_set_tssi_mux_ext(dev);
 	else
 		b43_phy_lcn_set_tssi_mux_post_pa(dev);
@@ -1031,18 +1376,31 @@ static void b43_phy_lcn_tssi_setup(struct b43_wldev *dev)
 	b43_phy_maskset(dev, 0x4a2, ~0xff, 64);
 	b43_phy_maskset(dev, 0x4a2, ~0x700, 4 << 8);
 	b43_phy_maskset(dev, 0x4a8, ~0xff, 0x1);
-	b43_phy_maskset(dev, 0x4a5, ~0xff, 0xff);
+	b43_phy_maskset(dev, 0x4a5, ~0xff, is_5ghz ? 0xe1 : 0xff);
 	b43_phy_lcn_clear_tx_power_offsets(dev);
-	b43_phy_maskset(dev, 0x4d0, (u16)~(0x1ff << 6), fem ? 0 : 0x1f8 << 6);
+	if (dev->phy.rev >= 3)
+		cck_offset = dev->dev->bus_sprom->cckpwroffset +
+			     2 * ssbn_sprom_sdio(dev->dev->bus_sprom)->cck_pwr_idx_corr;
+	else
+		cck_offset = fem ? 0 : -8;
+	b43_phy_maskset(dev, 0x4d0, (u16)~(0x1ff << 6),
+			(cck_offset & 0x1ff) << 6);
 	b43_phy_set(dev, 0x4a6, 0x8000);
 	b43_phy_maskset(dev, 0x4a6, ~0x1ff, 0xff);
 	b43_phy_maskset(dev, 0x49a, ~0x1ff, 0xff);
 
-	b43_radio_maskset(dev, 0x028, ~0x1e, (fem ? 0x1 : 0xe) << 1);
-	b43_radio_set(dev, 0x03a, 0x1);
-	b43_radio_set(dev, 0x11a, 0x8);
-	b43_radio_write(dev, 0x025, 0xc);
-	b43_radio_set(dev, 0x03a, 0x2);
+	if (dev->phy.rev >= 3) {
+		b43_radio_maskset(dev, 0x028, ~0x1e, (is_5ghz ? 0x6 : 0x7) << 1);
+		b43_radio_set(dev, 0x086, 0x4);
+		b43_radio_write(dev, 0x025, 0xc);
+		b43_radio_set(dev, 0x03a, 0x1);
+	} else {
+		b43_radio_maskset(dev, 0x028, ~0x1e, (fem ? 0x1 : 0xe) << 1);
+		b43_radio_set(dev, 0x03a, 0x1);
+		b43_radio_set(dev, 0x11a, 0x8);
+		b43_radio_write(dev, 0x025, 0xc);
+		b43_radio_set(dev, 0x03a, 0x2);
+	}
 	b43_radio_set(dev, 0x005, 0x8);
 
 	b43_phy_mask(dev, 0x4d7, ~0x8);
@@ -1057,8 +1415,35 @@ static void b43_phy_lcn_tssi_setup(struct b43_wldev *dev)
 	b43_phy_mask(dev, 0x4d7, ~0xf00);
 	b43_radio_mask(dev, 0x035, ~0xff);
 	b43_radio_mask(dev, 0x036, ~0x3);
+	if (dev->phy.rev >= 3) {
+		/* The same for 5 GHz, and which of the two is used */
+		b43_radio_mask(dev, 0x0c5, ~0xff);
+		b43_radio_mask(dev, 0x0c6, ~0x3);
+		b43_radio_maskset(dev, 0x0ca, ~0x2, is_5ghz ? 0x2 : 0);
+	}
 	b43_radio_set(dev, 0x11a, 0x8);
+	if (dev->phy.rev >= 3)
+		b43_phy_set(dev, 0x4a4, 0x400);
 	b43_phy_lcn_pwrctrl_rssiparams(dev);
+	if (dev->phy.rev >= 3) {
+		/* Without these the temperature sense reads 0x80ff */
+		b43_radio_set(dev, 0x082, 0x2);
+		b43_radio_set(dev, 0x07f, 0x10);
+	}
+}
+
+/*
+ * The 2.4 GHz front end taken from the chip's Bluetooth, as the BCM4330's
+ * firmware does before it calibrates and lpphy_btcoex_override() does. Without
+ * it the receiver hears nothing and the calibrations' loopback is wrong.
+ */
+static void b43_phy_lcn_btcoex_override(struct b43_wldev *dev)
+{
+	if (dev->phy.rev < 3)
+		return;
+
+	b43_write16(dev, B43_MMIO_BTCOEX_CTL, 0x3);
+	b43_write16(dev, B43_MMIO_BTCOEX_TXCTL, 0xFF);
 }
 
 /* wlc_lcnphy_idle_tssi_est */
@@ -1081,6 +1466,7 @@ static void b43_phy_lcn_idle_tssi_est(struct b43_wldev *dev)
 	b43_phy_read(dev, 0x4ab);
 
 	b43_phy_lcn_set_tx_pwr_ctrl(dev, B43_LCN_TX_PWR_CTRL_OFF);
+	b43_phy_lcn_btcoex_override(dev);
 	old_override = b43_phy_read(dev, 0x43b) & 0x40;
 	b43_phy_lcn_get_tx_gain(dev, &old_gains);
 	b43_phy_lcn_set_tx_gain_override(dev, true);
@@ -1114,7 +1500,8 @@ static void b43_phy_lcn_idle_tssi_est(struct b43_wldev *dev)
 	b43_radio_maskset(dev, 0x007, ~0x1, save_afe_switch);
 	b43_radio_maskset(dev, 0x0ff, ~0x10, save_auxpga);
 	b43_radio_maskset(dev, 0x11f, ~0x4, save_aux_en);
-	b43_radio_set(dev, 0x112, 0x80);
+	if (dev->phy.rev < 3)
+		b43_radio_set(dev, 0x112, 0x80);
 }
 
 /* The power of each TSSI, from the PA's SROM parameters */
@@ -1126,7 +1513,27 @@ static void b43_phy_lcn_load_tssi_pwr(struct b43_wldev *dev)
 	s32 pwr, min_pwr;
 	int tssi;
 
-	min_pwr = b43_lcn_tssi2dbm(125, a1, b0, b1);
+	/* The firmware's, seen on channels 36-64, 100-140 and 149-165 */
+	if (b43_phy_lcn_is_5ghz(dev)) {
+		u16 freq = dev->wl->hw->conf.chandef.chan->center_freq;
+
+		if (freq < 5400) {
+			b0 = (s16)sprom->pa1lob0;
+			b1 = (s16)sprom->pa1lob1;
+			a1 = (s16)sprom->pa1lob2;
+		} else if (freq < 5725) {
+			b0 = (s16)sprom->pa1b0;
+			b1 = (s16)sprom->pa1b1;
+			a1 = (s16)sprom->pa1b2;
+		} else {
+			b0 = (s16)sprom->pa1hib0;
+			b1 = (s16)sprom->pa1hib1;
+			a1 = (s16)sprom->pa1hib2;
+		}
+	}
+
+	/* The firmware's on rev 3 goes to the end of the table */
+	min_pwr = b43_lcn_tssi2dbm(dev->phy.rev >= 3 ? 127 : 125, a1, b0, b1);
 	for (tssi = 0; tssi < 128; tssi++) {
 		pwr = b43_lcn_tssi2dbm(tssi, a1, b0, b1);
 		b43_lcntab_write(dev, B43_LCNTAB32(0x7, tssi),
@@ -1240,9 +1647,11 @@ static const u16 b43_phy_lcn_iqlo_loopback_regs[] = {
 /* wlc_lcnphy_deaf_mode, at 20 MHz */
 static void b43_phy_lcn_deaf_mode(struct b43_wldev *dev, bool deaf)
 {
+	const u16 on = b43_phy_lcn_is_5ghz(dev) ? 0x20 : 0x60;
+
 	b43_phy_maskset(dev, 0x4b0, ~0x20, deaf << 5);
 	b43_phy_mask(dev, 0x4b1, ~0x200);
-	b43_phy_maskset(dev, 0x410, ~0x60, deaf ? 0 : 0x60);
+	b43_phy_maskset(dev, 0x410, ~0x60, deaf ? 0 : on);
 	b43_phy_maskset(dev, 0x410, ~0x80, deaf << 7);
 }
 
@@ -1254,9 +1663,11 @@ static void b43_phy_lcn_set_trsw_override(struct b43_wldev *dev, bool tx,
 	b43_phy_set(dev, 0x44c, 0x3);
 }
 
-/* wlc_lcnphy_tx_pu, at 2.4 GHz */
+/* wlc_lcnphy_tx_pu; the bits of 0x44d and 0x4fa choose the band's PA */
 static void b43_phy_lcn_tx_pu(struct b43_wldev *dev, bool enable)
 {
+	const bool ghz5 = b43_phy_lcn_is_5ghz(dev);
+
 	if (!enable) {
 		b43_phy_mask(dev, 0x43b, ~0x12);
 		b43_phy_set(dev, 0x43c, 0x2);
@@ -1278,15 +1689,15 @@ static void b43_phy_lcn_tx_pu(struct b43_wldev *dev, bool enable)
 	b43_phy_mask(dev, 0x44d, ~0x4);
 	b43_phy_set(dev, 0x44c, 0x4);
 	b43_phy_set(dev, 0x44c, 0x8);
-	b43_phy_set(dev, 0x44d, 0x8);
+	b43_phy_maskset(dev, 0x44d, ~0x8, ghz5 ? 0 : 0x8);
 	b43_phy_set(dev, 0x44c, 0x20);
-	b43_phy_mask(dev, 0x44d, ~0x20);
+	b43_phy_maskset(dev, 0x44d, ~0x20, ghz5 ? 0x20 : 0);
 	b43_phy_set(dev, 0x4f9, 0x2);
-	b43_phy_set(dev, 0x4fa, 0x2);
+	b43_phy_maskset(dev, 0x4fa, ~0x2, ghz5 ? 0 : 0x2);
 	b43_phy_set(dev, 0x4f9, 0x4);
-	b43_phy_set(dev, 0x4fa, 0x4);
+	b43_phy_maskset(dev, 0x4fa, ~0x4, ghz5 ? 0 : 0x4);
 	b43_phy_set(dev, 0x4f9, 0x1);
-	b43_phy_set(dev, 0x4fa, 0x1);
+	b43_phy_maskset(dev, 0x4fa, ~0x1, ghz5 ? 0 : 0x1);
 }
 
 /* wlc_lcnphy_run_samples, looping until stopped */
@@ -1340,13 +1751,16 @@ static void b43_phy_lcn_stop_tx_tone(struct b43_wldev *dev)
 }
 
 /*
- * wlc_lcnphy_tx_iqlo_loopback at 2.4 GHz, in wl's steps. The masks of the
+ * wlc_lcnphy_tx_iqlo_loopback, in wl's steps. The masks of the
  * read-modify-writes that leave the CQ57's registers as they are are pmap's;
  * the first of 0x4d7 sets bit 0, as wl's without the idle TSSI before it
- * (tempsense_option 0-2). Returns 0x4d7, which the cleanup writes back.
+ * (tempsense_option 0-2). 5 GHz is rev 3's only, from the BCM4330's firmware;
+ * what its writes of 0x0c0 and 0x0ca set is not known, both read back 1 in
+ * bit 0 before them. Returns 0x4d7, which the cleanup writes back.
  */
 static u16 b43_phy_lcn_tx_iqlo_loopback(struct b43_wldev *dev, u16 *save)
 {
+	const bool ghz5 = b43_phy_lcn_is_5ghz(dev);
 	u16 save_4d7 = b43_phy_read(dev, 0x4d7);
 	int i;
 
@@ -1361,20 +1775,40 @@ static u16 b43_phy_lcn_tx_iqlo_loopback(struct b43_wldev *dev, u16 *save)
 	b43_phy_mask(dev, 0x43c, ~0x2);
 	b43_phy_set(dev, 0x43b, 0x1);
 	b43_phy_mask(dev, 0x43c, ~0x1);
-	b43_radio_mask(dev, 0x03a, ~0x4);
-	b43_radio_mask(dev, 0x03a, ~0x6);
+	if (ghz5) {
+		b43_radio_set(dev, 0x0c0, 0x1);
+		b43_radio_set(dev, 0x0ca, 0x1);
+		b43_phy_lcn_set_pa_gain(dev, 0x10);
+	} else {
+		b43_radio_mask(dev, 0x03a, ~0x4);
+		b43_radio_mask(dev, 0x03a, ~0x6);
+	}
 	b43_radio_set(dev, 0x11a, 0x1);
 	b43_radio_set(dev, 0x036, 0x01);
-	b43_radio_set(dev, 0x11a, 0x10);
+	if (dev->phy.rev >= 3)
+		b43_radio_set(dev, 0x0c5, 0x1);
+	else
+		b43_radio_set(dev, 0x11a, 0x10);
 	udelay(20);
-	b43_radio_set(dev, 0x03a, 0x1);
-	b43_radio_set(dev, 0x03a, 0x2);
-	b43_radio_set(dev, 0x03a, 0x1);
-	b43_radio_set(dev, 0x11a, 0x8);
+	if (ghz5) {
+		b43_radio_set(dev, 0x11a, 0x8);
+		b43_radio_set(dev, 0x0ca, 0x1);
+		b43_radio_mask(dev, 0x03a, ~0x1);
+		b43_radio_set(dev, 0x0ca, 0x1);
+	} else if (dev->phy.rev >= 3) {
+		b43_radio_set(dev, 0x11a, 0x8);
+		b43_radio_set(dev, 0x03a, 0x1);
+	} else {
+		b43_radio_set(dev, 0x03a, 0x1);
+		b43_radio_set(dev, 0x03a, 0x2);
+		b43_radio_set(dev, 0x03a, 0x1);
+		b43_radio_set(dev, 0x11a, 0x8);
+	}
 	udelay(20);
 	b43_radio_write(dev, 0x025, 0xe);
 	b43_radio_set(dev, 0x025, 0x1);
-	b43_radio_maskset(dev, 0x028, ~0x1e, 0x6 << 1);
+	b43_radio_maskset(dev, 0x028, ~0x1e,
+			  (ghz5 ? 0x2 : dev->phy.rev >= 3 ? 0x3 : 0x6) << 1);
 	udelay(20);
 	b43_radio_write(dev, 0x005, 0x8);
 	b43_radio_set(dev, 0x112, 0x80);
@@ -1393,8 +1827,10 @@ static u16 b43_phy_lcn_tx_iqlo_loopback(struct b43_wldev *dev, u16 *save)
 	udelay(20);
 	b43_radio_set(dev, 0x0ff, 0x10);
 	udelay(20);
+	if (ghz5)
+		b43_phy_write(dev, 0x4d7, 0);
 	b43_phy_set(dev, 0x4d7, 0x1);
-	b43_phy_set(dev, 0x4d7, 0x40);
+	b43_phy_set(dev, 0x4d7, ghz5 ? 0x1 : 0x40);
 	b43_radio_write(dev, 0x059, 0xcc);
 	b43_radio_write(dev, 0x05c, 0x2e);
 	b43_radio_write(dev, 0x078, 0xd7);
@@ -1416,6 +1852,29 @@ static void b43_phy_lcn_tx_iqlo_loopback_cleanup(struct b43_wldev *dev,
 				save[i]);
 }
 
+/* The first of the radio's four LO coefficients of the band */
+static u16 b43_phy_lcn_radio_loft_reg(struct b43_wldev *dev)
+{
+	return b43_phy_lcn_is_5ghz(dev) ? 0x0a5 : 0x089;
+}
+
+/*
+ * On rev 3 the calibration's engine takes the radio registers it writes from
+ * the PHY, three of them the LO coefficients'
+ */
+static void b43_phy_lcn_rev3_iqlo_radio_regs(struct b43_wldev *dev)
+{
+	const bool ghz5 = b43_phy_lcn_is_5ghz(dev);
+	u16 loft = b43_phy_lcn_radio_loft_reg(dev);
+
+	b43_phy_maskset(dev, 0x59a, 0xff00, 0x26);
+	b43_phy_maskset(dev, 0x59b, 0xff00, loft);
+	b43_phy_maskset(dev, 0x59c, 0xff00, loft + 1);
+	b43_phy_maskset(dev, 0x59c, 0x00ff, (ghz5 ? 0x28 : 0x20) << 8);
+	b43_phy_maskset(dev, 0x59d, 0x00ff, (ghz5 ? 0x1c : 0x2c) << 8);
+	b43_phy_maskset(dev, 0x59d, 0xff00, loft + 3);
+}
+
 /*
  * The radio's LO coefficients at 0, wlc_lcnphy_set_tx_iqlo_coeffs()' 0x88:
  * wl's at the periodic calibration's start (#8437) and before the TX
@@ -1426,7 +1885,7 @@ static void b43_phy_lcn_clear_radio_loft(struct b43_wldev *dev)
 	int i;
 
 	for (i = 0; i < 4; i++)
-		b43_radio_write(dev, 0x089 + i, 0x88);
+		b43_radio_write(dev, b43_phy_lcn_radio_loft_reg(dev) + i, 0x88);
 }
 
 /*
@@ -1466,6 +1925,8 @@ static void b43_phy_lcn_tx_iqlo_cal(struct b43_wldev *dev,
 	save_ctrl2 = b43_phy_read(dev, 0x4db);
 	b43_phy_maskset(dev, 0x4db, ~0x3ff, 0x2a6);
 	b43_phy_maskset(dev, 0x4db, ~0x7000, 2 << 12);
+	if (dev->phy.rev >= 3)
+		b43_phy_lcn_rev3_iqlo_radio_regs(dev);
 	save_4d7 = b43_phy_lcn_tx_iqlo_loopback(dev, save_rf);
 
 	old_override = b43_phy_read(dev, 0x43b) & 0x40;
@@ -1481,12 +1942,21 @@ static void b43_phy_lcn_tx_iqlo_cal(struct b43_wldev *dev,
 	b43_phy_lcn_set_tx_gain(dev, target);
 	b43_phy_write(dev, 0x453, 0xaa9);
 	b43_phy_write(dev, 0x93d, 0xc0);
-	b43_lcntab_write_bulk(dev, B43_LCNTAB16(0x0, 0),
-			      ARRAY_SIZE(b43_lcntab_iqcal_loft_ladder),
-			      b43_lcntab_iqcal_loft_ladder);
-	b43_lcntab_write_bulk(dev, B43_LCNTAB16(0x0, 32),
-			      ARRAY_SIZE(b43_lcntab_iqcal_ir_ladder),
-			      b43_lcntab_iqcal_ir_ladder);
+	if (dev->phy.rev >= 3) {
+		/* The end of the two others, for both */
+		b43_lcntab_write_bulk(dev, B43_LCNTAB16(0x0, 0), 10,
+				      &b43_lcntab_iqcal_ir_ladder[10]);
+		b43_lcntab_write_bulk(dev, B43_LCNTAB16(0x0, 32), 10,
+				      &b43_lcntab_iqcal_ir_ladder[10]);
+		b43_phy_write(dev, 0x453, 0x7a4);
+	} else {
+		b43_lcntab_write_bulk(dev, B43_LCNTAB16(0x0, 0),
+				      ARRAY_SIZE(b43_lcntab_iqcal_loft_ladder),
+				      b43_lcntab_iqcal_loft_ladder);
+		b43_lcntab_write_bulk(dev, B43_LCNTAB16(0x0, 32),
+				      ARRAY_SIZE(b43_lcntab_iqcal_ir_ladder),
+				      b43_lcntab_iqcal_ir_ladder);
+	}
 	b43_phy_lcn_start_tx_tone(dev, 3750, 88, true);
 	b43_phy_write(dev, 0x6da, 0xffff);
 	/* wl takes the control's index here, its use not known */
@@ -1552,13 +2022,14 @@ static void b43_phy_lcn_load_tx_iqlo(struct b43_wldev *dev, u16 a, u16 b,
  */
 static bool b43_phy_lcn_get_radio_loft(struct b43_wldev *dev, u16 *raw)
 {
+	u16 reg = b43_phy_lcn_radio_loft_reg(dev);
 	s8 coef[4];
 	u16 hi;
 	int i;
 
 	for (i = 0; i < 4; i++) {
-		hi = (b43_radio_read(dev, 0x089 + i) & 0xf0) >> 4;
-		raw[i] = b43_radio_read(dev, 0x089 + i);
+		hi = (b43_radio_read(dev, reg + i) & 0xf0) >> 4;
+		raw[i] = b43_radio_read(dev, reg + i);
 		coef[i] = (raw[i] & 0x0f) - hi;
 	}
 	return abs(coef[2]) == 15 && abs(coef[3]) == 15;
@@ -1578,6 +2049,7 @@ static void b43_phy_lcn_txpwrtbl_iqlo_cal(struct b43_wldev *dev)
 	u16 save_ctrl = b43_phy_lcn_get_tx_pwr_ctrl(dev);
 	u16 save_pa_gain, iqcc[2], didq;
 	u8 save_bbmult, save_idx = lcn->tx_pwr_curr_idx;
+	u8 cal_idx = dev->phy.rev < 3 ? 30 : b43_phy_lcn_is_5ghz(dev) ? 73 : 60;
 
 	b43_cal_begin(dev, B43_CAL_TXIQLO);
 	b43_phy_lcn_get_tx_gain(dev, &old_gains);
@@ -1586,10 +2058,10 @@ static void b43_phy_lcn_txpwrtbl_iqlo_cal(struct b43_wldev *dev)
 	/*
 	 * Where brcmsmac turns the control off and sets the target gains, wl
 	 * loads index 30, then again before the calibration (#10465, #10726),
-	 * and calibrates at its gains
+	 * and calibrates at its gains. On rev 3 index 60, at 5 GHz 73.
 	 */
-	b43_phy_lcn_set_tx_pwr_by_index(dev, 30);
-	b43_phy_lcn_set_tx_pwr_by_index(dev, 30);
+	b43_phy_lcn_set_tx_pwr_by_index(dev, cal_idx);
+	b43_phy_lcn_set_tx_pwr_by_index(dev, cal_idx);
 	b43_phy_lcn_tx_iqlo_cal(dev, NULL);
 	/* LO at its end: brcmsmac's second calibration, index 16 */
 	if (b43_phy_lcn_get_radio_loft(dev, lcn->loft)) {
@@ -1629,15 +2101,27 @@ static void b43_phy_lcn_clear_trsw_override(struct b43_wldev *dev)
 	b43_phy_mask(dev, 0x44c, ~0x3);
 }
 
-/* wlc_lcnphy_rx_gain_override_enable, rev 1 at 2.4 GHz */
+/*
+ * wlc_lcnphy_rx_gain_override_enable. 0x4ae on rev 3 is the firmware's, not
+ * brcmsmac's.
+ */
 static void b43_phy_lcn_rx_gain_override(struct b43_wldev *dev, bool enable)
 {
 	b43_phy_maskset(dev, 0x4b0, ~0x100, enable << 8);
 	b43_phy_maskset(dev, 0x44c, ~0x1, enable);
-	b43_phy_maskset(dev, 0x44c, ~0x10, enable << 4);
-	b43_phy_maskset(dev, 0x44c, ~0x40, enable << 6);
-	b43_phy_maskset(dev, 0x4b0, ~0x20, enable << 5);
-	b43_phy_maskset(dev, 0x4b0, ~0x40, enable << 6);
+	if (dev->phy.rev < 2) {
+		b43_phy_maskset(dev, 0x44c, ~0x10, enable << 4);
+		b43_phy_maskset(dev, 0x44c, ~0x40, enable << 6);
+		b43_phy_maskset(dev, 0x4b0, ~0x20, enable << 5);
+		b43_phy_maskset(dev, 0x4b0, ~0x40, enable << 6);
+	} else {
+		b43_phy_maskset(dev, 0x4b0, ~0x1000, enable << 12);
+		b43_phy_maskset(dev, 0x4b0, ~0x2000, enable << 13);
+		b43_phy_maskset(dev, 0x4b0, ~0x20, enable << 5);
+		b43_phy_maskset(dev, 0x4ae, ~0x200, enable << 9);
+	}
+	if (b43_phy_lcn_is_5ghz(dev))
+		return;
 	b43_phy_maskset(dev, 0x4b0, ~0x400, enable << 10);
 	b43_phy_maskset(dev, 0x4e5, ~0x8, enable << 3);
 }
@@ -1657,8 +2141,10 @@ static void b43_phy_lcn_set_rx_gain(struct b43_wldev *dev, bool trsw,
 	b43_phy_mask(dev, 0x4b1, ~0x400);
 	b43_phy_maskset(dev, 0x44d, ~0x1, !trsw);
 	/* wl's, after brcmsmac's: lna1 again, 0x4ae's top (pmap) */
-	b43_phy_maskset(dev, 0x4b1, ~0x1800, (lna1 & 0x3) << 11);
-	b43_phy_maskset(dev, 0x4e6, ~0x18, (lna1 & 0x3) << 3);
+	if (!b43_phy_lcn_is_5ghz(dev)) {
+		b43_phy_maskset(dev, 0x4b1, ~0x1800, (lna1 & 0x3) << 11);
+		b43_phy_maskset(dev, 0x4e6, ~0x18, (lna1 & 0x3) << 3);
+	}
 	b43_phy_mask(dev, 0x4ae, (u16)~0xf000);
 }
 
@@ -1742,10 +2228,11 @@ static bool b43_phy_lcn_calc_rx_iq_comp(struct b43_wldev *dev, u16 samps)
 static bool b43_phy_lcn_rx_iq_cal_gain(struct b43_wldev *dev, u16 biq1,
 				       u16 tia, u16 lna2)
 {
+	const u16 biq2 = b43_phy_lcn_is_5ghz(dev) ? 4 : 0;
 	s32 iq;
 	u32 il, ql, ih, qh;
 
-	b43_phy_lcn_set_rx_gain(dev, false, 0, biq1, tia, lna2, 0);
+	b43_phy_lcn_set_rx_gain(dev, false, biq2, biq1, tia, lna2, 0);
 	b43_phy_lcn_rx_gain_override(dev, true);
 	b43_phy_lcn_start_tx_tone(dev, 2000, 60, false);
 	udelay(500);
@@ -1809,7 +2296,12 @@ static bool b43_phy_lcn_rx_iq_cal(struct b43_wldev *dev, u8 tx_idx)
 	b43_phy_set(dev, 0x4f9, 0x1);
 	b43_phy_mask(dev, 0x4fa, ~0x1);
 
-	b43_radio_write(dev, 0x098, 0x03);
+	if (b43_phy_lcn_is_5ghz(dev)) {
+		b43_radio_write(dev, 0x0ed, 0x03);
+		b43_radio_write(dev, 0x0ec, 0x00);
+	} else {
+		b43_radio_write(dev, 0x098, 0x03);
+	}
 	b43_phy_set(dev, 0x44c, 0x1800);
 	b43_phy_set(dev, 0x44d, 0x2000);
 	b43_phy_set(dev, 0x938, 0x1ff);
@@ -1892,12 +2384,13 @@ static void b43_phy_lcn_periodic_cal(struct b43_wldev *dev)
 	b43_phy_lcn_clear_radio_loft(dev);
 	b43_phy_lcn_set_tx_locc(dev, 0);
 	b43_phy_lcn_set_tx_iqcc(dev, 0, 0);
+	b43_phy_lcn_btcoex_override(dev);
 	if (lcn->hw_pwr_ctl_capable) {
 		b43_phy_lcn_idle_tssi_est(dev);
 		b43_phy_lcn_load_tssi_pwr(dev);
 	}
 	b43_phy_lcn_txpwrtbl_iqlo_cal(dev);
-	b43_phy_lcn_rx_iq_cal(dev, 40);
+	b43_phy_lcn_rx_iq_cal(dev, dev->phy.rev >= 3 ? 127 : 40);
 	lcn->cal_done = true;
 	lcn->cal_time = jiffies;
 	b43_mac_enable(dev);
@@ -1964,8 +2457,28 @@ static void b43_phy_lcn_glacial_cal(struct b43_wldev *dev)
  */
 static void b43_phy_lcn_op_set_rx_antenna(struct b43_wldev *dev, int antenna)
 {
-	bool div = antenna == B43_ANTENNA_AUTO0 || antenna == B43_ANTENNA_AUTO1;
-	bool one = antenna == B43_ANTENNA_AUTO1 || antenna == B43_ANTENNA1;
+	const struct ssbn_sprom *sprom = dev->dev->bus_sprom;
+	u8 aa = b43_phy_lcn_is_5ghz(dev) ? sprom->ant_available_a :
+					   sprom->ant_available_bg;
+	bool div, one;
+
+	/*
+	 * A board with one antenna keeps it, as brcms_c_attach_stf_ant_init()
+	 * has it. The BCM4330's board file gives aa2g=1 and no aa5g, and wl's
+	 * firmware keeps antenna 0 at 5 GHz too (its traces of every channel):
+	 * a band without its own takes the other band's.
+	 */
+	if (!aa)
+		aa = b43_phy_lcn_is_5ghz(dev) ? sprom->ant_available_bg :
+						sprom->ant_available_a;
+	if (antenna == B43_ANTENNA_AUTO0 || antenna == B43_ANTENNA_AUTO1) {
+		if (aa == 1)
+			antenna = B43_ANTENNA0;
+		else if (aa == 2)
+			antenna = B43_ANTENNA1;
+	}
+	div = antenna == B43_ANTENNA_AUTO0 || antenna == B43_ANTENNA_AUTO1;
+	one = antenna == B43_ANTENNA_AUTO1 || antenna == B43_ANTENNA1;
 
 	b43_hf_write(dev, (b43_hf_read(dev) & ~B43_HF_ANTDIVHELP) |
 		     (div ? B43_HF_ANTDIVHELP : 0));
@@ -2013,10 +2526,17 @@ static u8 b43_phy_lcn_tx_pwr_warmup(struct b43_wldev *dev)
 	return index;
 }
 
-/* The radio's loopback for the PAPD calibration, wl's (#19737) */
+/*
+ * The radio's loopback for the PAPD calibration, wl's (#19737); the registers
+ * after the first 18 are saved at 5 GHz only
+ */
+#define B43_LCN_PAPD_RADIO_REGS_2GHZ	18
+
 static const u16 b43_phy_lcn_papd_radio_regs[] = {
 	0x116, 0x12d, 0x12c, 0x06a, 0x098, 0x097, 0x12f, 0x00b, 0x113,
 	0x01d, 0x114, 0x02e, 0x12a, 0x009, 0x11f, 0x007, 0x0ff, 0x005,
+	0x128, 0x0e7, 0x0ed, 0x0ec, 0x0d8, 0x0da, 0x0dc, 0x127, 0x004,
+	0x121, 0x0d7, 0x11a,
 };
 
 static const struct { u16 reg, val; } b43_phy_lcn_papd_loopback[] = {
@@ -2054,12 +2574,16 @@ static const struct { u16 reg, val; } b43_phy_lcn_papd_setup[] = {
 /* Set in a write of table 24, read back without it */
 #define B43_LCN_PAPD_WRITE		0x80000
 
-/* One run of the PAPD engine, which fills table 24 */
-static bool b43_phy_lcn_papd_run(struct b43_wldev *dev)
+/*
+ * One run of the PAPD engine, which fills table 24. With @brief rev 3's at the
+ * end of an index trial, with three values of its own.
+ */
+static bool b43_phy_lcn_papd_run(struct b43_wldev *dev, u16 tia, bool brief)
 {
+	u16 reg, val;
 	int i;
 
-	b43_phy_lcn_set_rx_gain(dev, true, 0, 0, 5, 0, 0);
+	b43_phy_lcn_set_rx_gain(dev, true, 0, 0, tia, 0, 0);
 	b43_phy_set(dev, 0x6a3, 0x1);
 	b43_phy_mask(dev, 0x6a3, ~0x1);
 	b43_phy_mask(dev, 0x6a3, ~0x2);
@@ -2067,14 +2591,22 @@ static bool b43_phy_lcn_papd_run(struct b43_wldev *dev)
 		b43_lcntab_write(dev, B43_LCNTAB32(24, i), B43_LCN_PAPD_WRITE);
 	b43_phy_mask(dev, 0x6c9, ~0x1000);
 
-	for (i = 0; i < ARRAY_SIZE(b43_phy_lcn_papd_setup); i++)
-		b43_phy_write(dev, b43_phy_lcn_papd_setup[i].reg,
-			      b43_phy_lcn_papd_setup[i].val);
+	for (i = 0; i < ARRAY_SIZE(b43_phy_lcn_papd_setup); i++) {
+		reg = b43_phy_lcn_papd_setup[i].reg;
+		val = b43_phy_lcn_papd_setup[i].val;
+		if (reg == 0x679 && dev->phy.rev >= 3)
+			val = 0;
+		else if (reg == 0x67e && brief)
+			val = 0x0013;
+		else if (reg == 0x640 && brief)
+			val = 0x018f;
+		b43_phy_write(dev, reg, val);
+	}
 	b43_lcntab_write_bulk(dev, B43_LCNTAB32(21, 0),
 			      ARRAY_SIZE(b43_lcntab_papd_samples),
 			      b43_lcntab_papd_samples);
 	b43_phy_write(dev, 0x67b, 0x578);
-	b43_phy_write(dev, 0x67c, 0x4100);
+	b43_phy_write(dev, 0x67c, brief ? 0x7fff : 0x4100);
 	b43_phy_write(dev, 0x67d, 0);
 	b43_phy_lcn_set_bbmult(dev, 0);
 	b43_phy_write(dev, 0x68b, 0);
@@ -2089,38 +2621,161 @@ static bool b43_phy_lcn_papd_run(struct b43_wldev *dev)
 }
 
 /*
- * wl's PAPD calibration, which brcmsmac does not have: the capture is the
- * only source (#19251-#20993). At the index the warm-up settled at, with the
- * TX looped back to the RX, the engine runs twice; wl then copies entry 5
- * into entries 0-4 and entry 0x3e into 0x3f. Every PAPD of the capture ends
- * with the pulse of 0x44a and deaf mode off after the control's turn-on.
+ * The loopback's RX gain on rev 3, higher values being less gain, searched for
+ * as LCN40's: the engine runs at 5, then moves by 3, 2 and 1 until the power of
+ * the response it saw is in the window. The BCM4330's firmware does not stop at
+ * the last gain in between, only after the last step. Negative on a timeout.
  */
-static void b43_phy_lcn_papd_cal(struct b43_wldev *dev, u8 index)
+#define B43_LCN_PAPD_PWR_MIN		0x2000
+#define B43_LCN_PAPD_PWR_END		0x4000
+#define B43_LCN_PAPD_GAIN_MAX		9
+
+static int b43_phy_lcn_papd_rx_gain_search(struct b43_wldev *dev)
 {
+	int step, tia = 5;
+	s32 i, q, pwr;
+
+	for (step = 3; step >= 0; step--) {
+		if (!b43_phy_lcn_papd_run(dev, tia, false))
+			return -ETIMEDOUT;
+		i = sign_extend32(b43_phy_read(dev, 0x6ba), 9);
+		q = sign_extend32(b43_phy_read(dev, 0x6bb), 9);
+		pwr = i * i + q * q;
+		if (pwr < B43_LCN_PAPD_PWR_MIN)
+			tia = max(tia - step, 0);
+		else if (pwr >= B43_LCN_PAPD_PWR_END)
+			tia += step;
+		else
+			break;
+	}
+	return min(tia, B43_LCN_PAPD_GAIN_MAX);
+}
+
+/*
+ * The entries of table 24 the engine marks valid. wl reads them on rev 1 too,
+ * and its trace fills from 5 on there: no other mask is known on that one.
+ */
+static u64 b43_phy_lcn_papd_valid(struct b43_wldev *dev)
+{
+	u64 valid = 0;
+	int i;
+
+	for (i = 0; i < 4; i++)
+		valid = valid << 16 | b43_phy_read(dev, 0x6b7 - i);
+	return dev->phy.rev < 3 ? GENMASK_ULL(63, 5) : valid;
+}
+
+/*
+ * The entries of table 24 the engine did not fill: the first valid one below
+ * it, then 0x3e into 0x3f and 1 into 0
+ */
+static void b43_phy_lcn_papd_fill(struct b43_wldev *dev, u64 valid)
+{
+	int i, first;
+	u32 v;
+
+	if (valid) {
+		first = __ffs64(valid);
+		v = b43_lcntab_read(dev, B43_LCNTAB32(24, first));
+		/* wl's and the firmware's, the last valid entry */
+		b43_lcntab_read(dev, B43_LCNTAB32(24, fls64(valid) - 1));
+		for (i = 0; i < first; i++)
+			b43_lcntab_write(dev, B43_LCNTAB32(24, i),
+					 v | B43_LCN_PAPD_WRITE);
+	}
+	v = b43_lcntab_read(dev, B43_LCNTAB32(24, 0x3e));
+	b43_lcntab_write(dev, B43_LCNTAB32(24, 0x3f), v | B43_LCN_PAPD_WRITE);
+	v = b43_lcntab_read(dev, B43_LCNTAB32(24, 1));
+	b43_lcntab_write(dev, B43_LCNTAB32(24, 0), v | B43_LCN_PAPD_WRITE);
+	b43_phy_set(dev, 0x676, 0x80);
+}
+
+static void b43_phy_lcn_papd_loopback_2ghz(struct b43_wldev *dev)
+{
+	u16 reg, val;
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(b43_phy_lcn_papd_loopback); i++) {
+		reg = b43_phy_lcn_papd_loopback[i].reg;
+		val = b43_phy_lcn_papd_loopback[i].val;
+		if (reg == 0x097 && dev->phy.rev >= 3)
+			val = 0xf0;
+		b43_radio_write(dev, reg, val);
+	}
+}
+
+/*
+ * The radio's loopback at 5 GHz, rev 3's only, from the BCM4330's firmware.
+ * Those that leave a register as it is set all the bits it has.
+ */
+static void b43_phy_lcn_papd_loopback_5ghz(struct b43_wldev *dev)
+{
+	b43_radio_set(dev, 0x121, 0x8);
+	b43_radio_mask(dev, 0x0d7, ~0x8);
+	b43_radio_write(dev, 0x116, 0x07);
+	b43_radio_write(dev, 0x12c, 0x07);
+	b43_radio_write(dev, 0x06a, 0x80);
+	b43_radio_set(dev, 0x0d8, 0x7f);
+	b43_radio_set(dev, 0x0da, 0x7f);
+	b43_radio_set(dev, 0x128, 0x8);
+	b43_radio_maskset(dev, 0x0e7, ~0x3, 0x2);
+	b43_radio_set(dev, 0x0dc, 0x0f);
+	b43_radio_set(dev, 0x127, 0x10);
+	b43_radio_set(dev, 0x0e2, 0x1);
+	b43_radio_set(dev, 0x127, 0x8);
+	b43_radio_write(dev, 0x0ed, 0x0c);
+	b43_radio_set(dev, 0x128, 0x2);
+	b43_radio_set(dev, 0x128, 0x1);
+	b43_radio_set(dev, 0x11a, 0x8);
+	b43_radio_write(dev, 0x00b, 0x07);
+	b43_radio_write(dev, 0x113, 0x10);
+	b43_radio_write(dev, 0x01d, 0x01);
+	b43_radio_write(dev, 0x114, 0x01);
+	b43_radio_set(dev, 0x004, 0xff);
+	b43_radio_write(dev, 0x12a, 0x08);
+	b43_radio_write(dev, 0x009, 0x02);
+}
+
+/*
+ * A round of the PAPD calibration at a TX power index, the TX looped back to
+ * the RX. Rev 1 runs the engine twice, rev 3 searches for the RX gain before
+ * the last run, which is a brief one with @trial. False if the engine did not
+ * finish.
+ */
+static bool b43_phy_lcn_papd_round(struct b43_wldev *dev, u8 index, bool trial)
+{
+	const bool rev3 = dev->phy.rev >= 3, ghz5 = b43_phy_lcn_is_5ghz(dev);
+	/* 5 GHz has more of them */
+	const int regs_rf = ghz5 ? ARRAY_SIZE(b43_phy_lcn_papd_radio_regs) :
+			    B43_LCN_PAPD_RADIO_REGS_2GHZ;
 	u16 save_phy[ARRAY_SIZE(b43_phy_lcn_papd_phy_regs)];
 	u16 save_rf[ARRAY_SIZE(b43_phy_lcn_papd_radio_regs)];
 	u16 save_4d7, save_4ea, save_4eb, save_49c, save_631, save_6d6;
 	u16 save_6da;
 	u32 table[B43_LCN_PAPD_ENTRIES];
 	u8 save_bbmult;
+	u64 valid;
+	u16 save_911 = 0;
 	bool ok;
+	int tia = 5;
 	int i;
 
-	b43_cal_begin(dev, B43_CAL_PAPD);
 	b43_cal_report(dev, LCN_CAL_PAPD_IDX, index);
 
-	b43_phy_lcn_deaf_mode(dev, true);
-	b43_phy_lcn_set_tx_pwr_npt(dev, dev->phy.lcn->tssi_npt);
-	b43_phy_lcn_set_tx_pwr_ctrl(dev, B43_LCN_TX_PWR_CTRL_OFF);
 	save_bbmult = b43_phy_lcn_get_bbmult(dev);
 	/* wl's, no write depends on it (pmap) */
 	b43_phy_read(dev, 0x4d7);
 	save_4d7 = b43_phy_read(dev, 0x4d7);
 	b43_phy_set(dev, 0x4d7, 0x8);
-	b43_phy_mask(dev, 0x4d7, (u16)~0x7000);
+	b43_phy_maskset(dev, 0x4d7, (u16)~0x7000, rev3 ? 2 << 12 : 0);
 	b43_phy_lcn_papd_comp(dev, false);
 	for (i = 0; i < ARRAY_SIZE(b43_phy_lcn_papd_phy_regs); i++)
 		save_phy[i] = b43_phy_read(dev, b43_phy_lcn_papd_phy_regs[i]);
+	if (rev3) {
+		save_911 = b43_phy_read(dev, 0x911);
+		b43_phy_lcn_load_tx_iir_ofdm_filter(dev,
+						    B43_LCN_FILTER_REV3_PAPD);
+	}
 
 	b43_phy_lcn_deaf_mode(dev, true);
 	b43_phy_lcn_rx_gain_override(dev, true);
@@ -2132,9 +2787,12 @@ static void b43_phy_lcn_papd_cal(struct b43_wldev *dev, u8 index)
 	b43_phy_lcn_rx_gain_override(dev, true);
 	save_4ea = b43_phy_read(dev, 0x4ea);
 	save_4eb = b43_phy_read(dev, 0x4eb);
-	b43_phy_maskset(dev, 0x4eb, ~0x7,
-		(dev->dev->bus_sprom->boardflags_lo & B43_BFL_FEM) ? 2 : 3);
-	b43_phy_maskset(dev, 0x4eb, ~(0x7 << 3), 3 << 3);
+	if (!rev3)
+		b43_phy_maskset(dev, 0x4eb, ~0x7,
+				(dev->dev->bus_sprom->boardflags_lo &
+				 B43_BFL_FEM) ? 2 : 3);
+	b43_phy_maskset(dev, 0x4eb, ~(0x7 << 3),
+			(ghz5 ? 2 : rev3 ? 4 : 3) << 3);
 	b43_phy_lcn_set_tx_pwr_by_index(dev, index);
 
 	save_49c = b43_phy_read(dev, 0x49c);
@@ -2144,7 +2802,7 @@ static void b43_phy_lcn_papd_cal(struct b43_wldev *dev, u8 index)
 	b43_phy_lcn_afe_clk_init(dev);
 	b43_phy_set(dev, 0x631, 0x15);
 	b43_phy_mask(dev, 0x6d6, ~0x1);
-	b43_phy_set(dev, 0x6da, 0x87);
+	b43_phy_set(dev, 0x6da, rev3 ? 0x8f : 0x87);
 	b43_phy_write(dev, 0x671,
 		8 * b43_lcntab_read(dev, B43_LCNTAB32(0x7, 0x240 + index)));
 	b43_phy_set(dev, 0x43b, 0x1);
@@ -2152,39 +2810,34 @@ static void b43_phy_lcn_papd_cal(struct b43_wldev *dev, u8 index)
 	b43_phy_set(dev, 0x938, 0x800);
 	b43_phy_set(dev, 0x939, 0x800);
 
-	for (i = 0; i < ARRAY_SIZE(b43_phy_lcn_papd_radio_regs); i++)
+	for (i = 0; i < regs_rf; i++)
 		save_rf[i] = b43_radio_read(dev, b43_phy_lcn_papd_radio_regs[i]);
-	for (i = 0; i < ARRAY_SIZE(b43_phy_lcn_papd_loopback); i++)
-		b43_radio_write(dev, b43_phy_lcn_papd_loopback[i].reg,
-				b43_phy_lcn_papd_loopback[i].val);
+	if (ghz5)
+		b43_phy_lcn_papd_loopback_5ghz(dev);
+	else
+		b43_phy_lcn_papd_loopback_2ghz(dev);
 	b43_radio_set(dev, 0x11f, 0x4);
 	b43_radio_mask(dev, 0x0ff, ~0x10);
 	b43_radio_mask(dev, 0x007, ~0x1);
 	b43_radio_mask(dev, 0x005, ~0x8);
-	b43_phy_write(dev, 0x49c, 1);
-
-	ok = b43_phy_lcn_papd_run(dev);
-	b43_phy_read(dev, 0x6ba);
-	b43_phy_read(dev, 0x6bb);
-	ok = ok && b43_phy_lcn_papd_run(dev);
-	for (i = 0; i < 4; i++)
-		b43_phy_read(dev, 0x6b7 - i);
-
-	if (ok) {
-		u32 v = b43_lcntab_read(dev, B43_LCNTAB32(24, 5));
-
-		b43_lcntab_read(dev, B43_LCNTAB32(24, 0x3f));
-		for (i = 0; i < 5; i++)
-			b43_lcntab_write(dev, B43_LCNTAB32(24, i),
-					 v | B43_LCN_PAPD_WRITE);
-		v = b43_lcntab_read(dev, B43_LCNTAB32(24, 0x3e));
-		b43_lcntab_write(dev, B43_LCNTAB32(24, 0x3f),
-				 v | B43_LCN_PAPD_WRITE);
-		v = b43_lcntab_read(dev, B43_LCNTAB32(24, 1));
-		b43_lcntab_write(dev, B43_LCNTAB32(24, 0),
-				 v | B43_LCN_PAPD_WRITE);
-		b43_phy_set(dev, 0x676, 0x80);
+	if (ghz5)
+		b43_radio_set(dev, 0x0d7, 0x2);
+	else if (rev3)
+		b43_radio_set(dev, 0x120, 0x40);
+	if (rev3) {
+		b43_phy_set(dev, 0x6da, 0x8000);
+		tia = b43_phy_lcn_papd_rx_gain_search(dev);
+		ok = tia >= 0;
+	} else {
+		b43_phy_write(dev, 0x49c, 1);
+		ok = b43_phy_lcn_papd_run(dev, tia, false);
+		b43_phy_read(dev, 0x6ba);
+		b43_phy_read(dev, 0x6bb);
 	}
+	ok = ok && b43_phy_lcn_papd_run(dev, tia, trial);
+	valid = b43_phy_lcn_papd_valid(dev);
+	if (ok)
+		b43_phy_lcn_papd_fill(dev, valid);
 	b43_lcntab_read_bulk(dev, B43_LCNTAB32(24, 0), B43_LCN_PAPD_ENTRIES,
 			     table);
 	b43_cal_report_values(dev, LCN_CAL_PAPD, table, B43_LCN_PAPD_ENTRIES);
@@ -2205,12 +2858,13 @@ static void b43_phy_lcn_papd_cal(struct b43_wldev *dev, u8 index)
 	b43_phy_write(dev, 0x49c, save_49c);
 	b43_phy_write(dev, 0x631, save_631);
 	b43_phy_write(dev, 0x6d6, save_6d6);
-	b43_phy_write(dev, 0x6da, save_6da);
+	/* The firmware's bit 0, which the compensation sets again below */
+	b43_phy_write(dev, 0x6da, save_6da | rev3);
 	b43_phy_lcn_afe_clk_init(dev);
 	b43_phy_maskset(dev, 0x4d7, ~0x8, save_4d7 & 0x8);
 	b43_phy_maskset(dev, 0x4d7, ~0x7000, save_4d7 & 0x7000);
 	b43_phy_lcn_clear_trsw_override(dev);
-	for (i = 0; i < ARRAY_SIZE(b43_phy_lcn_papd_radio_regs); i++)
+	for (i = 0; i < regs_rf; i++)
 		b43_radio_write(dev, b43_phy_lcn_papd_radio_regs[i], save_rf[i]);
 	b43_phy_mask(dev, 0x44c, ~0x800);
 	b43_phy_lcn_tx_pu(dev, false);
@@ -2220,9 +2874,109 @@ static void b43_phy_lcn_papd_cal(struct b43_wldev *dev, u8 index)
 	b43_phy_lcn_deaf_mode(dev, false);
 	for (i = 0; i < ARRAY_SIZE(b43_phy_lcn_papd_phy_regs); i++)
 		b43_phy_write(dev, b43_phy_lcn_papd_phy_regs[i], save_phy[i]);
+	if (rev3)
+		b43_phy_write(dev, 0x911, save_911);
 	b43_lcn_latch_tx_iir_filter(dev);
 	b43_phy_lcn_papd_comp(dev, true);
 	b43_phy_lcn_set_bbmult(dev, save_bbmult);
+	return ok;
+}
+
+/*
+ * Whether the PA still follows at a TX power index, 1 or 0: the PAPD table's
+ * last entry is the gain its highest levels need, at most 1.5 up to channel 140
+ * and 1.7 from 149 on. Measured on the BCM4330's firmware by changing the entry
+ * it reads. Negative if the engine did not finish.
+ */
+static int b43_phy_lcn_papd_trial(struct b43_wldev *dev, u8 index)
+{
+	/*
+	 * 2.25 and 2.875 times the power of unity gain, 128: measured by
+	 * changing the entry the firmware reads. In the high band 47089 passes
+	 * and 47153 fails, but for a search's first trial, where 47089 fails
+	 * as well; that one is not told apart here.
+	 */
+	const s32 max = dev->phy.chandef->chan->center_freq < 5725 ? 36864 :
+			47104;
+	s32 i, q;
+	u32 v;
+
+	if (!b43_phy_lcn_papd_round(dev, index, true))
+		return -ETIMEDOUT;
+	v = b43_lcntab_read(dev, B43_LCNTAB32(24, B43_LCN_PAPD_ENTRIES - 1));
+	i = sign_extend32(v >> 12, 11);
+	q = sign_extend32(v, 11);
+	return i * i + q * q <= max;
+}
+
+/*
+ * The BCM4330 firmware's search of the lowest TX power index, so the highest
+ * power, at which the PA still follows, at 5 GHz only: three times, by 5, 2 and
+ * 1, a trial at the index it has, then down to the last good one, or up to the
+ * first. That the limits are the table's is seen at both of its ends.
+ */
+static u8 b43_phy_lcn_papd_index_search(struct b43_wldev *dev, u8 index)
+{
+	static const u8 steps[] = { 5, 2, 1 };
+	int i, next, good, start;
+
+	for (i = 0; i < ARRAY_SIZE(steps); i++) {
+		start = b43_phy_lcn_papd_trial(dev, index);
+		if (start < 0)
+			return index;
+		for (good = start; good == start; ) {
+			next = index + (start ? -steps[i] : steps[i]);
+			if (next < 0 || next > 127)
+				break;
+			good = b43_phy_lcn_papd_trial(dev, next);
+			if (good < 0)
+				return index;
+			if (good || !start)
+				index = next;
+		}
+	}
+	return index;
+}
+
+/* Rev 3's TX power index for the PAPD, at 5 GHz where the search starts */
+static u8 b43_phy_lcn_rev3_papd_index(struct b43_wldev *dev)
+{
+	if (b43_phy_lcn_is_5ghz(dev))
+		return dev->phy.chandef->chan->center_freq < 5400 ? 27 : 45;
+	return ssbn_sprom_sdio(dev->dev->bus_sprom)->pacalidx2g ?: 55;
+}
+
+/*
+ * wl's PAPD calibration, which brcmsmac does not have: the capture is the
+ * only source (#19251-#20993). At the index the warm-up settled at, with the
+ * TX looped back to the RX, the engine runs twice; wl then copies entry 5
+ * into entries 0-4 and entry 0x3e into 0x3f. Every PAPD of the capture ends
+ * with the pulse of 0x44a and deaf mode off after the control's turn-on.
+ *
+ * On rev 3, from the BCM4330's firmware: a TX filter of its own, the RX gain
+ * searched for, at 5 GHz the TX power index too, and the index it found loaded
+ * again at the end.
+ */
+static void b43_phy_lcn_papd_cal(struct b43_wldev *dev, u8 index)
+{
+	u8 save_idx;
+
+	b43_cal_begin(dev, B43_CAL_PAPD);
+
+	if (dev->phy.rev >= 3) {
+		save_idx = b43_phy_lcn_get_current_tx_pwr_idx(dev);
+		if (b43_phy_lcn_is_5ghz(dev))
+			index = b43_phy_lcn_papd_index_search(dev, index);
+		b43_phy_set(dev, 0x525, 0x7f);
+		b43_phy_lcn_papd_round(dev, index, false);
+		/* The init turns the control on and ends the deaf mode */
+		b43_phy_lcn_set_tx_pwr_by_index(dev, save_idx);
+		return;
+	}
+	b43_phy_lcn_deaf_mode(dev, true);
+	b43_phy_lcn_set_tx_pwr_npt(dev, dev->phy.lcn->tssi_npt);
+	b43_phy_lcn_set_tx_pwr_ctrl(dev, B43_LCN_TX_PWR_CTRL_OFF);
+	b43_phy_lcn_papd_round(dev, index, false);
 	b43_phy_lcn_set_tx_pwr_ctrl(dev, B43_LCN_TX_PWR_CTRL_HW);
 	b43_phy_set(dev, 0x44a, 0x44);
 	b43_phy_write(dev, 0x44a, 0x80);
@@ -2301,7 +3055,8 @@ static void b43_phy_lcn_load_cal(struct b43_wldev *dev)
 	b43_phy_lcn_load_tx_iqlo(dev, lcn->txiqcc[0], lcn->txiqcc[1],
 				 lcn->txdidq);
 	for (i = 0; i < 4; i++)
-		b43_radio_write(dev, 0x089 + i, lcn->loft[i]);
+		b43_radio_write(dev, b43_phy_lcn_radio_loft_reg(dev) + i,
+				lcn->loft[i]);
 	b43_phy_lcn_set_rx_iq_comp(dev, lcn->rxiqcomp[0], lcn->rxiqcomp[1]);
 	/* wl clears bit 2 twice, as after the calibration's in the init */
 	for (i = 0; i < 2; i++)
@@ -2313,37 +3068,72 @@ static int b43_phy_lcn_set_channel(struct b43_wldev *dev,
 				   struct ieee80211_channel *channel,
 				   enum nl80211_channel_type channel_type)
 {
-	b43_phy_lcn_set_channel_tweaks(dev, channel->hw_value);
+	const struct b43_radio_2066_chan_5ghz *chan_5ghz = NULL;
+	bool rev3 = dev->phy.rev >= 3;
+	u16 freq = channel->center_freq;
+
+	if (channel->band == NL80211_BAND_5GHZ) {
+		chan_5ghz = b43_radio_2066_get_chan_5ghz(channel->hw_value);
+		if (!chan_5ghz)
+			return -EINVAL;
+	}
+
+	if (rev3) {
+		/* No spur avoidance in the trace, on any channel */
+		b43_phy_set(dev, 0x780, 0x400);
+		b43_phy_set(dev, 0x780, 0x200);
+		b43_phy_set(dev, 0x44a, 0x44);
+		b43_phy_write(dev, 0x44a, 0x80);
+	} else {
+		b43_phy_lcn_set_channel_tweaks(dev, channel->hw_value);
+	}
 
 	b43_phy_set(dev, 0x44a, 0x44);
 	b43_phy_write(dev, 0x44a, 0x80);
 
-	b43_radio_2064_channel_setup(dev, channel->hw_value,
-				     channel->center_freq);
+	if (rev3)
+		b43_radio_2066_channel_setup(dev, freq, chan_5ghz);
+	else
+		b43_radio_2064_channel_setup(dev, channel->hw_value, freq);
 	mdelay(1);
 
 	/* wl's on every tune, purpose unknown */
-	b43_phy_set(dev, 0x448, 0x8000);
+	b43_phy_maskset(dev, 0x448, 0x7fff, chan_5ghz ? 0 : 0x8000);
 	b43_phy_lcn_afe_set_unset(dev);
 
-	b43_phy_write(dev, 0x657, b43_lcntab_sfo_cfg[channel->hw_value - 1][0]);
-	b43_phy_write(dev, 0x658, b43_lcntab_sfo_cfg[channel->hw_value - 1][1]);
-
-	if (channel->hw_value == 14) {
-		b43_phy_maskset(dev, 0x448, ~(0x3 << 8), (2) << 8);
-		b43_phy_lcn_load_tx_iir_cck_filter(dev, 3);
+	if (chan_5ghz) {
+		b43_phy_write(dev, 0x657, freq * 2 / 5);
+		b43_phy_write(dev, 0x658, DIV_ROUND_CLOSEST(2621440, freq));
 	} else {
-		b43_phy_maskset(dev, 0x448, ~(0x3 << 8), (1) << 8);
-		/* brcmsmac uses filter_type 2, we follow wl with 25 */
-		b43_phy_lcn_load_tx_iir_cck_filter(dev, 25);
+		b43_phy_write(dev, 0x657,
+			      b43_lcntab_sfo_cfg[channel->hw_value - 1][0]);
+		b43_phy_write(dev, 0x658,
+			      b43_lcntab_sfo_cfg[channel->hw_value - 1][1]);
 	}
-	/* brcmsmac has 0 with a FEM, and 3, which it lacks, without */
-	if (dev->dev->bus_sprom->boardflags_lo & B43_BFL_FEM)
-		b43_phy_lcn_load_tx_iir_ofdm_filter(dev, 0);
-	else
-		b43_phy_lcn_load_tx_iir_ofdm_filter(dev, 2);
 
-	b43_phy_maskset(dev, 0x4eb, ~(0x7 << 3), 0x1 << 3);
+	if (rev3) {
+		b43_phy_maskset(dev, 0x448, ~(0x3 << 8), (2) << 8);
+		b43_phy_lcn_load_tx_iir_cck_filter(dev, channel->hw_value == 14 ?
+			B43_LCN_FILTER_REV3_CH14 : B43_LCN_FILTER_REV3);
+		b43_phy_maskset(dev, 0x4eb, ~(0x7 << 3),
+				channel->hw_value == 14 ? 0x3 << 3 : 0);
+		b43_phy_lcn_load_tx_iir_ofdm_filter(dev, B43_LCN_FILTER_REV3);
+	} else {
+		if (channel->hw_value == 14) {
+			b43_phy_maskset(dev, 0x448, ~(0x3 << 8), (2) << 8);
+			b43_phy_lcn_load_tx_iir_cck_filter(dev, 3);
+		} else {
+			b43_phy_maskset(dev, 0x448, ~(0x3 << 8), (1) << 8);
+			/* brcmsmac uses filter_type 2, we follow wl with 25 */
+			b43_phy_lcn_load_tx_iir_cck_filter(dev, 25);
+		}
+		/* brcmsmac has 0 with a FEM, and 3, which it lacks, without */
+		if (dev->dev->bus_sprom->boardflags_lo & B43_BFL_FEM)
+			b43_phy_lcn_load_tx_iir_ofdm_filter(dev, 0);
+		else
+			b43_phy_lcn_load_tx_iir_ofdm_filter(dev, 2);
+		b43_phy_maskset(dev, 0x4eb, ~(0x7 << 3), 0x1 << 3);
+	}
 	b43_phy_lcn_afe_pulse(dev, 0x1);
 	b43_phy_lcn_afe_pulse(dev, 0x2);
 
@@ -2376,13 +3166,14 @@ static void b43_phy_lcn_op_prepare_structs(struct b43_wldev *dev)
 
 	memset(phy_lcn, 0, sizeof(*phy_lcn));
 
-	/* wlc_phy_attach_lcnphy: rev 1 */
-	if (dev->dev->bus_sprom->tempsense_option == 3)
+	/* wlc_phy_attach_lcnphy: rev 1. The firmware's on rev 3 */
+	if (phy->rev >= 3 || dev->dev->bus_sprom->tempsense_option == 3)
 		phy_lcn->hw_pwr_ctl_capable = true;
 	else
 		phy_lcn->temp_pwr_ctl_capable = true;
 	phy_lcn->tssi_idx = B43_LCN_TX_PWR_CTRL_START_IDX;
-	phy_lcn->tssi_npt = B43_LCN_TX_PWR_CTRL_START_NPT;
+	phy_lcn->tssi_npt = phy->rev >= 3 ? B43_LCN_TX_PWR_CTRL_RESET_NPT :
+					    B43_LCN_TX_PWR_CTRL_START_NPT;
 }
 
 /* wlc_lcnphy_agc_temp_init */
@@ -2409,10 +3200,66 @@ static void b43_phy_lcn_agc_temp_init(struct b43_wldev *dev)
 			     lcn->agc.gain_idx_14);
 }
 
+/*
+ * What the BCM4330's firmware writes after the calibrations, the same on
+ * channels 1-14; purpose unknown, at 5 GHz the table's entry is another
+ */
+static void b43_phy_lcn_rev3_post_cal(struct b43_wldev *dev)
+{
+	const bool ghz5 = b43_phy_lcn_is_5ghz(dev);
+
+	b43_phy_set(dev, 0x50a, 0x1);
+	b43_lcntab_write(dev, B43_LCNTAB16(0x11, 0x10), ghz5 ? 0x3 : 0xeb);
+	b43_phy_maskset(dev, 0x50a, ~0x10, ghz5 ? 0 : 0x10);
+	b43_phy_mask(dev, 0x50e, ~0x1c00);
+	b43_phy_mask(dev, 0x50f, 0xff00);
+	b43_phy_mask(dev, 0x50f, 0x00ff);
+	/* The firmware's, as after a channel switch */
+	b43_phy_set(dev, 0x44a, 0x44);
+	b43_phy_write(dev, 0x44a, 0x84);
+	b43_phy_write(dev, 0x44a, 0x80);
+}
+
+/* The AGC's values, and wl's pulse after them */
+static void b43_phy_lcn_agc_init(struct b43_wldev *dev)
+{
+	b43_phy_lcn_agc_temp_init(dev);
+
+	b43_phy_set(dev, 0x448, 0x4000);
+	udelay(100);
+	b43_phy_mask(dev, 0x448, ~0x4000);
+}
+
+/*
+ * The firmware's calibrations of a channel it stays on, the init's as well as
+ * after a change within the band
+ */
+static void b43_phy_lcn_rev3_cal(struct b43_wldev *dev)
+{
+	b43_phy_lcn_set_tx_pwr_ctrl(dev, B43_LCN_TX_PWR_CTRL_HW);
+	b43_phy_lcn_periodic_cal(dev);
+	b43_phy_lcn_set_tx_pwr_ctrl(dev, B43_LCN_TX_PWR_CTRL_HW);
+	b43_phy_lcn_deaf_mode(dev, false);
+	/* No warm-up before it, unlike on rev 1 */
+	b43_phy_lcn_papd_cal(dev, b43_phy_lcn_rev3_papd_index(dev));
+	b43_phy_lcn_set_tx_pwr_ctrl(dev, B43_LCN_TX_PWR_CTRL_HW);
+	b43_phy_lcn_deaf_mode(dev, false);
+	b43_phy_lcn_set_tx_gain_override(dev, false);
+	b43_phy_lcn_rev3_post_cal(dev);
+	dev->phy.lcn->cal_freq = dev->phy.chandef->chan->center_freq;
+	dev->phy.cal_pending = false;
+}
+
 /* wlc_phy_init_lcnphy */
 static int b43_phy_lcn_op_init(struct b43_wldev *dev)
 {
 	struct bcmn_drv_cc *cc = &dev->dev->bdev->bus->drv_cc;
+
+	/* What there is may be the other band's: the tune below is not to load it */
+	if (dev->phy.rev >= 3)
+		dev->phy.lcn->cal_done = false;
+
+	b43_phy_lcn_btcoex_override(dev);
 
 	b43_phy_set(dev, 0x44a, 0x80);
 	b43_phy_mask(dev, 0x44a, 0x7f);
@@ -2420,7 +3267,8 @@ static int b43_phy_lcn_op_init(struct b43_wldev *dev)
 
 	b43_phy_write(dev, 0x60a, 0xa0);
 	b43_phy_write(dev, 0x46a, 0x19);
-	b43_phy_maskset(dev, 0x663, 0xFF00, 0x50);
+	if (dev->phy.rev < 3)
+		b43_phy_maskset(dev, 0x663, 0xFF00, 0x50);
 	/* wl's, purpose unknown; the masks are pmap's */
 	b43_phy_mask(dev, 0x4d0, ~0x10);
 	b43_phy_mask(dev, 0x478, ~0x3);
@@ -2432,22 +3280,29 @@ static int b43_phy_lcn_op_init(struct b43_wldev *dev)
 
 	if (dev->phy.radio_ver == 0x2064)
 		b43_radio_2064_init(dev);
+	else if (dev->phy.radio_ver == 0x2066)
+		b43_radio_2066_init(dev);
 	else
 		B43_WARN_ON(1);
 
-	if (b43_current_band(dev->wl) == NL80211_BAND_2GHZ)
-		b43_phy_lcn_tx_pwr_ctl_init(dev);
+	if (dev->phy.rev >= 3)
+		dev->phy.lcn->tssi_idx = b43_phy_lcn_is_5ghz(dev) ?
+			B43_LCN_REV3_START_IDX_5GHZ :
+			B43_LCN_TX_PWR_CTRL_START_IDX;
+	b43_phy_lcn_tx_pwr_ctl_init(dev);
 
 	b43_switch_channel(dev, dev->phy.channel);
+
+	if (dev->phy.rev >= 3) {
+		b43_phy_lcn_rev3_cal(dev);
+		b43_phy_lcn_agc_init(dev);
+		return 0;
+	}
 
 	bcmn_chipco_regctl_maskset(cc, 0, ~0xf, 0x9);
 	bcmn_chipco_chipctl_maskset(cc, 0, 0, 0x03cddddd);
 
-	b43_phy_lcn_agc_temp_init(dev);
-
-	b43_phy_set(dev, 0x448, 0x4000);
-	udelay(100);
-	b43_phy_mask(dev, 0x448, ~0x4000);
+	b43_phy_lcn_agc_init(dev);
 
 	b43_phy_lcn_set_tx_pwr_ctrl(dev, B43_LCN_TX_PWR_CTRL_HW);
 	b43_phy_lcn_periodic_cal(dev);
@@ -2505,7 +3360,7 @@ static int b43_phy_lcn_op_switch_channel(struct b43_wldev *dev,
 	if (b43_current_band(dev->wl) == NL80211_BAND_2GHZ) {
 		if ((new_channel < 1) || (new_channel > 14))
 			return -EINVAL;
-	} else {
+	} else if (dev->phy.rev < 3) {
 		return -EINVAL;
 	}
 
@@ -2590,19 +3445,34 @@ b43_phy_lcn_op_recalc_txpower(struct b43_wldev *dev, bool ignore_tssi)
 	int backoff = fem ? B43_LCN_TX_PWR_BACKOFF_FEM : B43_LCN_TX_PWR_BACKOFF;
 	int cck_offset = fem ? B43_LCN_TX_PWR_CCK_OFFSET_FEM :
 			       B43_LCN_TX_PWR_CCK_OFFSET;
-	const struct b43_phy_lcn_locale *locale = b43_phy_lcn_locale(sprom);
+	const struct b43_phy_lcn_locale *locale = NULL;
 	s16 offset[B43_LCN_TX_PWR_RATES];
 	u8 cck[B43_PPR_CCK_RATES], limit, target;
 	struct b43_ppr ppr;
+	enum b43_band band;
 	unsigned int i;
+	s8 gain;
 
-	if (!lcn->hw_pwr_ctl_capable || chan->band != NL80211_BAND_2GHZ)
+	if (!lcn->hw_pwr_ctl_capable || !b43_ppr_band(chan, &band))
 		return B43_TXPWR_RES_DONE;
 
-	b43_ppr_load_sprom_legacy(&ppr, sprom, B43_BAND_2G, B43_PPR_LEGACY_MCS);
+	if (band == B43_BAND_2G) {
+		locale = b43_phy_lcn_locale(sprom);
+		gain = sprom->antenna_gain.a0;
+	} else {
+		gain = sprom->antenna_gain.a1;
+	}
+
+	/* The BCM4330's, where the board's file has the CCK rates' offset */
+	if (phy->rev >= 3) {
+		backoff = B43_LCN_TX_PWR_BACKOFF_FEM;
+		cck_offset = -ssbn_sprom_sdio(sprom)->cck_pwr_idx_corr;
+	}
+
+	b43_ppr_load_sprom_legacy(&ppr, sprom, band, B43_PPR_LEGACY_MCS);
 	if (chan->max_power)
 		b43_ppr_apply_max(&ppr, max_t(int, INT_TO_Q52(chan->max_power) -
-					     sprom->antenna_gain.a0, 0));
+					     gain, 0));
 	if (phy->desired_txpower)
 		b43_ppr_apply_max(&ppr, INT_TO_Q52(phy->desired_txpower));
 
@@ -2610,8 +3480,10 @@ b43_phy_lcn_op_recalc_txpower(struct b43_wldev *dev, bool ignore_tssi)
 					      chan->hw_value) : 0;
 	if (limit)
 		b43_ppr_cap_cck(&ppr, limit);
+	/* At 5 GHz the firmware has the CCK rates at no power */
 	for (i = 0; i < B43_PPR_CCK_RATES; i++)
-		cck[i] = max_t(int, b43_ppr_get_cck(&ppr, i) - backoff, 0);
+		cck[i] = band != B43_BAND_2G ? 0 :
+			 max_t(int, b43_ppr_get_cck(&ppr, i) - backoff, 0);
 
 	limit = locale ? b43_ppr_locale_limit(locale->ofdm, locale->n_ofdm,
 					      chan->hw_value) : 0;
@@ -2687,6 +3559,12 @@ static void b43_phy_lcn_op_channel_calibrate(struct b43_wldev *dev,
 {
 	struct b43_phy_lcn *lcn = dev->phy.lcn;
 
+	/* A scan's visits are tunes only, with the results there are */
+	dev->phy.cal_pending = dev->phy.rev >= 3 &&
+		lcn->cal_freq != dev->phy.chandef->chan->center_freq;
+	if (dev->phy.cal_pending && !dev->wl->cck_scanning)
+		b43_phy_lcn_rev3_cal(dev);
+
 	if (lcn->temp_pwr_ctl_capable) {
 		if (b43_phy_lcn_tx_pwr_ctrl_on(dev)) {
 			b43_phy_set(dev, 0x4a9, 0x8000);
@@ -2712,6 +3590,9 @@ static void b43_phy_lcn_op_pwork_1sec(struct b43_wldev *dev)
 	bool due = lcn->cal_done && time_after_eq(jiffies,
 				lcn->cal_time + B43_LCN_GLACIAL_CAL_INTERVAL);
 
+	/* Not of a channel a scan only visits, see cal_freq */
+	if (dev->phy.rev >= 3 && dev->wl->cck_scanning)
+		due = false;
 	if (due && lcn->temp_pwr_ctl_capable)
 		b43_phy_lcn_tempbased_adjust(dev);
 	if (b43_phy_lcn_tx_pwr_ctrl_on(dev))
