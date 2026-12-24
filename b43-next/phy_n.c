@@ -5369,8 +5369,14 @@ static void b43_nphy_int_pa_set_tx_dig_filters(struct b43_wldev *dev)
 					      tbl_tx_filter_coef_rev4[i]);
 
 	/* Verified with BCM43227 and BCM43228 */
-	if (dev->phy.rev == 16)
-		b43_nphy_pa_set_tx_dig_filter(dev, 0x186, dig_filter_phy_rev16);
+	if (dev->phy.rev == 16) {
+		if (!b43_is_40mhz(dev) &&
+		    b43_current_band(dev->wl) == NL80211_BAND_2GHZ)
+			b43_nphy_pa_set_tx_dig_filter(dev, 0x186,
+						      dig_filter_phy_rev16);
+		b43_nphy_pa_set_tx_dig_filter(dev, 0x195,
+					      tbl_tx_filter_coef_rev4[1]);
+	}
 
 	/* Verified with BCM43131 and BCM43217 */
 	if (dev->phy.rev == 17) {
