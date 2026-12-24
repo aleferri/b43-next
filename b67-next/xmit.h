@@ -8,7 +8,7 @@
 
 #include "main.h"
 
-/* A TX status, as xmit.c's b67_txs_read() decodes it (tx.md 5.2) */
+/* A TX status, as xmit.c's b67_txs_fill() decodes it (tx.md 5.2) */
 struct b67_txstatus {
 	u16 cookie;		/* The frame ID from the TX header */
 	u8 supp_reason;		/* B67_TXST_SUPP_* */
@@ -38,6 +38,11 @@ enum {
 	B67_TXST_SUPP_UNDER,	/* Buffer underflow */
 	B67_TXST_SUPP_ABNACK,	/* Afterburner NACK */
 	B67_TXST_SUPP_FAILED,	/* Not tried, after one that failed (tx.md 5.3) */
+	/*
+	 * Still queued as a TWT service period ended (w0 low byte 0xd3): the
+	 * microcode closes it at about 7.3 ms (mac/sr-twt.md 3.10.2 [M])
+	 */
+	B67_TXST_SUPP_TWT = 13,
 };
 
 u32 b67_plcp_legacy(u16 octets, u16 hw_value);
@@ -74,7 +79,9 @@ struct b67_txhdr {
 	__le32 unk_18;			/* Time on probe responses, else 0 */
 	__le16 slot;			/* AMT index of the records, and TID */
 	__le16 unk_24;
-	__u8 unk_26[6];			/* Always 0 */
+	__le16 unk_26;			/* Always 0 */
+	__le16 twt_sp;			/* Of a TWT member's: its service period */
+	__le16 unk_30;			/* Always 0 */
 } __packed;
 
 /* The TX offload header's second byte, by the class of the frame */
@@ -113,6 +120,12 @@ struct b67_txhdr {
  * all, is not known.
  */
 #define B67_TXH_MAC_USER		0x0A00
+/*
+ * Of every frame on the stock driver's queues of a TWT member, which has no
+ * B67_TXH_MAC_RATES then, with the service period's number in twt_sp. Whether
+ * the microcode needs them is not known (mac/sr-twt.md 3.11.6 [M]).
+ */
+#define B67_TXH_MAC_TWT			0x1000
 #define B67_TXH_UNK06_USER		0x0001
 
 /* Frame ID: the queue, and a count that the queues share */
@@ -146,6 +159,11 @@ struct b67_txhdr {
 #define B67_TX_F_TURN			0x10
 /* A probe request of a scan's visit, on its chanspec (b67_tx_visit()) */
 #define B67_TX_F_VISIT			0x20
+/*
+ * With B67_TX_F_TURN: once it is posted, whether the next one of the turn goes
+ * too, in the same hold of the lock, which the next b67_tx_admit() returns
+ */
+#define B67_TX_F_LOOK			0x40
 
 /*
  * The buffers of a frame, each with an XMT descriptor: the head, which has the
@@ -163,6 +181,7 @@ void b67_tx_allow(struct b67_tx *tx, u16 chanspec);
 void b67_tx_visit(struct b67_tx *tx, u16 chanspec);
 void b67_tx_pause(struct b67_tx *tx);
 void b67_tx_unpause(struct b67_tx *tx);
+bool b67_tx_waits(const struct b67_tx *tx);
 struct sk_buff *b67_tx_waited(struct b67_tx *tx);
 bool b67_tx_room(struct b67_tx *tx, unsigned int ac);
 /* What a station's sessions may have in flight in a turn: b67_tx_limit() */
@@ -183,13 +202,21 @@ struct b67_tx_progress {
 	unsigned int status;		/* TX statuses read since the up */
 	unsigned int posted;		/* Without one yet, but on 0x24 */
 	bool paused;			/* For a switch of the channel */
+	/* Samples that a queue waits for a status of its own, and 0x24 */
+	unsigned int still;
+	unsigned int group_still;
 };
 
-void b67_tx_progress(struct b67_tx *tx, struct b67_tx_progress *p);
-/* b67_tx_wait() of all queues, of all but the group queue 0x24, of 0x24 */
+void b67_tx_progress(struct b67_tx *tx, bool beacons,
+		     struct b67_tx_progress *p);
+/*
+ * b67_tx_wait() of all queues, of all but the group queue 0x24, of 0x24, and of
+ * the frames with the group key on all of them
+ */
 #define B67_TX_WAIT_ALL			(-1)
 #define B67_TX_WAIT_UNICAST		(-2)
 #define B67_TX_WAIT_GROUP		(-3)
+#define B67_TX_WAIT_KEY			(-4)
 unsigned int b67_tx_wait(struct b67_tx *tx, int slot, int tid,
 			 unsigned long timeout);
 bool b67_tx_enabled(void);
@@ -209,6 +236,7 @@ unsigned int b67_tx_ul_trig(struct b67_tx *tx, u8 slot, int len,
 			    struct b67_ul_trig *trig);
 void b67_tx_ul_counts(struct b67_tx *tx, u32 *c);
 u32 b67_tx_ul_trigs(struct b67_tx *tx, u8 slot);
+void b67_tx_ul_brought(struct b67_tx *tx, u8 slot, u32 *mpdus, u32 *nulls);
 void b67_tx_leave(struct b67_tx *tx, u8 slot);
 void b67_tx_sta(struct b67_tx *tx, u8 slot, struct b67_sta *sta);
 void b67_tx_switch(struct b67_tx *tx, u8 slot);
@@ -219,10 +247,13 @@ void b67_tx_switched(struct b67_tx *tx, u8 slot,
 		     unsigned int user);
 const struct b67_dl_layout *b67_tx_layout(u16 chanspec,
 					  unsigned int users);
+void b67_tx_key_wait(struct b67_tx *tx, u8 bss, bool on);
 bool b67_tx_keys_off(struct b67_tx *tx);
 void b67_tx_key(struct b67_tx *tx, u8 slot,
 		struct ieee80211_key_conf *key);
-bool b67_tx_group(struct b67_tx *tx, u8 bss, u16 *id);
+void b67_tx_key_group(struct b67_tx *tx, u8 bss,
+		      struct ieee80211_key_conf *key);
+unsigned int b67_tx_group(struct b67_tx *tx, u8 bss, u16 *id);
 void b67_tx_group_hold(struct b67_tx *tx, u8 bss, bool on);
 unsigned int b67_tx_group_held(struct b67_tx *tx, u8 bss);
 unsigned int b67_tx_group_release(struct b67_tx *tx, u8 bss, u16 chanspec);
@@ -241,14 +272,16 @@ bool b67_tx_status(struct b67_tx *tx, struct sk_buff_head *done,
  */
 struct b67_tx_cb {
 	u32 gen;
-	u16 legacy;			/* In 100 kBit/s */
 	u8 slot;
 	bool sta;			/* @slot and @gen are a station's */
-	u8 flags;			/* RATE_INFO_FLAGS_*; no rate: 0, legacy 0 */
-	u8 mcs;
-	u8 nss;
-	u8 bw;				/* RATE_INFO_BW_* */
-	u8 he_gi;			/* NL80211_RATE_INFO_HE_GI_* */
+	struct_group_tagged(b67_tx_cb_rate, rate,
+		u16 legacy;		/* In 100 kBit/s */
+		u8 flags;	/* RATE_INFO_FLAGS_*; no rate: 0, legacy 0 */
+		u8 mcs;
+		u8 nss;
+		u8 bw;			/* RATE_INFO_BW_* */
+		u8 he_gi;		/* NL80211_RATE_INFO_HE_GI_* */
+	);
 };
 
 static inline struct b67_tx_cb *b67_tx_cb(struct ieee80211_tx_info *info)
@@ -263,8 +296,13 @@ struct ieee80211_sta *b67_tx_cb_sta(struct b67_tx *tx,
 unsigned int b67_tx_held(struct b67_tx *tx);
 unsigned int b67_tx_status_pm(struct b67_tx *tx);
 bool b67_tx_slot_held(struct b67_tx *tx, u8 slot);
+bool b67_tx_tid_busy(struct b67_tx *tx, u8 slot, const u8 *addr, u8 tid);
 bool b67_tx_blocked(struct b67_tx *tx, u8 slot);
 bool b67_tx_again(struct b67_tx *tx, struct b67_sta *sta);
+int b67_tx_twt_alloc(struct b67_tx *tx);
+void b67_tx_twt(struct b67_tx *tx, u8 slot, bool on);
+void b67_tx_twt_sp(struct b67_tx *tx, u8 slot, u8 of, u16 sp);
+unsigned int b67_tx_twt_back(const struct b67_tx *tx, u8 of);
 void b67_tx_filtered(struct b67_tx *tx, u8 slot,
 		     struct sk_buff_head *done);
 void b67_tx_drop(struct b67_tx *tx, u8 slot);

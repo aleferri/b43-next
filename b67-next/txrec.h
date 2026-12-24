@@ -69,10 +69,11 @@ static inline u8 b67_rate_vht_idx(const struct b67_rate *rate)
 /*
  * The key word of a link record: the entry of the key table and its algorithm,
  * as in the other cores' key index block, and above them 7 for a group key and
- * the slot for a pairwise one. The slot's range is not known. The algorithms:
- * CCMP-128 5 (records.md 4 [M]), GCMP-256 9 (ciphers.md 9.2 [M]), and of group
- * keys that the MAC encrypted with, CCMP-256 4 and GCMP-128 8 (FULL.md 7.108
- * [M]).
+ * the slot for a pairwise one: of the slots from 8 on its low bits, which do not
+ * choose the key, and slot 7's are not taken for a group key's [M]. The
+ * algorithms: CCMP-128 5 (records.md 4 [M]), GCMP-256 9 (ciphers.md 9.2 [M]),
+ * and of group keys that the MAC encrypted with, CCMP-256 4 and GCMP-128 8
+ * (FULL.md 7.108 [M]).
  */
 #define B67_KEYW_ALGO			GENMASK(3, 0)
 #define B67_KEYW_ALGOS			16	/* Of B67_KEYW_ALGO's bits */
@@ -106,10 +107,18 @@ struct b67_link {
 	/* With HT, VHT and HE */
 	u8 bw;			/* As of a rate */
 	u8 color;		/* HE: of the BSS */
+	u16 om;			/* HE: B67_OM_*, without B67_OM_SET */
 	bool bfee;		/* An SU beamformee in the format */
+	bool bfer;		/* HE: the interface's AP, an SU beamformer */
 	u16 dl_link;		/* HE: bits of word 10 of a user of DL OFDMA */
 	bool moved;		/* A part: of a relink at a new width */
+	bool twt;		/* In a TWT agreement that is active */
 };
+
+/* The records of the TWT schedule ring (b67_txrec_twt()) */
+#define B67_TWT_RING			4
+/* A service period's number, in 16 bits of them: its start's TSF from here on */
+#define B67_TWT_SP_SHIFT		13
 
 void b67_rate_legacy(struct b67_rate *rate, u16 hw_value, u8 cores);
 bool b67_rate_bf_power(u8 format, u8 streams, u8 mcs);
@@ -124,7 +133,7 @@ int b67_txrec_load_rate_at(struct b67_txrec *txrec, u16 chanspec, int power);
 int b67_txrec_load_rate(struct b67_txrec *txrec);
 void b67_txrec_slot(struct b67_txrec *txrec, u8 slot);
 int b67_txrec_bss(struct b67_txrec *txrec, u8 bss, u16 key, bool first);
-int b67_txrec_bss_stop(struct b67_txrec *txrec);
+int b67_txrec_bss_stop(struct b67_txrec *txrec, u16 key);
 u8 b67_txrec_idle_bss(const struct b67_txrec *txrec);
 int b67_txrec_mbss(struct b67_txrec *txrec, u8 slot, u8 bss, u16 key,
 		   bool first);
@@ -135,6 +144,8 @@ u8 b67_txrec_sta_count(const struct b67_txrec *txrec, u8 slot);
 int b67_txrec_sta_rates(struct b67_txrec *txrec, u8 slot,
 			const struct b67_rate *rates);
 int b67_txrec_sta_free(struct b67_txrec *txrec, u8 slot);
+int b67_txrec_twt(struct b67_txrec *txrec, unsigned int i, u64 start,
+		  u8 slot, bool trigger, bool announced);
 int b67_txrec_set(struct b67_txrec *txrec, const char *type, u8 slot,
 		  const u32 *words, unsigned int n_words);
 void b67_txrec_dump(struct b67_txrec *txrec, struct seq_file *s);
