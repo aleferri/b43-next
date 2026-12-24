@@ -4030,6 +4030,17 @@ static void b43_nphy_tx_power_set_idx(struct b43_wldev *dev, u8 idx0, u8 idx1)
 				~B43_NPHY_TXPCTL_INIT_PIDXI1, idx1);
 }
 
+/*
+ * During a scan, back on the operating channel between two others included:
+ * wl measures and calibrates nothing then, and goes on with what it has. The
+ * first init has nothing yet. Not by IEEE80211_CONF_OFFCHANNEL: mac80211 sets
+ * it on an interface without a channel context too, as b43_op_start() finds it.
+ */
+static bool b43_nphy_scanning(struct b43_wldev *dev)
+{
+	return dev->wl->ps_scanning && !dev->phy.do_full_init;
+}
+
 /* The band's gain index per core when the power control was last turned off */
 static u8 *b43_nphy_tx_power_saved_idx(struct b43_wldev *dev)
 {
@@ -4381,7 +4392,7 @@ static void b43_nphy_tx_power_ctl_idle_tssi(struct b43_wldev *dev)
 	s32 rssi[4] = { };
 	int i;
 
-	if (phy->chandef->chan->flags & IEEE80211_CHAN_NO_IR)
+	if (b43_nphy_scanning(dev))
 		return;
 
 	b43_cal_begin(dev, B43_CAL_IDLE_TSSI);

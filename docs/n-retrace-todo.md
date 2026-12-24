@@ -124,6 +124,11 @@ says.
   DSL-3580L's, firmware 784.2) on the virtual board sends its management
   frames with word 1 at 0x000b, its RTSs at 40 MHz with 0x100d.
 - `TSSIA` 0x21 at 5 GHz, the TSSI gain the power loop runs with.
+- The idle TSSI on a NO_IR channel, skipped only during a scan, its returns to
+  the operating channel included, where wl plays no tone. With the world
+  domain channel 112 is NO_IR also while associated: the power loop ran with
+  channel 1's idle TSSI, and the uploads peaked at 49 Mbit/s against 104 after
+  `iw reg set IT`, same module.
 - The power loop's start at 5 GHz: gain index 0x12, set before the control
   goes on, and then the one the loop had when it was turned off. wl keeps it
   for the band, across channels, scans and visits to 2.4 GHz (0x24/0x21 after
