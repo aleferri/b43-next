@@ -49,13 +49,35 @@ FIFOs are 928's, FIFO 5's pointer included, and the AQM is ac0initvals40's.
 A capture of a wl 6.30.102 on D11 40 would settle the FIFO sizes.
 
 On the R6200 v1 (two chains, AP on 40 at 80 MHz) a station associates and
-carries about 20 Mbit/s, until the TX statuses go out of order; after the
-restart the MAC does not suspend any more. Open:
+carries about 20 Mbit/s, until the TX statuses go out of order. A later run
+has the same, but no failed MAC suspend after the restart.
+
+**The epoch in `tso_info`.** Changed, to confirm on the card. The R6200's wl
+6.30.163.2002 (vboard, D11 40, radio rev 3, a VHT80 station) has 0x0200 there
+in every header whose TOE byte 2 has the epoch, 0 in the others; with the D11
+alone swapped to 42 it is always 0. Before it sends each MPDU of an A-MPDU
+after the first, ucode40 compares that bit with the first MPDU's (784.2
+0x04AE-0x04B8). Where they differ it counts in SHM 0x16BE, aborts the PPDU and
+builds it again up to there. b43 left the word 0, so the check never found a
+change. That the hardware of D11 40 crosses the epoch is inferred from the
+check: 0x16BE above 0 on the card under traffic confirms it.
+
+**MPDU density.** The same wl gives the station's, raised to 6 (8 us) on D11
+40 and to 5 on 42 (stations of 0, 4, 5 and 7). b43 raises it to 6 on both.
+
+**HOSTF2 bit 3** makes ucode40 alone switch radio 0x0145, 0x0146 and 0x0723
+around each transmission (784.2 0x035F, 0x0670). wl leaves it clear, at 36, 40
+and 149 at 80 MHz, 36 at 40 and 20 (vboard, radio rev 3), and so does b43.
+
+Open:
 
 - **TX fault 0x0004** on every beacon (`00c5 0029 0000`) while a station has
   traffic, and none on an idle AP: about 20 beacons at the association, then
-  again under iperf. One VHT frame (`80c7 0000 0009`) has it too. The PLCP
-  words of a beacon's fault are the last VHT frame's.
+  again under iperf. One VHT frame (`80c7 0000 0009`) has it too. The
+  beacon's path does not write the PLCP registers, so the copy has an
+  earlier frame's: a VHT one, an ACK or CTS (14 bytes at 6 or 24 Mb/s) or a
+  frame of 203 bytes at 6 Mb/s. It is not a probe response: that has frame
+  code 0x14, and these come 102 ms apart.
 - **Suppression reason 3** (previous fragment failed) on a frame whose
   predecessor in the ring got no status. The microcode gives it to the head of
   a FIFO while bit 3 of `[0x0B,off0]` is set (0x029E).
