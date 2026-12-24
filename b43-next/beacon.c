@@ -165,6 +165,8 @@ static void b43_write_template_common(struct b43_wldev *dev,
 
 	plcp.data = 0;
 	b43_generate_plcp_hdr(&plcp, size + FCS_LEN, rate);
+	pr_info_once("b43-next: first template: rate %u x 500 kb/s, PLCP %08x at %u, %u bytes at 0x%x\n",
+		     rate, le32_to_cpu(plcp.data), plcp_off, total, ram_offset);
 
 	for (i = 0; i < total; i += sizeof(u32)) {
 		u32 tmp = 0;

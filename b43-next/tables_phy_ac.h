@@ -89,8 +89,7 @@ struct b43_actab_nshp {
 	u16 a10[7], b10[7];
 };
 
-extern const struct b43_actab_nshp b43_actab_nshp_5g;
-extern const struct b43_actab_nshp b43_actab_nshp_2g;
+const struct b43_actab_nshp *b43_actab_get_nshp(struct b43_wldev *dev);
 extern const u16 b43_actab_glim_a[6];
 extern const u16 b43_actab_glim_b[7];
 

@@ -58,6 +58,17 @@ static const struct b43_shm_layout b43_shm_layout_ac_784 = {
 	.txerr		= B43_SHM_SH_TXERR_AC784,
 };
 
+/*
+ * BCM4360, R6200 wl 6.30.163.2002 on the vboard, both D11 40 and 42.
+ * SHM 0x894 starts with 0x186a, the sixteen words start at 0x8d4.
+ * CTS duration is written before MAC suspend. No TX fault was captured.
+ */
+static const struct b43_shm_layout b43_shm_layout_ac_802 = {
+	.mac_cfg	= B43_SHM_SH_MACCFG_AC784,
+	.mac_cfg_val	= 0x186a,
+	.cts_duration	= 20000,
+};
+
 static const struct b43_shm_layout b43_shm_layout_ac_832 = {
 	.mac_cfg	= B43_SHM_SH_MACCFG_AC832,
 	.mac_cfg_val	= 0x186a,
@@ -210,11 +221,37 @@ static const struct b43_fw_range b43_fw_revs_ucode33_lcn40[] = {
 static const struct b43_fw_range b43_fw_revs_ucode42[] = {
 	{ 784, 784, { B43_FW_AC, .tpl = &b43_tpl_layout_ac_784,
 		      .shm = &b43_shm_layout_ac_784 } },
+	{ 802, 802, { B43_FW_AC, .tpl = &b43_tpl_layout_ac_784,
+		      .shm = &b43_shm_layout_ac_802 } },
 	{ 832, 832, { B43_FW_AC, .tpl = &b43_tpl_layout_ac_832,
 		      .shm = &b43_shm_layout_ac_832, .machw_bit31 = true } },
 	{ 928, 928, { B43_FW_AC, .tpl = &b43_tpl_layout_ac_832,
 		      .shm = &b43_shm_layout_ac_928 } },
 	{ 0, 0xffff, { B43_FW_AC, .unknown = true } },
+};
+
+/*
+ * 784: the DSL-3580L's ucode40 and ucode42, both 784.2, use the same shared
+ * memory cells; only four words from 0x16be on differ, none of them here.
+ * 802: R6200 wl 6.30.163.2002 on the vboard.
+ * 928: Northstar 7.14.164.18 writes 0x186a to SHM 0x8ec, the arrays at
+ * +0x40 and +0x16, and 29000 at 0xb8.
+ * [capture-ref: Northstar ch36-80 rev0-d1140/access.log, 25992-54661, 60988]
+ * [capture-ref: Northstar ch36-80 rev3-d1142/access.log, 26460-55200, 61519]
+ * tso_epoch: read by ucode40 784.2 (0x04B8), 802.208 (0x04D4) and 832.127
+ * (0x053F), not by their ucode42. The R6200's wl on the vboard writes it on
+ * D11 40 and leaves it 0 on 42.
+ */
+#define B43_FW_AC40	B43_FW_AC, .tso_epoch = true
+
+static const struct b43_fw_range b43_fw_revs_ucode40[] = {
+	{ 784, 784, { B43_FW_AC40, .tpl = &b43_tpl_layout_ac_784,
+		      .shm = &b43_shm_layout_ac_784 } },
+	{ 802, 802, { B43_FW_AC40, .tpl = &b43_tpl_layout_ac_784,
+		      .shm = &b43_shm_layout_ac_802 } },
+	{ 928, 928, { B43_FW_AC40, .tpl = &b43_tpl_layout_ac_832,
+		      .shm = &b43_shm_layout_ac_928 } },
+	{ 0, 0xffff, { B43_FW_AC40, .unknown = true } },
 };
 
 #define B43_FW_FAMILY(name, revs)					\
@@ -239,8 +276,7 @@ B43_FW_FAMILY(ucode26_mimo, b43_fw_revs_pre_ac);
 B43_FW_FAMILY(ucode29_mimo, b43_fw_revs_pre_ac);
 B43_FW_FAMILY(ucode30_mimo, b43_fw_revs_ucode30_mimo);
 B43_FW_FAMILY(ucode33_lcn40, b43_fw_revs_ucode33_lcn40);
-/* No capture covers ucode40: its layout is not known to be the AC one. */
-B43_FW_FAMILY(ucode40, b43_fw_revs_pre_ac);
+B43_FW_FAMILY(ucode40, b43_fw_revs_ucode40);
 B43_FW_FAMILY(ucode42, b43_fw_revs_ucode42);
 
 static const struct b43_fw_range b43_fw_revs_ucode49[] = {

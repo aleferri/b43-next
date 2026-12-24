@@ -14,6 +14,99 @@ understood.
 
 ## Core
 
+### BCM4360 with D11 40, AC PHY 0, radio 2069 rev 3
+
+Changed, to confirm. Northstar DD-WRT 7.14.164.18 on Reverbd, 928.10006. The
+vboard's chip revision is 0, the R6200 v1's is 2; wl writes the same on both.
+The NVRAM and the reads served are an R7000 rev3's.
+
+The channel table is `chan_tuning_2069rev3`, the same symbol in wl 6.30.102.7
+and 7.14.164.18; b43 leaves out its 13 rows from 184 to 216. Against wl's own
+writes of an `up` on 6, 6l, 11, 36l, 40, 165 and the 80 MHz blocks of 36, 52,
+100 and 149, b43 has the same differences on D11 40 as on 42.
+
+The 2.4 GHz LNA1 gains of table 0x44 are not from that comparison. On the
+vboard wl writes 0xf2 in all six on D11 40 and in the last one on D11 42,
+where the R7000's own capture (`mmio-cold-2g6.zip`) has 0x19. b43 has rev 1's
+with index 1 twice, as wl does in the other three runs. A 2.4 GHz `up` of wl
+on the card settles them.
+
+The radar detector's block is the same as on PHY rev 1, with the radar on at
+52 (20, 40, 80 MHz) and 100 (20, 40 MHz). No pulse has been seen by a rev 0.
+
+Values, not only addresses, differ from PHY rev 1 in the power control
+(0x0070 bits 8 and 10 clear, index 0x78), the clip detector (0x06da), 0x16d4,
+0x0289 and the noise-shaping tables: what they do is not known. The replayed
+reads do not depend on the writes, so calibration results, PLL lock and any
+loop on them need the card. No RF result, data transfer or encrypted traffic
+has been measured.
+
+### BCM4360 AC ucode 784.2 on D11 40
+
+Changed, to confirm. No capture of wl has it. The shared memory layout is
+ucode42's 784, from the two programs of the DSL-3580L's wl object. The TX
+FIFOs are 928's, FIFO 5's pointer included, and the AQM is ac0initvals40's.
+A capture of a wl 6.30.102 on D11 40 would settle the FIFO sizes.
+
+On the R6200 v1 (two chains, AP on 40 at 80 MHz) a station associates and
+carries about 20 Mbit/s, until the TX statuses go out of order. A later run
+has the same, but no failed MAC suspend after the restart.
+
+**The epoch in `tso_info`.** Changed, to confirm on the card. The R6200's wl
+6.30.163.2002 (vboard, D11 40, radio rev 3, a VHT80 station) has 0x0200 there
+in every header whose TOE byte 2 has the epoch, 0 in the others; with the D11
+alone swapped to 42 it is always 0. Before it sends each MPDU of an A-MPDU
+after the first, ucode40 compares that bit with the first MPDU's (784.2
+0x04AE-0x04B8). Where they differ it counts in SHM 0x16BE, aborts the PPDU and
+builds it again up to there. b43 left the word 0, so the check never found a
+change. That the hardware of D11 40 crosses the epoch is inferred from the
+check: 0x16BE above 0 on the card under traffic confirms it.
+
+**MPDU density.** The same wl gives the station's, raised to 6 (8 us) on D11
+40 and to 5 on 42 (stations of 0, 4, 5 and 7). b43 raises it to 6 on both.
+
+**HOSTF2 bit 3** makes ucode40 alone switch radio 0x0145, 0x0146 and 0x0723
+around each transmission (784.2 0x035F, 0x0670). wl leaves it clear, at 36, 40
+and 149 at 80 MHz, 36 at 40 and 20 (vboard, radio rev 3), and so does b43.
+
+Open:
+
+- **TX fault 0x0004** on every beacon (`00c5 0029 0000`) while a station has
+  traffic, and none on an idle AP: about 20 beacons at the association, then
+  again under iperf. One VHT frame (`80c7 0000 0009`) has it too. The
+  beacon's path does not write the PLCP registers, so the copy has an
+  earlier frame's: a VHT one, an ACK or CTS (14 bytes at 6 or 24 Mb/s) or a
+  frame of 203 bytes at 6 Mb/s. It is not a probe response: that has frame
+  code 0x14, and these come 102 ms apart.
+- **Suppression reason 3** (previous fragment failed) on a frame whose
+  predecessor in the ring got no status. The microcode gives it to the head of
+  a FIFO while bit 3 of `[0x0B,off0]` is set (0x029E).
+- **RTS with a wrong PHY control word**, `c1d7 0006 6053`, fault 0x0080, just
+  before the restart.
+
+A fault with frame 0, `01c3 0000 0024` and PLCP `02ab` is not one of them: it
+is a dummy VHT frame ucode40 alone sends once after its start (0x0BA3), on
+three cores, and it clears the PHY's error register itself.
+
+### BCM4360 AC ucode 802.208 on D11 40 and 42
+
+Changed, to confirm. R6200 wl 6.30.163.2002 on a QEMU/Reverbd vboard
+uses the AC header on both revisions at 36/80. The rev0-clean and
+rev3-clean captures show 212 FIFO writes each. Check the physical
+BCM4360 rev 0, AC PHY 0, radio 2069 rev 3 against rev 3, AC PHY 1,
+radio rev 4. Check the 0x802 pair map on 40, the final FIFO pointer,
+the two-block chain and the AMT flags. Verify that the matching AC
+initvals contain the early AQM writes before testing transmission.
+
+Run test/txhdr targets check, check-ac802 and check-ampdu. On hardware capture TX DMA,
+Block Ack and both XMITSTAT packages on an open VHT80 link with holes
+and timeout. Check the cookie of the BAR after exhaustion, the number
+consumed and the attempt counts. The vboard models the post-CTS exchange
+and status, so those fields still need independent evidence. Exercise a
+requeued tail under mac80211 and confirm a single aggregate report on
+the last completed member. Also check the TX fault latch, key layout
+and beamforming on 802. The open-link run provides no coverage for them.
+
 ### MACCONTROL of the core reset and of the ucode start
 
 The PHY writes no MACCONTROL value of the core's: the four `0x04000400`

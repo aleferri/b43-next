@@ -246,6 +246,8 @@ struct bcmn_device { struct bcmn_bus *bus; };
 struct b43_bus_dev {
 	enum b43_bus_type bus_type;
 	u16 chip_id;
+	u8 chip_rev;
+	u8 core_rev;
 	u16 board_type;	/* come in-tree (bus.h) */
 	struct ssbn_sprom *bus_sprom;
 	struct bcmn_device *bdev;   /* only meaningful when bus_type==BCMA */
@@ -299,6 +301,8 @@ struct b43_phy {
 	u8  rev;
 	u16 radio_ver;
 	u8  radio_rev;
+	u8  analog;
+	u16 radio_manuf;
 	/* As in-tree: the channel, which the calibration statistics record. */
 	unsigned int channel;
 	struct b43_phy_ac *ac;

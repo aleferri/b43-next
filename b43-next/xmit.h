@@ -239,6 +239,8 @@ struct b43_txhdr_ac {
 
 /* TX offload prefix byte 2: aggregate context boundary, not passthrough. */
 #define B43_TXH_AC_TOE_EPOCH		BIT(1)
+/* The same bit in tso_info, b43_fw_layout.tso_epoch */
+#define B43_TXH_AC_TSO_EPOCH		0x0200
 
 /* MAC TX control, low */
 #define B43_TXH_AC_MAC_AMPDU		0x0040	/* Aggregatable */
@@ -323,6 +325,7 @@ struct b43_txstatus {
 	u8 mpdus;		/* AC: MPDUs the status covers */
 	u8 mpdu_index;		/* AC: the MPDU being reported, from 0 */
 	u8 mpdus_lost;		/* AC: of them not acknowledged so far */
+	bool ba_unknown;	/* AC: ba_bitmap is not this A-MPDU's */
 	u16 ba_ssn;		/* A-MPDU: sequence number of the first MPDU */
 	u64 ba_bitmap;		/* A-MPDU: block ack bitmap from ba_ssn */
 	u32 raw[8];		/* AC: the two packages, as read */
@@ -488,6 +491,9 @@ void b43_handle_txstatus(struct b43_wldev *dev,
 bool b43_fill_txstatus_report(struct b43_wldev *dev,
 			      struct ieee80211_tx_info *report,
 			      const struct b43_txstatus *status);
+
+void b43_fill_txstatus_ampdu(struct ieee80211_tx_info *report,
+			     const struct b43_txstatus *status);
 
 void b43_tx_suspend(struct b43_wldev *dev);
 void b43_tx_resume(struct b43_wldev *dev);
