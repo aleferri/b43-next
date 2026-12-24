@@ -148,7 +148,6 @@ static const struct b43_fw_range b43_fw_revs_ucode15[] = {
 			 .dfq_valid = true } },
 };
 
-/* edcrs: firmware 784.2 uploads slower with it. */
 static const struct b43_fw_range b43_fw_revs_ucode30_mimo[] = {
 	{ 0, 350, { B43_FW_PRE_AC, .hdr = &b43_hdr_351,
 		      .deprecated = true } },
@@ -158,9 +157,9 @@ static const struct b43_fw_range b43_fw_revs_ucode30_mimo[] = {
 		      .new_kidx_api = true } },
 	{ 508, 597, { B43_FW_PRE_AC, .hdr = &b43_hdr_410,
 		      .new_kidx_api = true, .g_chanid_number = true } },
-	{ 598, 831, { B43_FW_PRE_AC, .hdr = &b43_hdr_598,
+	{ 598, 783, { B43_FW_PRE_AC, .hdr = &b43_hdr_598,
 		      .new_kidx_api = true, .g_chanid_number = true } },
-	{ 832, 0xffff, { B43_FW_PRE_AC, .hdr = &b43_hdr_598,
+	{ 784, 0xffff, { B43_FW_PRE_AC, .hdr = &b43_hdr_598,
 			 .new_kidx_api = true, .g_chanid_number = true,
 			 .edcrs = true } },
 };
