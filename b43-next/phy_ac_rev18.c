@@ -153,6 +153,31 @@ static void b43_phy_ac_rev18_bbmult_write(struct b43_wldev *dev,
 	b43_phy_ac_rev18_gate_unlock(dev, gate);
 }
 
+/*
+ * Hold Bluetooth off the front end during an idle-TSSI measurement on 2.4 GHz.
+ * Without the hold core 1 reads an empty 0x0800, with it 0x0951 to 0x095f.
+ * macOS holds in all 2.4 GHz measurements of the captures. What 0x06f0 does is
+ * not known.
+ * [capture-ref: bcm43602-rev1/macbook-pro-2015 vfio-sta-2g6-20; 24296-24307,
+ *   24545-24547]
+ */
+static void b43_phy_ac_rev18_btcoex_hold(struct b43_wldev *dev, bool hold)
+{
+	if (b43_current_band(dev->wl) != NL80211_BAND_2GHZ)
+		return;
+
+	b43_maskset16(dev, B43_MMIO_BTCOEX_CTL, (u16)~0x0003, 0x0003);
+	b43_maskset16(dev, B43_MMIO_BTCOEX_TXCTL, (u16)~0x00c0, 0);
+	if (!hold)
+		return;
+	b43_write16(dev, 0x06f0, 0x0001);
+	b43_read16(dev, 0x06f2);
+	b43_read16(dev, B43_MMIO_BTCOEX_STAT);
+	b43_maskset16(dev, B43_MMIO_BTCOEX_TXCTL, (u16)~0x00c0, 0x00c0);
+	b43_maskset16(dev, B43_MMIO_BTCOEX_CTL, (u16)~0x0003, 0x0003);
+	b43_maskset16(dev, B43_MMIO_BTCOEX_TXCTL, (u16)~0x00c0, 0x00c0);
+}
+
 static void b43_phy_ac_rev18_samp_play_set(struct b43_wldev *dev, u16 bits)
 {
 	u16 gate = b43_phy_ac_rev18_gate_lock(dev);
@@ -219,7 +244,7 @@ static u16 b43_phy_ac_rev18_idle_tssi_sample(struct b43_wldev *dev,
  * and in 0x040f, of which it puts back bit 0x0200 only.
  * [capture-ref: bcm43602-rev1/macbook-pro-2015 vfio-sta-2g6-20]
  */
-static void b43_phy_ac_rev18_idle_tssi_meas(struct b43_wldev *dev)
+void b43_phy_ac_rev18_idle_tssi_meas(struct b43_wldev *dev)
 {
 	static const u16 saved_regs[] = {
 		0x0747, 0x0732, 0x0733, 0x0734, 0x0722, 0x0727, 0x073c,
@@ -288,6 +313,7 @@ static void b43_phy_ac_rev18_idle_tssi_meas(struct b43_wldev *dev)
 			b43_radio_maskset(dev, 0x0166 + s, (u16)~0x0002, 0x0002);
 		}
 		b43_phy_ac_rev18_gate_unlock(dev, gate);
+		b43_phy_ac_rev18_btcoex_hold(dev, true);
 		fsleep(100);
 
 		for_each_set_bit(c, &ac->coremask, ac->num_cores) {
@@ -336,6 +362,7 @@ static void b43_phy_ac_rev18_idle_tssi_meas(struct b43_wldev *dev)
 		for_each_set_bit(c, &ac->coremask, ac->num_cores)
 			b43_phy_ac_rev18_bbmult_write(dev, c, 0);
 		b43_phy_ac_rev18_reset_cca(dev);
+		b43_phy_ac_rev18_btcoex_hold(dev, false);
 
 		for_each_set_bit(c, &ac->coremask, ac->num_cores) {
 			u16 s = c * 0x200;
@@ -394,6 +421,7 @@ void b43_phy_ac_rev18_op_prepare_structs(struct b43_wldev *dev)
 {
 	b43_phy_ac_op_prepare_structs(dev);
 	dev->phy.ac->txgain_2g = b43_actab_txgain_2g_rev18;
+	dev->phy.ac->idle_tssi_meas = b43_phy_ac_rev18_idle_tssi_meas;
 }
 
 /*

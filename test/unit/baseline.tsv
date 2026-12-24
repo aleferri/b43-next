@@ -8,7 +8,7 @@ r7000-5g/cold01-ch36-bw20	7369	2808
 r7000-5g/cold01-ch36-bw40	6544	2841
 r7000-5g/cold01-ch36-bw80	14492	2984
 r7000-5g/01-up-ch36-bw20	7033	1991
-bcm43602/vfio-sta-2g6-20/vfio-sta/all	8147	10
+bcm43602/vfio-sta-2g6-20/vfio-sta/all	8198	10
 bcm43602/vfio-sta-2g6-20/vfio-sta/phy	8194	9
-bcm43602/vfio-sta-2g6-20/vfio-boot/all	8144	10
+bcm43602/vfio-sta-2g6-20/vfio-boot/all	8195	10
 bcm43602/vfio-sta-2g6-20/vfio-boot/phy	8191	9

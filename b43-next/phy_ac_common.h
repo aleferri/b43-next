@@ -169,6 +169,7 @@ void b43_phy_ac_op_prepare_structs(struct b43_wldev *dev);
 /* phy_ac_rev18.c */
 int b43_phy_ac_rev18_op_allocate(struct b43_wldev *dev);
 void b43_phy_ac_rev18_op_prepare_structs(struct b43_wldev *dev);
+void b43_phy_ac_rev18_idle_tssi_meas(struct b43_wldev *dev);
 int b43_phy_ac_rev18_op_init(struct b43_wldev *dev);
 void b43_phy_ac_rev18_op_software_rfkill(struct b43_wldev *dev, bool blocked);
 void b43_phy_ac_rev18_op_switch_analog(struct b43_wldev *dev, bool on);

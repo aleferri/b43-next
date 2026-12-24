@@ -346,6 +346,11 @@ struct b43_phy_ac {
 	 * the prepare_structs op of the PHY revision; NULL otherwise.
 	 */
 	const u16 (*txgain_2g)[3];
+	/*
+	 * The idle-TSSI measurement of the calibration where it is not the
+	 * usual one, set as the tables above; NULL otherwise.
+	 */
+	void (*idle_tssi_meas)(struct b43_wldev *dev);
 	/* physical core count (PHY reg 0x0b & 0x07), set by probe_cores */
 	u8 num_cores;
 	/*

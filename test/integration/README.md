@@ -220,7 +220,7 @@ in `baseline.tsv` yet. Both of its lines count all the port's ops, so the table
 load of a first bring-up is in them. It needs
 `$TRACES/bcm43602-rev1/macbook-pro-2015`.
 
-On 2026-12-23, `--min-block 8 --gap-tol 2`: `raw` 8147/19612 = 41.54%,
+On 2026-12-24, `--min-block 8 --gap-tol 2`: `raw` 8198/19612 = 41.80%,
 PHY+radio+MAC 8194/8576 = 95.55%. "199 queues exhausted" counts the reads that
 the port makes of a register after the capture's values for it have run out.
 They get the last value written, or that of a read plan.

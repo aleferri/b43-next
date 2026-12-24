@@ -384,6 +384,11 @@ u32  b43_read32(struct b43_wldev *dev, u16 offset);
 void b43_write32(struct b43_wldev *dev, u16 offset, u32 val);
 void b43_write16(struct b43_wldev *dev, u16 offset, u16 val);
 void b43_write16f(struct b43_wldev *dev, u16 offset, u16 val);
+static inline void b43_maskset16(struct b43_wldev *dev, u16 offset, u16 mask,
+				 u16 set)
+{
+	b43_write16(dev, offset, (b43_read16(dev, offset) & mask) | set);
+}
 
 /* SHM (ucode shared memory) -- kernel: b43/main.h; the tracer emits them
  * as OBJ.RD/OBJ.WR (implementation in wrap.c). */
@@ -532,6 +537,9 @@ void bcmn_core_set_clockmode(struct bcmn_device *core,
 #define B43_BCMA_IOCTL_PHY_BW_40MHZ	0x00000080
 #define B43_BCMA_IOCTL_PHY_BW_80MHZ	0x000000C0
 #define B43_DMA64_TXSUSPEND       0x00000002	/* dma.h */
+#define B43_MMIO_BTCOEX_CTL       0x6B4
+#define B43_MMIO_BTCOEX_STAT      0x6B6
+#define B43_MMIO_BTCOEX_TXCTL     0x6B8
 #define B43_MMIO_MACCMD           0x124
 #define B43_MACCMD_BGNOISE        0x00000010
 

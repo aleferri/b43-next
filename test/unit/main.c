@@ -389,6 +389,8 @@ static void mount_board(const struct board_profile *p)
 	g_ops = p->phy_rev == 18 ? &b43_phyops_ac_rev18 : &b43_phyops_ac;
 	/* As b43_phy_ac_rev18_op_prepare_structs() */
 	g_ac.txgain_2g = p->phy_rev == 18 ? b43_actab_txgain_2g_rev18 : NULL;
+	g_ac.idle_tssi_meas = p->phy_rev == 18 ?
+			      b43_phy_ac_rev18_idle_tssi_meas : NULL;
 	memset(&g_wldev, 0, sizeof(g_wldev));
 	g_wldev.dev = &g_bus_dev;
 	g_wldev.wl  = &g_wl;
@@ -2133,6 +2135,25 @@ int main(int argc, char **argv)
 	}
 	b43_test_plans_reset();
 	plan_rxiq_poll(p->name, g_wldev.phy.do_full_init);
+	if (p->phy_rev == 18) {
+		/*
+		 * Bluetooth coexistence status words. The BCM43602 capture reads
+		 * these two values on every one of its 24 reads of each.
+		 */
+		static const u16 stat_6f2[] = {
+			0x0006, 0x0006, 0x0006, 0x0006, 0x0006, 0x0006,
+			0x0006, 0x0006, 0x0006, 0x0006, 0x0006, 0x0006,
+		};
+		static const u16 stat_6b6[] = {
+			0x1000, 0x1000, 0x1000, 0x1000, 0x1000, 0x1000,
+			0x1000, 0x1000, 0x1000, 0x1000, 0x1000, 0x1000,
+		};
+
+		b43_test_plan_mmio_reads(0x06f2, stat_6f2,
+					 ARRAY_SIZE(stat_6f2));
+		b43_test_plan_mmio_reads(B43_MMIO_BTCOEX_STAT, stat_6b6,
+					 ARRAY_SIZE(stat_6b6));
+	}
 	g_wldev.mac_suspended = 1;
 	b43_test_trace_to(stdout);
 

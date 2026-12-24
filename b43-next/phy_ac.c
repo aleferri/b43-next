@@ -6991,6 +6991,14 @@ static void b43_phy_ac_cal_rx_gate(struct b43_wldev *dev)
 	b43_phy_ac_cca_pulse(dev);
 }
 
+static void b43_phy_ac_cal_idle_tssi_meas(struct b43_wldev *dev)
+{
+	if (dev->phy.ac->idle_tssi_meas)
+		dev->phy.ac->idle_tssi_meas(dev);
+	else
+		b43_phy_ac_idle_tssi_meas(dev);
+}
+
 /*
  * Post-cal finalize: the second idle-TSSI iteration, with the MAC up
  * (enabled at the end of op_switch_channel()). The base index is measured
@@ -7007,7 +7015,7 @@ static void b43_phy_ac_cal_idle_tssi(struct b43_wldev *dev)
 
 
 	b43_phy_ac_cal_rx_gate(dev);
-	b43_phy_ac_idle_tssi_meas(dev);
+	b43_phy_ac_cal_idle_tssi_meas(dev);
 }
 
 /*
@@ -7094,7 +7102,7 @@ static bool b43_phy_ac_cal_idle_tssi_suspended(struct b43_wldev *dev)
 	b43_phy_maskset(dev, 0x0070, (u16)~0xe000, 0);
 
 	b43_phy_ac_cal_rx_gate(dev);
-	b43_phy_ac_idle_tssi_meas(dev);
+	b43_phy_ac_cal_idle_tssi_meas(dev);
 	return true;
 }
 
