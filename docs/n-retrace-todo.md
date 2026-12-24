@@ -124,6 +124,10 @@ says.
   DSL-3580L's, firmware 784.2) on the virtual board sends its management
   frames with word 1 at 0x000b, its RTSs at 40 MHz with 0x100d.
 - `TSSIA` 0x21 at 5 GHz, the TSSI gain the power loop runs with.
+- The power loop's start at 5 GHz: gain index 0x12, set before the control
+  goes on, and then the one the loop had when it was turned off. wl keeps it
+  for the band, across channels, scans and visits to 2.4 GHz (0x24/0x21 after
+  the first association). b43 had 0x32 instead of 0x12.
 - The antenna switch control (table 9) at 0x10-0x18 and 0x30-0x38 at 5 GHz,
   the 2.4 GHz values 0x10 cells further, and the first TX to RX delay (table
   7 at 0x090) 0x46 on both bands.
@@ -135,6 +139,15 @@ says.
 
 Open:
 
+- The switch from channel 1 to the centre 110 at 40 MHz, which no capture
+  has, against wl 7.14.89.14 on `hp-182c-d6220`, with every
+  read-modify-write's mask from pmap's method (what it reads at 0, 0xffff,
+  0x5555 and 0xaaaa): up to the end of the init 3924 of wl's 4035 PHY, radio
+  and table writes are b43's in order, the radio's 82 all. After it wl 7.14
+  puts back the gain codes it read after the PHY reset (0x021/0x2a8 0x624,
+  table 7 at 0x106/0x107) and the CRS threshold; wl 6.30.223.248 leaves
+  0x644 and 0x643f on the board, and so does b43.
+- b43 tunes three times on a band switch, wl once.
 - wl 6.30.223.248 caps the capture's 5 GHz powers further, below channel 149
   most, by its locale; b43 has cfg80211's limits.
 - After the band inits these still differ: the TX power control (0x1e7,

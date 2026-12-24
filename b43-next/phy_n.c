@@ -4021,14 +4021,53 @@ static void b43_nphy_txpctl_bidx_reset(struct b43_wldev *dev)
 	}
 }
 
+static void b43_nphy_tx_power_set_idx(struct b43_wldev *dev, u8 idx0, u8 idx1)
+{
+	b43_phy_maskset(dev, B43_NPHY_TXPCTL_CMD, ~B43_NPHY_TXPCTL_CMD_INIT,
+			idx0);
+	if (dev->phy.rev > 1)
+		b43_phy_maskset(dev, B43_NPHY_TXPCTL_INIT,
+				~B43_NPHY_TXPCTL_INIT_PIDXI1, idx1);
+}
+
+/* The band's gain index per core when the power control was last turned off */
+static u8 *b43_nphy_tx_power_saved_idx(struct b43_wldev *dev)
+{
+	bool is5g = b43_current_band(dev->wl) == NL80211_BAND_5GHZ;
+
+	return dev->phy.n->tx_pwr_idx[is5g];
+}
+
+/*
+ * The gain index the hardware power control starts from: the band's own, and
+ * then the one it had when it was turned off, whatever the channel. wl
+ * 6.30.223.248 and 7.14.89.14 set it before the control goes on.
+ */
+static void b43_nphy_tx_power_start_idx(struct b43_wldev *dev)
+{
+	const u8 *saved = b43_nphy_tx_power_saved_idx(dev);
+	u8 rev = dev->phy.rev;
+	u8 idx;
+
+	if (b43_current_band(dev->wl) == NL80211_BAND_5GHZ && rev < 19) {
+		if (b43_nphy_2057_rev9(dev))
+			idx = 0x12;
+		else
+			idx = rev >= 7 ? 0x32 : 0x64;
+		b43_nphy_tx_power_set_idx(dev, idx, idx);
+	}
+	if (rev >= 3 && saved[0] != 128 && saved[1] != 128)
+		b43_nphy_tx_power_set_idx(dev, saved[0], saved[1]);
+}
+
 /* https://bcm-v4.sipsolutions.net/802.11/PHY/N/TxPwrCtrlEnable */
 static void b43_nphy_tx_power_ctrl(struct b43_wldev *dev, bool enable)
 {
 	struct b43_phy *phy = &dev->phy;
 	struct b43_phy_n *nphy = dev->phy.n;
+	u8 *saved = b43_nphy_tx_power_saved_idx(dev);
 	u8 i;
 	u16 bmask, val, tmp;
-	enum nl80211_band band = b43_current_band(dev->wl);
 
 	if (nphy->hang_avoid)
 		b43_nphy_stay_in_carrier_search(dev, 1);
@@ -4042,10 +4081,10 @@ static void b43_nphy_tx_power_ctrl(struct b43_wldev *dev, bool enable)
 		      B43_NPHY_TXPCTL_CMD_HWPCTLEN |
 		      B43_NPHY_TXPCTL_CMD_PCTLEN))) {
 			/* We disable enabled TX pwr ctl, save it's state */
-			nphy->tx_pwr_idx[0] =
+			saved[0] =
 				FIELD_GET(B43_NPHY_TXPCTL_STAT_BIDX,
 					  b43_phy_read(dev, B43_NPHY_C1_TXPCTL_STAT));
-			nphy->tx_pwr_idx[1] =
+			saved[1] =
 				FIELD_GET(B43_NPHY_TXPCTL_STAT_BIDX,
 					  b43_phy_read(dev, B43_NPHY_C2_TXPCTL_STAT));
 		}
@@ -4094,43 +4133,11 @@ static void b43_nphy_tx_power_ctrl(struct b43_wldev *dev, bool enable)
 			if (val)
 				val |= B43_NPHY_TXPCTL_CMD_PCTLEN;
 		}
+		if (b43_nphy_2057_rev9(dev))
+			b43_nphy_tx_power_start_idx(dev);
 		b43_phy_maskset(dev, B43_NPHY_TXPCTL_CMD, ~(bmask), val);
-
-		if (band == NL80211_BAND_5GHZ) {
-			if (phy->rev >= 19) {
-				/* TODO */
-			} else if (phy->rev >= 7) {
-				b43_phy_maskset(dev, B43_NPHY_TXPCTL_CMD,
-						~B43_NPHY_TXPCTL_CMD_INIT,
-						0x32);
-				b43_phy_maskset(dev, B43_NPHY_TXPCTL_INIT,
-						~B43_NPHY_TXPCTL_INIT_PIDXI1,
-						0x32);
-			} else {
-				b43_phy_maskset(dev, B43_NPHY_TXPCTL_CMD,
-						~B43_NPHY_TXPCTL_CMD_INIT,
-						0x64);
-				if (phy->rev > 1)
-					b43_phy_maskset(dev,
-							B43_NPHY_TXPCTL_INIT,
-							~B43_NPHY_TXPCTL_INIT_PIDXI1,
-							0x64);
-			}
-		}
-
-		if (dev->phy.rev >= 3) {
-			if (nphy->tx_pwr_idx[0] != 128 &&
-			    nphy->tx_pwr_idx[1] != 128) {
-				/* Recover TX pwr ctl state */
-				b43_phy_maskset(dev, B43_NPHY_TXPCTL_CMD,
-						~B43_NPHY_TXPCTL_CMD_INIT,
-						nphy->tx_pwr_idx[0]);
-				if (dev->phy.rev > 1)
-					b43_phy_maskset(dev,
-						B43_NPHY_TXPCTL_INIT,
-						~0xff, nphy->tx_pwr_idx[1]);
-			}
-		}
+		if (!b43_nphy_2057_rev9(dev))
+			b43_nphy_tx_power_start_idx(dev);
 
 		if (phy->rev >= 7) {
 			/* TODO */
@@ -4630,10 +4637,7 @@ static void b43_nphy_tx_power_ctl_setup(struct b43_wldev *dev)
 	if (phy->rev >= 19) {
 		/* TODO */
 	} else if (phy->rev >= 7) {
-		b43_phy_maskset(dev, B43_NPHY_TXPCTL_CMD,
-				~B43_NPHY_TXPCTL_CMD_INIT, 0x19);
-		b43_phy_maskset(dev, B43_NPHY_TXPCTL_INIT,
-				~B43_NPHY_TXPCTL_INIT_PIDXI1, 0x19);
+		b43_nphy_tx_power_set_idx(dev, 0x19, 0x19);
 	} else {
 		b43_phy_maskset(dev, B43_NPHY_TXPCTL_CMD,
 				~B43_NPHY_TXPCTL_CMD_INIT, 0x40);
@@ -8802,6 +8806,10 @@ static void b43_nphy_perical_run(struct b43_wldev *dev)
 					      false);
 			nphy->txpwrindex[0].index = -1;
 			nphy->txpwrindex[1].index = -1;
+			if (b43_nphy_2057_rev9(dev))
+				memcpy(b43_nphy_tx_power_saved_idx(dev),
+				       nphy->cal_orig_pwr_idx,
+				       sizeof(nphy->cal_orig_pwr_idx));
 		} else {
 			b43_nphy_tx_pwr_index(dev, 1,
 					nphy->txpwrindex[0].index_internal,
@@ -9961,8 +9969,7 @@ static void b43_nphy_op_prepare_structs(struct b43_wldev *dev)
 	nphy->mphase_txcal_numcmds = 2;
 	/* 128 can mean disabled-by-default state of TX pwr ctl. Max value is
 	 * 0x7f == 127 and we check for 128 when restoring TX pwr ctl. */
-	nphy->tx_pwr_idx[0] = 128;
-	nphy->tx_pwr_idx[1] = 128;
+	memset(nphy->tx_pwr_idx, 128, sizeof(nphy->tx_pwr_idx));
 	/* No fixed TX power index set by b43_nphy_tx_pwr_index() yet */
 	nphy->txpwrindex[0].index = -1;
 	nphy->txpwrindex[1].index = -1;
