@@ -63,6 +63,9 @@ void b43_phy_ac_chainmask_block(struct b43_wldev *dev,
 void b43_phy_ac_prb_rsp_rate_po(struct b43_wldev *dev,
 				enum b43_phy_ac_chain_site site);
 void b43_phy_ac_shm_mac_config_block(struct b43_wldev *dev);
+unsigned int b43_phy_ac_idle_tssi_passes(struct b43_wldev *dev);
+bool b43_phy_ac_rfseq_wait_done(struct b43_wldev *dev, u16 busy,
+				unsigned int turns);
 bool b43_phy_ac_txpwr_recalc(struct b43_wldev *dev);
 void b43_phy_ac_txpwr_target_write(struct b43_wldev *dev);
 void b43_phy_ac_bss_cc_update(struct b43_wldev *dev,
@@ -126,6 +129,7 @@ unsigned int b43_phy_ac_crs_index(struct b43_wldev *dev,
 void b43_phy_ac_crs_note_prog(struct b43_wldev *dev, unsigned int idx0);
 void b43_phy_ac_prog_bank_0910(struct b43_wldev *dev);
 bool b43_phy_ac_may_calibrate_tx(struct b43_wldev *dev);
+void b43_phy_ac_tempsense(struct b43_wldev *dev);
 void b43_phy_ac_probe_cores(struct b43_wldev *dev);
 void b43_phy_ac_mhf_bringup_clears(struct b43_wldev *dev);
 void b43_phy_ac_enable_afe(struct b43_wldev *dev,

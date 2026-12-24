@@ -976,12 +976,9 @@ void b43_radio_2069_pwron(struct b43_wldev *dev)
 static void b43_phy_ac_post_bringup_tail(struct b43_wldev *dev);
 static void b43_phy_ac_crs_block_e(struct b43_wldev *dev);
 static void b43_phy_ac_wd_stats_tail(struct b43_wldev *dev);
-static void b43_phy_ac_tempsense(struct b43_wldev *dev);
 static bool b43_phy_ac_cal_reads_temp(struct b43_wldev *dev);
 static void b43_phy_ac_temp_update(struct b43_wldev *dev);
 static void b43_phy_ac_temp_cal_mark(struct b43_phy_ac *ac);
-static bool b43_phy_ac_rfseq_wait_done(struct b43_wldev *dev, u16 busy,
-				       unsigned int turns);
 static void b43_phy_ac_run_samples(struct b43_wldev *dev, u16 nsamp,
 				   bool iqmode);
 /*
@@ -1871,7 +1868,7 @@ static void b43_phy_ac_rx_gate_with_adc_hold(struct b43_wldev *dev, bool arm)
  * Transcribed: the setup before the sampling is identical at 20 and 80 MHz,
  * so the count lives in the stock driver's loop, not in a register.
  */
-static unsigned int b43_phy_ac_idle_tssi_passes(struct b43_wldev *dev)
+unsigned int b43_phy_ac_idle_tssi_passes(struct b43_wldev *dev)
 {
 	return dev->phy.ac->cal_width == NL80211_CHAN_WIDTH_80 ? 256 : 1;
 }
@@ -3291,8 +3288,8 @@ void b43_phy_ac_set_analog_tx_lpf(struct b43_wldev *dev, u16 stages,
  * kicked in 0x0402, bit 0 for the sample play. One read, then 10 us and
  * another while busy, for up to @turns times 10 us.
  */
-static bool b43_phy_ac_rfseq_wait_done(struct b43_wldev *dev, u16 busy,
-				       unsigned int turns)
+bool b43_phy_ac_rfseq_wait_done(struct b43_wldev *dev, u16 busy,
+				unsigned int turns)
 {
 	u16 stat;
 
@@ -6295,7 +6292,7 @@ static void b43_phy_ac_tempsense_chain(struct b43_wldev *dev, u8 core)
  * [capture-ref: router-data/d6220/hot-sweep.zip!segmenti/01-up-ch36-bw20.txt;
  *   9821-10380, 27216-27775]
  */
-static void b43_phy_ac_tempsense(struct b43_wldev *dev)
+void b43_phy_ac_tempsense(struct b43_wldev *dev)
 {
 	B43_AC_FN();
 	struct b43_phy_ac *ac = dev->phy.ac;

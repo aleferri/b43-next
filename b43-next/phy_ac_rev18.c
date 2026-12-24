@@ -153,6 +153,218 @@ static void b43_phy_ac_rev18_bbmult_write(struct b43_wldev *dev,
 	b43_phy_ac_rev18_gate_unlock(dev, gate);
 }
 
+static void b43_phy_ac_rev18_samp_play_set(struct b43_wldev *dev, u16 bits)
+{
+	u16 gate = b43_phy_ac_rev18_gate_lock(dev);
+
+	b43_phy_set(dev, B43_PHY_AC_SAMP_PLAY_CTL, bits);
+	b43_phy_ac_rev18_gate_unlock(dev, gate);
+}
+
+/*
+ * As b43_phy_ac_run_samples() with one sample and no IQ mode.
+ * [capture-ref: bcm43602-rev1/macbook-pro-2015 vfio-sta-2g6-20; 13435-13455]
+ */
+static void b43_phy_ac_rev18_play_sample(struct b43_wldev *dev)
+{
+	u16 rfctl1;
+
+	b43_phy_mask(dev, 0x0471, (u16)~0x0001);
+	b43_phy_write(dev, B43_PHY_AC_SAMP_PLAY_NSAMP, 0x0000);
+	b43_phy_write(dev, B43_PHY_AC_SAMP_PLAY_LOOPS, 0xffff);
+	b43_phy_write(dev, B43_PHY_AC_SAMP_PLAY_WAIT, 0x003c);
+	rfctl1 = b43_phy_read_log(dev, B43_PHY_AC_RFCTL1);
+	b43_phy_set(dev, B43_PHY_AC_RFCTL1, 0x0001);
+	b43_phy_mask(dev, B43_PHY_AC_SAMP_PLAY_CTL, (u16)~0x0004);
+	b43_phy_mask(dev, B43_PHY_AC_SAMP_PLAY_CTL,
+		     (u16)~B43_PHY_AC_SAMP_PLAY_START);
+	b43_phy_mask(dev, 0x0382, (u16)~0xc000);
+	b43_phy_ac_rev18_samp_play_set(dev, B43_PHY_AC_SAMP_PLAY_START);
+
+	if (!b43_phy_ac_rfseq_wait_done(dev, 0x0001,
+					B43_PHY_AC_RUN_SAMPLES_TURNS))
+		b43err(dev->wl, "AC-PHY: sample play timeout\n");
+
+	b43_phy_write(dev, B43_PHY_AC_RFCTL1, rfctl1);
+}
+
+/*
+ * The idle-TSSI reading of @core, as the base index; the arithmetic is that of
+ * b43_phy_ac_idle_tssi_meas().
+ */
+static u16 b43_phy_ac_rev18_idle_tssi_sample(struct b43_wldev *dev,
+					     unsigned int core)
+{
+	unsigned int i, passes = b43_phy_ac_idle_tssi_passes(dev);
+	u32 sum = 0;
+
+	for (i = 0; i < passes; i++) {
+		u16 ctl = b43_phy_read(dev, 0x0393);
+		u16 r013, r012;
+
+		b43_phy_write(dev, 0x0394, 0x0110 | core);
+		b43_phy_write(dev, 0x0393, ctl | 0x8000);
+		r013 = b43_phy_read(dev, 0x0013);
+		r012 = b43_phy_read(dev, 0x0012);
+		b43_cal_report(dev, AC_CAL_IDLE_TSSI_PASS, core, i, r013, r012);
+		sum += (r012 & B43_PHY_AC_IDLE_TSSI_MEAS) >> 2;
+	}
+	b43_cal_report(dev, AC_CAL_IDLE_TSSI_SUM, core, sum, passes);
+	return (B43_PHY_AC_IDLE_TSSI_BASE + sum / passes) & 0x03ff;
+}
+
+/*
+ * As b43_phy_ac_idle_tssi_meas(). Rev 18 differs in the CCA reset, in the table
+ * gate, which is locked for the start and the stop of the sample play as well,
+ * and in 0x040f, of which it puts back bit 0x0200 only.
+ * [capture-ref: bcm43602-rev1/macbook-pro-2015 vfio-sta-2g6-20]
+ */
+static void b43_phy_ac_rev18_idle_tssi_meas(struct b43_wldev *dev)
+{
+	static const u16 saved_regs[] = {
+		0x0747, 0x0732, 0x0733, 0x0734, 0x0722, 0x0727, 0x073c,
+	};
+	static const u8 restore_order[] = { 1, 2, 0, 4, 3, 5, 6 };
+	struct b43_phy_ac *ac = dev->phy.ac;
+	struct {
+		u16 reg[ARRAY_SIZE(saved_regs)];
+		u16 r739, r73a, r725, r4e, r166, inner;
+	} st[B43_PHY_AC_MAX_CORES] = { 0 };
+	unsigned int core, c, i;
+	u16 seq_mode;
+
+	B43_AC_FN();
+	if (!b43_phy_ac_may_calibrate_tx(dev))
+		return;
+
+	b43_cal_begin(dev, B43_CAL_IDLE_TSSI);
+
+	for_each_set_bit(c, &ac->coremask, ac->num_cores) {
+		b43_phy_maskset(dev, 0x0072, (u16)~0x0004, 0x0004);
+		b43_phy_maskset(dev, 0x0727 + c * 0x200, (u16)~0x0004, 0x0004);
+		b43_phy_maskset(dev, 0x073c + c * 0x200, (u16)~0x0010, 0x0000);
+	}
+	b43_phy_ac_radio_percore_setup_1(dev);
+	seq_mode = b43_phy_read_log(dev, B43_PHY_AC_RF_SEQ_MODE);
+	b43_phy_maskset(dev, B43_PHY_AC_RF_SEQ_MODE, (u16)~0x0007,
+			ac->coremask);
+	b43_phy_maskset(dev, B43_PHY_AC_RF_SEQ_MODE, (u16)~0x7000,
+			(u16)(ac->coremask << 12));
+
+	for_each_set_bit(core, &ac->coremask, ac->num_cores) {
+		u16 r040f, r0394, r0393, r0464, gate, index;
+
+		b43_phy_read_log(dev, B43_PHY_AC_REG_TBL_WRITE_GATE);
+		r040f = b43_phy_read(dev, 0x040f);
+		b43_phy_maskset(dev, 0x040f, (u16)~0x0200, 0);
+		r0394 = b43_phy_read(dev, 0x0394);
+		r0393 = b43_phy_read(dev, 0x0393);
+		gate = b43_phy_ac_rev18_gate_lock(dev);
+
+		for_each_set_bit(c, &ac->coremask, ac->num_cores) {
+			b43_actab_read_bulk(dev, B43_ACTAB_IQLOCAL,
+					    0x0063 + 4 * c, 16, 1,
+					    &ac->bbmult_saved[c]);
+			for (i = 0; i < ARRAY_SIZE(saved_regs); i++)
+				st[c].reg[i] = b43_phy_read(dev, saved_regs[i] +
+							    c * 0x200);
+		}
+
+		for_each_set_bit(c, &ac->coremask, ac->num_cores) {
+			u16 s = c * 0x200;
+
+			b43_phy_write(dev, 0x0732 + s, 0x0000);
+			b43_phy_write(dev, 0x0733 + s, 0x0000);
+			b43_phy_write(dev, 0x0747 + s, 0x0000);
+			b43_phy_maskset(dev, 0x0734 + s, (u16)~0x0038, 0);
+			b43_phy_maskset(dev, 0x0722 + s, (u16)~0x0001, 0x0001);
+			b43_phy_maskset(dev, 0x0722 + s, (u16)~0x0008, 0x0008);
+			b43_phy_ac_rev18_bbmult_write(dev, c, 0);
+			st[c].r4e = b43_radio_read(dev, 0x004e + s);
+			st[c].r166 = b43_radio_read(dev, 0x0166 + s);
+			b43_actab_read_log(dev, B43_ACTAB_RFSEQ,
+					   0x017e + 0x10 * c, 1);
+			b43_radio_maskset(dev, 0x004e + s, (u16)~0x0e00, 0);
+			b43_radio_maskset(dev, 0x0166 + s, (u16)~0x0002, 0x0002);
+		}
+		b43_phy_ac_rev18_gate_unlock(dev, gate);
+		fsleep(100);
+
+		for_each_set_bit(c, &ac->coremask, ac->num_cores) {
+			b43_actab_read_bulk(dev, B43_ACTAB_IQLOCAL,
+					    0x0063 + 4 * c, 16, 1,
+					    &st[c].inner);
+			b43_phy_ac_tbl_write_gate(dev, false);
+		}
+		for_each_set_bit(c, &ac->coremask, ac->num_cores)
+			b43_phy_ac_rev18_bbmult_write(dev, c, st[c].inner);
+
+		b43_phy_ac_rev18_reset_cca(dev);
+		b43_phy_ac_rev18_play_sample(dev);
+		fsleep(100);
+
+		for_each_set_bit(c, &ac->coremask, ac->num_cores) {
+			u16 s = c * 0x200;
+
+			st[c].r739 = b43_phy_read(dev, B43_PHY_AC_AFE_C1_OVER + s);
+			b43_phy_write(dev, B43_PHY_AC_AFE_C1_OVER + s,
+				      st[c].r739 | 0x0080);
+			st[c].r73a = b43_phy_read(dev, 0x073a + s);
+			b43_phy_write(dev, 0x073a + s, st[c].r73a);
+			st[c].r725 = b43_phy_read(dev, B43_PHY_AC_AFE_C1 + s);
+			b43_phy_write(dev, B43_PHY_AC_AFE_C1 + s,
+				      st[c].r725 | 0x0004);
+		}
+		udelay(1);
+		for (c = ac->num_cores; c-- > 0; ) {
+			u16 s = c * 0x200;
+
+			if (!(ac->coremask & BIT(c)))
+				continue;
+			b43_phy_write(dev, B43_PHY_AC_AFE_C1 + s, st[c].r725);
+			b43_phy_write(dev, 0x073a + s, st[c].r73a);
+			b43_phy_write(dev, B43_PHY_AC_AFE_C1_OVER + s,
+				      st[c].r739);
+		}
+		fsleep(100);
+
+		index = b43_phy_ac_rev18_idle_tssi_sample(dev, core);
+
+		r0464 = b43_phy_read(dev, 0x0464);
+		b43_phy_ac_rev18_samp_play_set(dev, B43_PHY_AC_SAMP_PLAY_STOP);
+		b43_phy_mask(dev, B43_PHY_AC_SAMP_PLAY_CTL, (u16)~0x0004);
+		for_each_set_bit(c, &ac->coremask, ac->num_cores)
+			b43_phy_ac_rev18_bbmult_write(dev, c, 0);
+		b43_phy_ac_rev18_reset_cca(dev);
+
+		for_each_set_bit(c, &ac->coremask, ac->num_cores) {
+			u16 s = c * 0x200;
+
+			for (i = 0; i < ARRAY_SIZE(restore_order); i++)
+				b43_phy_write(dev,
+					      saved_regs[restore_order[i]] + s,
+					      st[c].reg[restore_order[i]]);
+			b43_phy_ac_rev18_bbmult_write(dev, c,
+						      ac->bbmult_saved[c]);
+			b43_radio_write(dev, 0x004e + s, st[c].r4e);
+			b43_radio_write(dev, 0x0166 + s, st[c].r166);
+		}
+		b43_phy_ac_tbl_write_gate(dev, true);
+		b43_phy_write(dev, 0x0394, r0394);
+		b43_phy_write(dev, 0x0393, r0393);
+		b43_phy_maskset(dev, 0x040f, (u16)~0x0200, r040f & 0x0200);
+		b43_phy_ac_tbl_write_gate(dev, false);
+
+		b43_phy_maskset(dev, 0x0645 + core * 0x200, (u16)~0x03ff, index);
+		b43dbg(dev->wl, "phy-ac: idle-tssi c%u index 0x%04x 0x464=0x%04x\n",
+		       core, index, r0464);
+		b43_cal_report(dev, AC_CAL_IDLE_TSSI_IDX, core, index, r0464);
+	}
+
+	b43_phy_write(dev, B43_PHY_AC_RF_SEQ_MODE, seq_mode);
+	b43_phy_ac_rev18_rx_gate(dev, false);
+}
+
 /*
  * The board values come from SROM rev 12, and the FEM control table is that of
  * femctrl 2, sub-type 4, the MacBook Pro 2015. No capture shows the table of
@@ -1944,6 +2156,42 @@ int b43_phy_ac_rev18_op_switch_channel(struct b43_wldev *dev, unsigned int new_c
 	B43_AC_BLOCK(dev, "adc_reset_txpwrctrl");
 	b43_phy_ac_rev18_adc_reset(dev);
 	b43_phy_ac_rev18_txpwrctrl_enable(dev);
+
+	/*
+	 * The preconditions are per call: iterations 2 and 3 run with different
+	 * MAC states.
+	 */
+	B43_AC_BLOCK(dev, "idle_tssi");
+	if (b43_phy_ac_may_calibrate_tx(dev)) {
+		B43_PHY_AC_REQUIRE_RET(dev, B43_PHY_AC_STATE_HELD,
+				       B43_PHY_AC_STATE_HELD_FORBID |
+				       B43_PHY_AC_STATE_MAC_EN, -EINVAL);
+		b43_phy_ac_rev18_idle_tssi_meas(dev);
+
+		/*
+		 * Settle before txpwrctrl reads the idle-TSSI result. The trace
+		 * gap is about 35 ms, read as the stock driver's scheduling
+		 * since idle_tssi_meas() polls its own busy bit. If the base
+		 * index comes out wrong on hardware, mdelay(35) is the first
+		 * thing to try.
+		 */
+		udelay(35);
+
+		/*
+		 * The close of the bracket txpwrctrl_enable() opened: 0x0339
+		 * back to 0x0fff, with the measurement for the same reason as
+		 * the arm (cold05: two accesses, both from the channel setup).
+		 */
+		b43_phy_write(dev, 0x0339, 0x0fff);
+
+		/*
+		 * macOS reads the temperature here, before the TX power control
+		 * setup. The rev 1 captures have no reading at this place.
+		 * [capture-ref: bcm43602-rev1/macbook-pro-2015 vfio-sta-2g6-20]
+		 */
+		B43_AC_BLOCK(dev, "tempsense");
+		b43_phy_ac_tempsense(dev);
+	}
 
 	B43_AC_BLOCK(dev, "shm_readback");
 	b43_phy_ac_shm_readback_block(dev);
