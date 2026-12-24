@@ -5699,13 +5699,21 @@ static void b43_nphy_tx_pwr_index(struct b43_wldev *dev, u8 core_mask,
 static void b43_nphy_cal_readback(struct b43_wldev *dev)
 {
 	struct b43_phy_n *nphy = dev->phy.n;
-	struct ssbn_sprom *sprom = dev->dev->bus_sprom;
+	const struct b43_phy_n_rssical_cache *rssical = &nphy->rssical_cache;
+	bool ghz5 = b43_current_band(dev->wl) == NL80211_BAND_5GHZ;
+	const u16 *rssi_radio = ghz5 ? rssical->rssical_radio_regs_5G :
+				       rssical->rssical_radio_regs_2G;
+	const struct ssbn_sprom *sprom = dev->dev->bus_sprom;
+	enum b43_band band;
+	const u16 *pa;
 	u16 t15[11];
 	u32 chipctl = 0, pmu1 = 0;
 	unsigned int c;
 
 	if (!b43_cal_on(dev))
 		return;
+	if (!b43_ppr_band(dev->phy.chandef->chan, &band))
+		band = B43_BAND_2G;
 	B43_CAL_PEEK(dev, 1);
 
 	b43_ntab_read_bulk(dev, B43_NTAB16(15, 80), 11, t15);
@@ -5720,11 +5728,10 @@ static void b43_nphy_cal_readback(struct b43_wldev *dev)
 		       b43_phy_read(dev, B43_NPHY_C2_RXIQ_COMPA1),
 		       b43_phy_read(dev, B43_NPHY_C2_RXIQ_COMPB1));
 	b43_cal_report_vec16(dev, N_CAL_RSSI_CACHE,
-			     (const u32[]){
-				nphy->rssical_cache.rssical_radio_regs_2G[0],
-				nphy->rssical_cache.rssical_radio_regs_2G[1] },
-			     2, nphy->rssical_cache.rssical_phy_regs_2G,
-			     ARRAY_SIZE(nphy->rssical_cache.rssical_phy_regs_2G));
+			     (const u32[]){ rssi_radio[0], rssi_radio[1] }, 2,
+			     ghz5 ? rssical->rssical_phy_regs_5G :
+				    rssical->rssical_phy_regs_2G,
+			     ARRAY_SIZE(rssical->rssical_phy_regs_2G));
 
 	b43_cal_report(dev, N_CAL_TXPWR_PCTL,
 		       b43_phy_read(dev, B43_NPHY_TXPCTL_CMD),
@@ -5734,14 +5741,16 @@ static void b43_nphy_cal_readback(struct b43_wldev *dev)
 		       b43_phy_read(dev, B43_NPHY_TXPCTL_BIDX),
 		       b43_phy_read(dev, B43_NPHY_C1_TXPCTL_STAT),
 		       b43_phy_read(dev, B43_NPHY_C2_TXPCTL_STAT),
-		       nphy->pwr_ctl_info[0].idle_tssi_2g,
-		       nphy->pwr_ctl_info[1].idle_tssi_2g);
-	for (c = 0; c < 2; c++)
+		       ghz5 ? nphy->pwr_ctl_info[0].idle_tssi_5g :
+			      nphy->pwr_ctl_info[0].idle_tssi_2g,
+		       ghz5 ? nphy->pwr_ctl_info[1].idle_tssi_5g :
+			      nphy->pwr_ctl_info[1].idle_tssi_2g);
+	for (c = 0; c < 2; c++) {
+		pa = b43_ppr_sprom_r8_pa(sprom, c, band);
 		b43_cal_report(dev, N_CAL_TXPWR_SPROM, c,
-			       sprom->core_pwr_info[c].maxpwr_2g,
-			       sprom->core_pwr_info[c].pa_2g[0],
-			       sprom->core_pwr_info[c].pa_2g[1],
-			       sprom->core_pwr_info[c].pa_2g[2]);
+			       b43_ppr_sprom_r8_maxpwr(sprom, band, BIT(c)),
+			       pa[0], pa[1], pa[2]);
+	}
 	b43_cal_report_vec16(dev, N_CAL_TXPWR_ADJ, NULL, 0, nphy->adj_pwr_tbl,
 			     ARRAY_SIZE(nphy->adj_pwr_tbl));
 
