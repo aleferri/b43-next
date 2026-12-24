@@ -1326,6 +1326,103 @@ void b43_phy_ac_rev18_op_software_rfkill(struct b43_wldev *dev, bool blocked)
 }
 
 /*
+ * As b43_actab_nshp_2g, whose first entry of each row differs. Rev 18 does not
+ * write the noise variance.
+ * [capture-ref: bcm43602-rev1/macbook-pro-2015 vfio-sta-2g6-20]
+ */
+static const struct b43_actab_nshp b43_phy_ac_rev18_nshp_2g = {
+	.a8		= { 0x00ff, 0x00ff, 0x0006, 0x000c, 0x0012, 0x0019 },
+	.b8		= { 0x0001, 0x0001, 0x0002, 0x0003, 0x0004, 0x0005 },
+	.a10		= { 0x00f8, 0x00f8, 0x00fc, 0x00ff, 0x0002, 0x0002, 0x0002 },
+	.b10		= { 0x0001, 0x0001, 0x0002, 0x0003, 0x0004, 0x0004, 0x0004 },
+};
+
+/*
+ * As b43_phy_ac_rxgain_init(), without the access to 0x073e, and with 0x173b
+ * and 0x1726 between the last two table writes.
+ * [capture-ref: bcm43602-rev1/macbook-pro-2015 vfio-sta-2g6-20]
+ */
+static void b43_phy_ac_rev18_rxgain_init(struct b43_wldev *dev,
+					 unsigned int core)
+{
+	static const u16 fill_07[10] = { 7, 7, 7, 7, 7, 7, 7, 7, 7, 7 };
+	static const u16 fill_03[10] = { 3, 3, 3, 3, 3, 3, 3, 3, 3, 3 };
+	static const u16 fill_02[10] = { 2, 2, 2, 2, 2, 2, 2, 2, 2, 2 };
+	bool band_2g = b43_current_band(dev->wl) == NL80211_BAND_2GHZ;
+	const struct ssbn_sprom_rxgains *rxgains = b43_phy_ac_rxgains(dev, core);
+	u16 ps = core * 0x0200;
+	u16 ta = 0x0044 + core * 0x0020;
+	u16 tb = 0x0045 + core * 0x0020;
+	u16 gainctx = ((rxgains->triso[core] + 4) << 1) + 2;
+	u16 hdr_val = (rxgains->elnagain[core] + 3) << 1;
+	u16 hdr_arr[2] = { hdr_val, hdr_val };
+
+	b43_phy_maskset(dev, 0x06f9 + ps, (u16)~0x7f00,
+			(gainctx << 8) & 0x7f00);
+	b43_phy_maskset(dev, 0x06f9 + ps, (u16)~0x007f, 0x0002);
+
+	b43_actab_write_bulk(dev, ta, 0x0000, 16, 2, hdr_arr);
+	b43_actab_write_bulk(dev, ta, 0x0020, 16, ARRAY_SIZE(fill_07),
+			     band_2g ? fill_03 : fill_07);
+	b43_phy_write(dev, 0x173b, band_2g ? 0x0018 : 0x002c);
+	b43_phy_write(dev, 0x1726, 0x000c);
+	b43_actab_write_bulk(dev, tb, 0x0020, 16, ARRAY_SIZE(fill_02), fill_02);
+}
+
+/*
+ * As b43_phy_ac_post_noise_shaping_rx_regprog(). Radio 0x002c takes the
+ * nibble that rev 1 gives radio 0x0033, and on 2.4 GHz at 20 MHz it is 0xa0.
+ * The second gain setting has one step of biq0 (3 dB) less than on rev 1.
+ * The other widths and 5 GHz have no capture, so they run the rev 1 code.
+ * [capture-ref: bcm43602-rev1/macbook-pro-2015 vfio-sta-2g6-20]
+ */
+static void b43_phy_ac_rev18_rx_regprog(struct b43_wldev *dev)
+{
+	unsigned int core;
+
+	if (b43_current_band(dev->wl) != NL80211_BAND_2GHZ ||
+	    dev->phy.ac->cal_width != NL80211_CHAN_WIDTH_20) {
+		b43_phy_ac_post_noise_shaping_rx_regprog(dev);
+		return;
+	}
+
+	for (core = 0; core < dev->phy.ac->num_cores; core++) {
+		struct b43_phy_ac_agc_regs r;
+		u16 stride = core * 0x200;
+
+		b43_phy_ac_agc_regs_get(dev, core, &r);
+		if (r.w[3] & 0x00f0)
+			r.w[3] -= 0x0010;
+		b43_phy_ac_agc_regs_write(dev, core, &r);
+		b43_radio_maskset(dev, 0x0045 + stride, (u16)~0x0340, 0x0040);
+		b43_phy_read_log(dev, 0x06dc + stride);
+		b43_phy_maskset(dev, 0x06ee + stride, (u16)~0x000c,
+				b43_phy_ac_agc_ee(dev, core) & 0x000c);
+		b43_radio_maskset(dev, 0x002c + stride, (u16)~0x00f0, 0x00a0);
+	}
+}
+
+/*
+ * The gain tables of each core at @off, then their gain limits, twice. The table
+ * numbers and the offsets are those of b43_phy_ac_op_switch_channel().
+ */
+static void b43_phy_ac_rev18_nshp_write(struct b43_wldev *dev, u16 off,
+					size_t len, const u16 *a, const u16 *b,
+					const u16 *limit)
+{
+	unsigned int core, copy;
+
+	for (core = 0; core < dev->phy.ac->num_cores; core++) {
+		b43_actab_write_bulk(dev, 0x44 + core * 0x20, off, 16, len, a);
+		b43_actab_write_bulk(dev, 0x45 + core * 0x20, off, 16, len, b);
+	}
+	for (copy = 0; copy < 2; copy++)
+		for (core = 0; core < dev->phy.ac->num_cores; core++)
+			b43_actab_write_bulk(dev, 0x5e + core * 0x20,
+					     off + copy * 0x40, 16, len, limit);
+}
+
+/*
  * As b43_phy_ac_op_switch_channel(), for 2.4 GHz at 20 MHz, which the BCM43602
  * has captures of. macOS never selects table 0x11, although the SROM carries
  * rpcal, so b43_phy_ac_chan_tables() is not called.
@@ -1440,6 +1537,55 @@ int b43_phy_ac_rev18_op_switch_channel(struct b43_wldev *dev, unsigned int new_c
 	b43_radio_2069_channel_setup(dev, &row);
 	B43_AC_BLOCK(dev, "phy_channel_setup");
 	b43_phy_ac_rev18_channel_setup(dev, e2069, channel);
+
+	B43_AC_BLOCK(dev, "noise_shaping");
+	/*
+	 * Rev 1 has one gain limit table, 0x0b, and writes the noise variance,
+	 * table 0x15. Neither is in the capture here.
+	 */
+	{
+		const struct b43_actab_nshp *t =
+			b43_current_band(dev->wl) == NL80211_BAND_2GHZ ?
+			&b43_phy_ac_rev18_nshp_2g : &b43_actab_nshp_5g;
+		u16 saved, inner, r016c;
+		unsigned int core;
+
+		saved = b43_phy_ac_rev18_gate_lock(dev);
+
+		r016c = b43_phy_read(dev, 0x016c);
+		b43_phy_maskset(dev, 0x016c, (u16)~0x0040, 0x0040);
+
+		inner = b43_phy_ac_rev18_gate_lock(dev);
+		b43_phy_ac_rev18_nshp_write(dev, 0x0008, ARRAY_SIZE(t->a8),
+					    t->a8, t->b8, b43_actab_glim_a);
+		b43_phy_ac_rev18_gate_unlock(dev, inner);
+
+		inner = b43_phy_ac_rev18_gate_lock(dev);
+		b43_phy_ac_rev18_nshp_write(dev, 0x0010, ARRAY_SIZE(t->a10),
+					    t->a10, t->b10, b43_actab_glim_b);
+		b43_phy_ac_rev18_gate_unlock(dev, inner);
+
+		for (core = 0; core < dev->phy.ac->num_cores; core++) {
+			u16 ta = (u16)(0x44 + core * 0x20);
+			u16 tb = (u16)(0x45 + core * 0x20);
+
+			b43_phy_ac_rev18_rxgain_init(dev, core);
+
+			b43_actab_read_log(dev, tb, 0x0000, 1);
+			b43_actab_read_log(dev, tb, 0x0020, 10);
+			b43_actab_read_log(dev, ta, 0x0060, 8);
+			b43_actab_read_log(dev, ta, 0x0070, 8);
+			b43_actab_read_log(dev, tb, 0x0060, 8);
+			b43_actab_read_log(dev, tb, 0x0070, 8);
+		}
+
+		/* wl writes back the value read, pmap #90 */
+		b43_phy_write(dev, 0x016c, r016c);
+		b43_phy_ac_rev18_gate_unlock(dev, saved);
+	}
+
+	B43_AC_BLOCK(dev, "rx_regprog");
+	b43_phy_ac_rev18_rx_regprog(dev);
 
 	/*
 	 * What the six writes mean is not known.
