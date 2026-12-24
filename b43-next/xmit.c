@@ -2545,6 +2545,12 @@ void b43_handle_txstatus(struct b43_wldev *dev,
 
 	if (dev->phy.nphy_ht && ++dev->macstat_txstatus >= 1024)
 		b43_macstat_update(dev, true);
+	/* The microcode clears the PHY's register: only the status has it. */
+	if (status->phy_stat)
+		b43warn(dev->wl, "PHY TX error 0x%04x, suppressed: reason %u, "
+			"cookie 0x%04x, seq 0x%04x\n",
+			status->phy_stat, status->supp_reason, status->cookie,
+			status->seq);
 	if (status->for_ampdu) {
 		/* A Block Ack was missed, as brcmsmac counts it. */
 		if (dev->phy.nphy_ht && !status->acked &&
@@ -2564,9 +2570,6 @@ void b43_handle_txstatus(struct b43_wldev *dev,
 	    status->supp_reason != B43_TXST_SUPP_FLUSH)
 		b43warn(dev->wl, "TX suppressed: reason %u, cookie 0x%04x, status %08x\n",
 			status->supp_reason, status->cookie, status->raw[0]);
-	if (status->phy_stat)
-		b43warn(dev->wl, "PHY TX error 0x%04x, cookie 0x%04x, seq 0x%04x\n",
-			status->phy_stat, status->cookie, status->seq);
 	if (dev->phy.nphy_ht) {
 		/* Every transmission without an ACK; the microcode counts
 		 * RTS frames (b43_macstat_update()). */
