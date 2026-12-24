@@ -7883,6 +7883,8 @@ struct nphy_papd_restore_state {
 	u16 afectl[2];
 	u16 afe_override[2];
 	u16 atten[2];
+	u16 pwrup[2];
+	u16 tr2g;
 	u16 bbmult;
 };
 
@@ -7892,19 +7894,19 @@ static void b43_nphy_papd_set_bbmult(struct b43_wldev *dev, u16 bbmult)
 	b43_ntab_write(dev, B43_NTAB16(15, 95), bbmult);
 }
 
-static void b43_nphy_papd_select_core(struct b43_wldev *dev, u8 core)
+/* The predistortion of a core's samples */
+static void b43_nphy_papd_comp(struct b43_wldev *dev, u8 core, bool on)
 {
-	static const u16 papd_en[] = { B43_NPHY_PAPD_EN0, B43_NPHY_PAPD_EN1 };
-	static const u16 shifts[] = {
-		B43_NPHY_PAPD_CAL_SHIFTS0, B43_NPHY_PAPD_CAL_SHIFTS1
-	};
-	int i;
+	b43_phy_maskset(dev, core ? B43_NPHY_PAPD_EN1 : B43_NPHY_PAPD_EN0,
+			~0x1, on);
+}
 
-	for (i = 0; i < 2; i++) {
-		b43_phy_maskset(dev, papd_en[i], ~0x1, i == core);
-		b43_phy_maskset(dev, shifts[i], ~0x2000,
-				i == core ? 0x2000 : 0);
-	}
+/* Which core the calibration measures */
+static void b43_nphy_papd_measure(struct b43_wldev *dev, u8 core, bool on)
+{
+	b43_phy_maskset(dev, core ? B43_NPHY_PAPD_CAL_SHIFTS1 :
+				    B43_NPHY_PAPD_CAL_SHIFTS0,
+			~0x2000, on ? 0x2000 : 0);
 }
 
 static void b43_nphy_papd_cal_setup(struct b43_wldev *dev,
@@ -7940,23 +7942,37 @@ static void b43_nphy_papd_cal_setup(struct b43_wldev *dev,
 	b43_nphy_rf_ctl_override_rev7(dev, 0x10, 0, BIT(core), false, 1);
 
 	for (i = 0; i < 2; i++) {
-		state->afectl[i] = b43_phy_read(dev, afectl[i]);
-		state->afe_override[i] = b43_phy_read(dev, afe_override[i]);
-		state->atten[i] = b43_radio_read(dev, atten[i]);
+		u8 c = i ? off_core : core;
+
+		state->afectl[c] = b43_phy_read(dev, afectl[c]);
+		state->afe_override[c] = b43_phy_read(dev, afe_override[c]);
 	}
+	state->tr2g = b43_radio_read(dev, R2057_TR2G_CONFIG1_CORE0_NU);
 	b43_phy_mask(dev, afectl[core], ~0x4);
 	b43_phy_set(dev, afe_override[core], 0x4);
 	b43_phy_set(dev, afectl[off_core], 0x4);
 	b43_phy_set(dev, afe_override[off_core], 0x4);
 
+	for (i = 0; i < 2; i++) {
+		u8 c = i ? off_core : core;
+
+		state->pwrup[c] = b43_radio_read(dev, pwrup[c]);
+		state->atten[c] = b43_radio_read(dev, atten[c]);
+	}
 	b43_radio_write(dev, pwrup[core], 0xC);
-	if (ghz5)
-		b43_radio_write(dev, atten[core], 0xF0);
+	b43_radio_write(dev, atten[core], ghz5 ? 0xF0 : 0xF2);
 	b43_radio_write(dev, pwrup[off_core], 0);
 	b43_radio_write(dev, atten[off_core], 0xFF);
+	if (!ghz5) {
+		b43_radio_mask(dev, R2057_TR2G_CONFIG1_CORE0_NU, ~0x1);
+		b43_radio_mask(dev, R2057_TR2G_CONFIG1_CORE1_NU, ~0x1);
+	}
 
 	b43_nphy_tx_tone(dev, 4000, 181, false, false, false);
-	b43_nphy_papd_select_core(dev, core);
+	b43_nphy_papd_comp(dev, core, true);
+	b43_nphy_papd_measure(dev, core, true);
+	b43_nphy_papd_comp(dev, off_core, false);
+	b43_nphy_papd_measure(dev, off_core, false);
 }
 
 static void b43_nphy_papd_cal_cleanup(struct b43_wldev *dev,
@@ -7968,10 +7984,13 @@ static void b43_nphy_papd_cal_cleanup(struct b43_wldev *dev,
 	b43_nphy_stop_playback(dev);
 
 	for (i = 0; i < 2; i++) {
-		b43_radio_write(dev, b43_nphy_papd_pwrup[ghz5][i], 0);
+		b43_radio_write(dev, b43_nphy_papd_pwrup[ghz5][i],
+				state->pwrup[i]);
 		b43_radio_write(dev, b43_nphy_papd_atten[ghz5][i],
 				state->atten[i]);
 	}
+	b43_radio_write(dev, R2057_TR2G_CONFIG1_CORE0_NU, state->tr2g);
+	b43_radio_write(dev, R2057_TR2G_CONFIG1_CORE1_NU, state->tr2g);
 
 	b43_nphy_rf_ctl_override_one_to_many(dev, N_RF_CTL_OVER_CMD_TX_PU, 0,
 					     3, true);
@@ -8021,20 +8040,17 @@ static void b43_nphy_papd_smooth(struct b43_wldev *dev, u8 core)
 	b43_ntab_write_bulk(dev, tab, ARRAY_SIZE(out), out);
 }
 
-/*
- * One calibration of a core, at @gain: the PAD's at 2.4 GHz, the PGA's at 5.
- * Returns whether its last epsilon saturated.
- */
-static bool b43_nphy_papd_cal_core(struct b43_wldev *dev, u8 core, u8 gain,
+/* One calibration of a core, at @gain: the PAD's at 2.4 GHz, the PGA's at 5 */
+static void b43_nphy_papd_cal_core(struct b43_wldev *dev, u8 core, u8 gain,
 				   bool gain_search)
 {
 	struct nphy_txgains gains = b43_nphy_get_tx_gains(dev);
 	bool ghz5 = b43_current_band(dev->wl) == NL80211_BAND_5GHZ;
 	u8 off_core = core ^ 1;
 	u16 bbmult = b43_is_40mhz(dev) ? 45 : 64;
+	u16 shifts = core ? B43_NPHY_PAPD_CAL_SHIFTS1 :
+			    B43_NPHY_PAPD_CAL_SHIFTS0;
 	u16 txgain, cmd;
-	s32 eps_i, eps_q;
-	u32 eps;
 
 	if (ghz5) {
 		gains.pga[core] = gain;
@@ -8049,19 +8065,23 @@ static bool b43_nphy_papd_cal_core(struct b43_wldev *dev, u8 core, u8 gain,
 					     txgain, BIT(core), false);
 
 	b43_nphy_papd_set_bbmult(dev, core ? bbmult : bbmult << 8);
-	b43_nphy_papd_select_core(dev, core);
+	b43_nphy_papd_comp(dev, core, true);
+	b43_nphy_papd_comp(dev, off_core, false);
+	b43_nphy_papd_measure(dev, core, true);
+	b43_nphy_papd_measure(dev, off_core, false);
 
 	b43_phy_write(dev, B43_NPHY_PAPD_CAL_SETTLE, 0x80);
 	b43_phy_write(dev, B43_NPHY_PAPD_CAL_CORRELATE, 0x100);
-	b43_phy_maskset(dev, core ? B43_NPHY_PAPD_CAL_SHIFTS1 :
-				    B43_NPHY_PAPD_CAL_SHIFTS0,
-			0xF000, 0x0BB3);
+	b43_phy_maskset(dev, shifts, ~0x000F, 0x0003);
 	/* Not in brcmsmac */
 	b43_phy_write(dev, 0x358, 0);
-	b43_phy_write(dev, 0x2E5, ghz5 && gain_search ? 0x10 : 0x20);
+	b43_phy_maskset(dev, shifts, ~0x00F0, 0x00B0);
+	b43_phy_maskset(dev, shifts, ~0x0F00, 0x0B00);
+	b43_phy_write(dev, 0x2E5, gain_search ? 0x10 : 0x20);
 	b43_phy_maskset(dev, B43_NPHY_PAPD_CAL_YREFEPSILON, ~0x003F, 25);
-	b43_phy_maskset(dev, B43_NPHY_PAPD_CAL_ADDRESS, ~0x3F3F,
-			(63 << 8) | (gain_search ? 55 : 25));
+	b43_phy_maskset(dev, B43_NPHY_PAPD_CAL_ADDRESS, ~0x003F,
+			gain_search ? 55 : 25);
+	b43_phy_maskset(dev, B43_NPHY_PAPD_CAL_ADDRESS, ~0x3F00, 63 << 8);
 
 	b43_nphy_rf_ctl_override_rev7(dev, 0x8, 1, BIT(core), false, 0);
 	b43_nphy_rf_ctl_override_rev7(dev, 0x8, 0, BIT(off_core), false, 0);
@@ -8074,15 +8094,19 @@ static bool b43_nphy_papd_cal_core(struct b43_wldev *dev, u8 core, u8 gain,
 	b43_nphy_rf_ctl_override_rev7(dev, 0x8, 0, 3, false, 0);
 
 	b43_ntab_write(dev, B43_NTAB32(31 + 2 * core, 25), 0);
-	eps = b43_ntab_read(dev, B43_NTAB32(31 + 2 * core, 63));
 	if (ghz5 && !gain_search)
 		b43_nphy_papd_smooth(dev, core);
 
 	b43_nphy_rf_ctl_override_one_to_many(dev, N_RF_CTL_OVER_CMD_TX_GAIN,
 					     txgain, BIT(core), true);
+}
 
-	eps_i = sign_extend32(eps, 12);
-	eps_q = sign_extend32(eps >> 13, 12);
+/* Whether the last epsilon of a core's calibration saturated */
+static bool b43_nphy_papd_saturated(struct b43_wldev *dev, u8 core)
+{
+	u32 eps = b43_ntab_read(dev, B43_NTAB32(31 + 2 * core, 63));
+	s32 eps_i = sign_extend32(eps, 12), eps_q = sign_extend32(eps >> 13, 12);
+
 	return eps_i == 4095 || eps_i == -4096 ||
 	       eps_q == 4095 || eps_q == -4096;
 }
@@ -8094,7 +8118,8 @@ static u8 b43_nphy_papd_find_gain(struct b43_wldev *dev, u8 core)
 	int i, step = 0;
 
 	for (i = 0; i < 20; i++) {
-		saturated = b43_nphy_papd_cal_core(dev, core, 15 - step, true);
+		b43_nphy_papd_cal_core(dev, core, 15 - step, true);
+		saturated = b43_nphy_papd_saturated(dev, core);
 		b43_cal_report(dev, N_CAL_PAPD_PAD, core, 15 - step, saturated);
 		if (i && saturated != prev) {
 			if (!saturated)
@@ -8177,10 +8202,10 @@ static void b43_nphy_papd_cal(struct b43_wldev *dev)
 				0x007F, nphy->papd_epsilon_offset[core] << 7);
 	}
 
-	b43_phy_set(dev, B43_NPHY_PAPD_EN0, 0x1);
-	b43_phy_set(dev, B43_NPHY_PAPD_EN1, 0x1);
-	b43_phy_mask(dev, B43_NPHY_PAPD_CAL_SHIFTS0, ~0x2000);
-	b43_phy_mask(dev, B43_NPHY_PAPD_CAL_SHIFTS1, ~0x2000);
+	for (core = 0; core < 2; core++)
+		b43_nphy_papd_comp(dev, core, true);
+	for (core = 0; core < 2; core++)
+		b43_nphy_papd_measure(dev, core, false);
 
 	b43_phy_write(dev, B43_NPHY_BBCFG, bbcfg);
 	b43_nphy_int_pa_set_tx_dig_filters(dev);
