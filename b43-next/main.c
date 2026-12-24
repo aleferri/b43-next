@@ -934,6 +934,8 @@ void b43_macfilter_set(struct b43_wldev *dev, u16 offset, const u8 *mac)
 		case B43_MACFILTER_BSSID:
 			index = B43_AMT_BSSID;
 			flags = B43_AMT_F_BSSID;
+			if (dev->fw.layout.amt_bssid_ta)
+				flags |= B43_AMT_F_TA;
 			break;
 		default:
 			B43_WARN_ON(1);
