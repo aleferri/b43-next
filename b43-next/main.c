@@ -6659,8 +6659,14 @@ static int b43_phy_versioning(struct b43_wldev *dev)
 #endif
 #ifdef CONFIG_B43_NEXT_PHY_AC
 	case B43_PHYTYPE_AC:
+		/*
+		 * Core rev 49 with PHY rev 18 is the BCM43602. The code for
+		 * the two was tested on that chip only, so another chip with
+		 * them stops here.
+		 */
 		if (core_rev == 49)
-			unsupported = phy_rev != 18;
+			unsupported = phy_rev != 18 ||
+				      dev->dev->chip_id != 0xaa52;
 		else
 			unsupported = phy_rev > 1;
 		break;
@@ -6763,7 +6769,8 @@ static int b43_phy_versioning(struct b43_wldev *dev)
 			unsupported = 1;
 		break;
 	case B43_PHYTYPE_AC:
-		if (radio_id != 0x2069)
+		if (radio_id != 0x2069 ||
+		    (core_rev == 49 && radio_rev != 7))
 			unsupported = 1;
 		break;
 	default:
@@ -8270,6 +8277,7 @@ static int b43_setup_bands(struct b43_wldev *dev,
 	struct ieee80211_hw *hw = dev->wl->hw;
 	struct b43_phy *phy = &dev->phy;
 	struct ieee80211_supported_band *band_2g = &b43_band_2GHz;
+	const bool bcm43602 = dev->dev->chip_id == 0xaa52;
 	bool limited_5g;
 
 	/* We don't support all 2 GHz channels on some devices */
@@ -8277,6 +8285,9 @@ static int b43_setup_bands(struct b43_wldev *dev,
 		band_2g = &b43_band_2ghz_no_ch14;
 	else if (phy->radio_ver == 0x2057 && phy->radio_rev == 14)
 		band_2g = &b43_band_2ghz_limited;
+	/* No BCM43602 capture holds channel 14, so its row is not validated */
+	else if (bcm43602)
+		band_2g = &b43_band_2ghz_no_ch14;
 	limited_5g = phy->radio_ver == 0x2057 &&
 		     phy->radio_rev == 9;
 
@@ -8292,8 +8303,17 @@ static int b43_setup_bands(struct b43_wldev *dev,
 		 * vht2g, and then without what needs 80 MHz or the sounding:
 		 * the short guard interval at 80 MHz and the beamformer.
 		 */
-		*band = b43_band_2GHz;
+		*band = *band_2g;
 		b43_ac_set_ht_vht_cap(dev, band);
+		/*
+		 * The BCM43602 offers 20 MHz only at 2.4 GHz. set_channel
+		 * refuses 40 MHz only after the bandwidth switch has started
+		 * the PHY init again, and that init fails. cfg80211 refuses
+		 * the request earlier when the band does not offer 40 MHz.
+		 */
+		if (bcm43602)
+			band->ht_cap.cap &= ~(IEEE80211_HT_CAP_SUP_WIDTH_20_40 |
+					      IEEE80211_HT_CAP_SGI_40);
 		if (modparam_vht2g)
 			band->vht_cap.cap &=
 				~(IEEE80211_VHT_CAP_SHORT_GI_80 |
@@ -8340,7 +8360,12 @@ static int b43_setup_bands(struct b43_wldev *dev,
 		wiphy_ext_feature_set(hw->wiphy, NL80211_EXT_FEATURE_AQL);
 		hw->max_tx_aggregation_subframes = IEEE80211_MAX_AMPDU_BUF_HT;
 		hw->max_rx_aggregation_subframes = IEEE80211_MAX_AMPDU_BUF_HT;
-		if (have_5ghz_phy) {
+		/*
+		 * The BCM43602 offers no 5 GHz band yet. set_channel refuses
+		 * 5 GHz there only after mac80211 has switched the band. The
+		 * init then fails, and the restart of the controller can fail.
+		 */
+		if (have_5ghz_phy && !bcm43602) {
 			struct ieee80211_supported_band *band =
 				&dev->wl->band_5ghz_ac;
 

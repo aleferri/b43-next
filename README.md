@@ -24,7 +24,7 @@ integrated WLAN.
 | HT | yes | HT at 20 and 40 MHz on both bands, A-MPDUs both ways, RX A-MSDUs |
 | LCN | yes | HT20, A-MPDUs both ways, RX A-MSDUs |
 | LCN40 | yes | 2.4 GHz, HT at 20 and 40 MHz (40 MHz TBT), A-MPDUs and A-MSDUs both ways |
-| AC | yes | VHT up to 80 MHz on both bands, A-MPDUs and A-MSDUs both ways; radar channels with `B43_NEXT_DFS=y` |
+| AC | yes | VHT up to 80 MHz on both bands, A-MPDUs and A-MSDUs both ways; radar channels with `B43_NEXT_DFS=y`; the BCM43602 as a station on 2.4 GHz only, HT20 without TX A-MPDUs |
 
 TBT: to be tested on hardware. The PHY and radio revisions each family
 takes are in [`docs/driver-status.md`](docs/driver-status.md).
