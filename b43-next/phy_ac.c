@@ -4688,7 +4688,7 @@ void b43_phy_ac_rx_evm_shaping_override(struct b43_wldev *dev)
  * [capture-ref: router-data/r7000/mmio-rxgains5g-subbands.zip; s5-b to
  *   s5-h, README.txt]
  */
-static const struct ssbn_sprom_rxgains *
+const struct ssbn_sprom_rxgains *
 b43_phy_ac_rxgains(struct b43_wldev *dev, unsigned int core)
 {
 	const struct ssbn_sprom *sprom = dev->dev->bus_sprom;
@@ -4895,7 +4895,7 @@ static const struct b43_phy_ac_agc_ee b43_phy_ac_agc_ee_2g[] = {
 	{ 3, 7, 1, 0x6 }, { 0, 15, 1, 0x6 }, { 4, 7, 1, 0x9 },
 };
 
-static u16 b43_phy_ac_agc_ee(struct b43_wldev *dev, unsigned int core)
+u16 b43_phy_ac_agc_ee(struct b43_wldev *dev, unsigned int core)
 {
 	const struct ssbn_sprom_rxgains *rx = &dev->dev->bus_sprom->rxgains_2g;
 	unsigned int i;
@@ -4915,6 +4915,24 @@ static u16 b43_phy_ac_agc_ee(struct b43_wldev *dev, unsigned int core)
 	       0x8;
 }
 
+/* The settings of b43_phy_ac_agc_settings() as register values. */
+void b43_phy_ac_agc_regs_get(struct b43_wldev *dev, unsigned int core,
+			     struct b43_phy_ac_agc_regs *r)
+{
+	struct b43_phy_ac_gain g[5];
+	const struct b43_phy_ac_agc_band *b = b43_phy_ac_agc_settings(dev, core, g);
+	unsigned int i;
+
+	for (i = 0; i < 5; i++) {
+		r->w[2 * i] = 0x0100 | g[i].lna2 << 4 | g[i].lna1 << 1;
+		r->w[2 * i + 1] = g[i].biq1 << 8 | g[i].biq0 << 4 |
+				  (i < 2 ? 0x4 : 0x8);
+	}
+	r->tbl = g[0].biq1 << 13 | g[0].biq0 << 10 | 2 << 6 |
+		 g[0].lna2 << 3 | g[0].lna1;
+	r->move = b->move;
+}
+
 /*
  * Per-core body of the post-noise-shaping block, at a 0x200 stride: peek
  * 0x06dc, write 0x06dc/0x06dd, write table 0x07 at 0xf9 + core, unlock the
@@ -4925,31 +4943,19 @@ static u16 b43_phy_ac_agc_ee(struct b43_wldev *dev, unsigned int core)
  * [capture-ref: router-data/d6220/hot-sweep.zip!segmenti/01-up-ch36-bw20.txt;
  *   6730-6771, 6783-6824, 6836-6877]
  */
-static void
-b43_phy_ac_post_noise_shaping_rx_regprog_core(struct b43_wldev *dev,
-					      unsigned int core)
+void b43_phy_ac_agc_regs_write(struct b43_wldev *dev, unsigned int core,
+			       const struct b43_phy_ac_agc_regs *r)
 {
 	B43_AC_FN();
-	struct b43_phy_ac_gain g[5];
-	const struct b43_phy_ac_agc_band *b = b43_phy_ac_agc_settings(dev, core, g);
 	u16 stride = (u16)(core * 0x200);
 	u16 tbl_off = (u16)(0x00f9 + core);
-	u16 tbl_val = g[0].biq1 << 13 | g[0].biq0 << 10 | 2 << 6 |
-		      g[0].lna2 << 3 | g[0].lna1;
-	u16 w[10];
-	unsigned int i;
-
-	for (i = 0; i < 5; i++) {
-		w[2 * i] = 0x0100 | g[i].lna2 << 4 | g[i].lna1 << 1;
-		w[2 * i + 1] = g[i].biq1 << 8 | g[i].biq0 << 4 |
-			       (i < 2 ? 0x4 : 0x8);
-	}
+	const u16 *w = r->w;
 
 	b43_phy_read_log(dev, 0x06dc + stride);
 	b43_phy_write(dev, 0x06dc + stride, w[0]);
 	b43_phy_write(dev, 0x06dd + stride, w[1]);
 
-	b43_actab_write_bulk_scoped(dev, B43_ACTAB_RFSEQ, tbl_off, 16, 1, &tbl_val);
+	b43_actab_write_bulk_scoped(dev, B43_ACTAB_RFSEQ, tbl_off, 16, 1, &r->tbl);
 
 	/* Five groups: clear bit 1 of 0x06e3, then two writes. */
 	b43_phy_maskset(dev, 0x06e3 + stride, (u16)~0x0002, 0x0000);
@@ -4976,15 +4982,25 @@ b43_phy_ac_post_noise_shaping_rx_regprog_core(struct b43_wldev *dev,
 	b43_phy_read_log(dev, 0x06dd + stride);
 	b43_phy_read_log(dev, 0x06dd + stride);
 
-	if (b->move && g[0].biq0) {
+	if (r->move && (w[1] & 0x00f0)) {
 		b43_phy_maskset(dev, 0x06dd + stride, (u16)~0x00f0,
-				(g[0].biq0 - 1) << 4);
+				(w[1] & 0x00f0) - 0x0010);
 		b43_phy_maskset(dev, 0x06dd + stride, (u16)~0x0f00,
-				(g[0].biq1 + 1) << 8);
+				(w[1] & 0x0f00) + 0x0100);
 	}
 
 	b43_phy_maskset(dev, 0x06ee + stride, (u16)~0x0003,
 			b43_phy_ac_agc_ee(dev, core) & 0x0003);
+}
+
+static void
+b43_phy_ac_post_noise_shaping_rx_regprog_core(struct b43_wldev *dev,
+					      unsigned int core)
+{
+	struct b43_phy_ac_agc_regs r;
+
+	b43_phy_ac_agc_regs_get(dev, core, &r);
+	b43_phy_ac_agc_regs_write(dev, core, &r);
 }
 
 /*
@@ -5043,7 +5059,7 @@ b43_phy_ac_post_noise_shaping_core_transition(struct b43_wldev *dev,
  * [capture-ref: router-data/d6220/hot-sweep.zip!segmenti/01-up-ch36-bw20.txt;
  *   6728-6888]
  */
-static void b43_phy_ac_post_noise_shaping_rx_regprog(struct b43_wldev *dev)
+void b43_phy_ac_post_noise_shaping_rx_regprog(struct b43_wldev *dev)
 {
 	B43_AC_FN();
 	unsigned int core;

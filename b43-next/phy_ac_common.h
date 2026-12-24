@@ -84,7 +84,22 @@ void b43_phy_ac_coeff_bank_cores(struct b43_wldev *dev);
 u16 b43_phy_ac_avvmid_cell(struct b43_wldev *dev, unsigned int core,
 			   bool band2g, unsigned int grp);
 void b43_phy_ac_rx_evm_shaping_override(struct b43_wldev *dev);
+const struct ssbn_sprom_rxgains *
+b43_phy_ac_rxgains(struct b43_wldev *dev, unsigned int core);
+u16 b43_phy_ac_agc_ee(struct b43_wldev *dev, unsigned int core);
 
+/* The RX gain settings of a core, as the registers take them. */
+struct b43_phy_ac_agc_regs {
+	u16 w[10];		/* 0x06dc to 0x06e5 */
+	u16 tbl;		/* the first setting (w[0], w[1]), in table 7 */
+	bool move;		/* the biq0-to-biq1 step on 0x06dd, if it has one */
+};
+
+void b43_phy_ac_agc_regs_get(struct b43_wldev *dev, unsigned int core,
+			     struct b43_phy_ac_agc_regs *r);
+void b43_phy_ac_agc_regs_write(struct b43_wldev *dev, unsigned int core,
+			       const struct b43_phy_ac_agc_regs *r);
+void b43_phy_ac_post_noise_shaping_rx_regprog(struct b43_wldev *dev);
 void b43_phy_ac_force_clock(struct b43_wldev *dev, bool force);
 void b43_phy_ac_adc_hold(struct b43_wldev *dev, bool hold);
 void b43_phy_ac_clip_det(struct b43_wldev *dev, bool enable);
