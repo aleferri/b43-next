@@ -56,6 +56,7 @@ void b43_radio_2069_channel_setup(struct b43_wldev *dev,
 void b43_radio_2069_rccal(struct b43_wldev *dev);
 void b43_radio_2069_afecal(struct b43_wldev *dev);
 void b43_radio_2069_pwron(struct b43_wldev *dev);
+void b43_phy_ac_wd_head_words(struct b43_wldev *dev, bool entry);
 void b43_phy_ac_shm_readback_block(struct b43_wldev *dev);
 void b43_phy_ac_basic_rate_map(struct b43_wldev *dev);
 void b43_phy_ac_chainmask_block(struct b43_wldev *dev,
@@ -127,9 +128,12 @@ void b43_phy_ac_crs_note_channel(struct b43_wldev *dev);
 unsigned int b43_phy_ac_crs_index(struct b43_wldev *dev,
 				  unsigned int core);
 void b43_phy_ac_crs_note_prog(struct b43_wldev *dev, unsigned int idx0);
+bool b43_phy_ac_crs_moved(struct b43_wldev *dev);
 void b43_phy_ac_prog_bank_0910(struct b43_wldev *dev);
 bool b43_phy_ac_may_calibrate_tx(struct b43_wldev *dev);
+void b43_phy_ac_bss_up(struct b43_wldev *dev);
 void b43_phy_ac_tempsense(struct b43_wldev *dev);
+bool b43_phy_ac_cal_reads_temp(struct b43_wldev *dev);
 void b43_phy_ac_probe_cores(struct b43_wldev *dev);
 void b43_phy_ac_mhf_bringup_clears(struct b43_wldev *dev);
 void b43_phy_ac_enable_afe(struct b43_wldev *dev,
@@ -141,10 +145,22 @@ void b43_phy_ac_pmu_req(struct b43_wldev *dev, bool on);
 bool b43_phy_ac_cold_preamble_due(struct b43_wldev *dev);
 void b43_phy_ac_attach_mac_preamble(struct b43_wldev *dev);
 void b43_phy_ac_cold_mac_preamble(struct b43_wldev *dev);
+void b43_phy_ac_probe_peek(struct b43_wldev *dev);
+void b43_phy_ac_wd_stats_clear(struct b43_wldev *dev);
+void b43_phy_ac_noise_sample_request(struct b43_wldev *dev);
+bool b43_phy_ac_wd_mode_next(struct b43_wldev *dev);
 void b43_phy_ac_wd_stats_poll_opt(struct b43_wldev *dev,
 				  bool head_sweep,
 				  unsigned int ctr32_passes);
+void b43_phy_ac_wd_stats_tail(struct b43_wldev *dev);
+void b43_phy_ac_wd_stats_poll(struct b43_wldev *dev);
+bool b43_phy_ac_wd_body(struct b43_wldev *dev, bool tempsense,
+			bool tail);
+unsigned int b43_phy_ac_temps_period(struct b43_wldev *dev);
+void b43_phy_ac_wd_region_dump(struct b43_wldev *dev);
+bool b43_phy_ac_calibrate(struct b43_wldev *dev);
 void b43_phy_ac_radar_thresh(struct b43_wldev *dev);
+void b43_phy_ac_post_bringup_tail(struct b43_wldev *dev);
 void b43_phy_ac_down(struct b43_wldev *dev);
 u16 b43_phy_ac_seccrs_mask(u16 chanspec);
 int b43_phy_ac_op_allocate(struct b43_wldev *dev);
@@ -158,5 +174,11 @@ void b43_phy_ac_rev18_op_software_rfkill(struct b43_wldev *dev, bool blocked);
 void b43_phy_ac_rev18_op_switch_analog(struct b43_wldev *dev, bool on);
 int b43_phy_ac_rev18_op_switch_channel(struct b43_wldev *dev, unsigned int new_channel);
 void b43_phy_ac_rev18_op_adjust_txpower(struct b43_wldev *dev);
+void b43_phy_ac_rev18_op_pwork_1sec(struct b43_wldev *dev);
+void b43_phy_ac_rev18_op_pwork_60sec(struct b43_wldev *dev);
+void b43_phy_ac_rev18_op_channel_calibrate(struct b43_wldev *dev,
+					   bool cac_done);
+void b43_phy_ac_rev18_watchdog(struct b43_wldev *dev);
+void b43_phy_ac_rev18_noise_sample_done(struct b43_wldev *dev);
 
 #endif /* B43_PHY_AC_COMMON_H_ */

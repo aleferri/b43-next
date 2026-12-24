@@ -378,10 +378,7 @@ static void b43_phy_ac_rxgain_perchan_tail(struct b43_wldev *dev);
 static void b43_phy_ac_iq_acc_peek(struct b43_wldev *dev, unsigned int core,
 				   bool measurement);
 static void b43_phy_ac_loopback_gain_search(struct b43_wldev *dev);
-static void b43_phy_ac_wd_stats_clear(struct b43_wldev *dev);
-static void b43_phy_ac_noise_sample_request(struct b43_wldev *dev);
 static void b43_phy_ac_tx_gain_bbmult_load(struct b43_wldev *dev);
-static bool b43_phy_ac_calibrate(struct b43_wldev *dev);
 static void b43_phy_ac_loopback_radio_restore(struct b43_wldev *dev);
 
 /*
@@ -973,10 +970,7 @@ void b43_radio_2069_pwron(struct b43_wldev *dev)
 		}							\
 	} while (0)
 
-static void b43_phy_ac_post_bringup_tail(struct b43_wldev *dev);
 static void b43_phy_ac_crs_block_e(struct b43_wldev *dev);
-static void b43_phy_ac_wd_stats_tail(struct b43_wldev *dev);
-static bool b43_phy_ac_cal_reads_temp(struct b43_wldev *dev);
 static void b43_phy_ac_temp_update(struct b43_wldev *dev);
 static void b43_phy_ac_temp_cal_mark(struct b43_phy_ac *ac);
 static void b43_phy_ac_run_samples(struct b43_wldev *dev, u16 nsamp,
@@ -992,7 +986,7 @@ static void b43_phy_ac_run_samples(struct b43_wldev *dev, u16 nsamp,
  * followed by the peek, the second 4639 times and never followed by it, so
  * the order marks the path and is not capture noise.
  */
-static void b43_phy_ac_wd_head_words(struct b43_wldev *dev, bool entry)
+void b43_phy_ac_wd_head_words(struct b43_wldev *dev, bool entry)
 {
 	static const u16 head_entry[4] = { 0x010e, 0x010c, 0x0158, 0x015e };
 	static const u16 head_steady[4] = { 0x010e, 0x0158, 0x010c, 0x015e };
@@ -5590,7 +5584,7 @@ void b43_phy_ac_crs_note_prog(struct b43_wldev *dev, unsigned int idx0)
  */
 #define B43_PHY_AC_CRS_HYST	3
 
-static bool b43_phy_ac_crs_moved(struct b43_wldev *dev)
+bool b43_phy_ac_crs_moved(struct b43_wldev *dev)
 {
 	struct b43_phy_ac *ac = dev->phy.ac;
 	unsigned int core;
@@ -6042,7 +6036,7 @@ void b43_phy_ac_pwr_report(struct b43_wldev *dev)
  * Nothing to do on a channel without the radar duty, where the switch
  * already calibrated.
  */
-static void b43_phy_ac_bss_up(struct b43_wldev *dev)
+void b43_phy_ac_bss_up(struct b43_wldev *dev)
 {
 	struct b43_phy_ac *ac = dev->phy.ac;
 
@@ -6423,7 +6417,7 @@ static bool b43_phy_ac_temp_recal_due(struct b43_wldev *dev)
  * default or set by its userspace is unverified. Only zero against non-zero
  * matters here.
  */
-static bool b43_phy_ac_cal_reads_temp(struct b43_wldev *dev)
+bool b43_phy_ac_cal_reads_temp(struct b43_wldev *dev)
 {
 	return dev->dev->bus_sprom->phycal_tempdelta != 0;
 }
@@ -9278,7 +9272,7 @@ static const u16 b43_phy_ac_probe_tail_regs[4] = {
  * then the four shared ones. Core 2 reads its four in a different order
  * (agcombo and tg789vac alike); the d6220 does not wire it.
  */
-static void b43_phy_ac_probe_peek(struct b43_wldev *dev)
+void b43_phy_ac_probe_peek(struct b43_wldev *dev)
 {
 	unsigned int c, k;
 
@@ -9328,7 +9322,7 @@ static void b43_phy_ac_wd_shm_peek32(struct b43_wldev *dev, u16 lo_off)
  * Two callers in different phases: the watchdog tick, after the TSSI peek,
  * and cal_idle_tssi_suspended(), after the RX suspend.
  */
-static void b43_phy_ac_wd_stats_clear(struct b43_wldev *dev)
+void b43_phy_ac_wd_stats_clear(struct b43_wldev *dev)
 {
 	u16 off;
 
@@ -9341,7 +9335,7 @@ static void b43_phy_ac_wd_stats_clear(struct b43_wldev *dev)
  * B43_IRQ_NOISESAMPLE_OK and the core calls b43_phy_ac_noise_sample_done().
  * The vendor writes the command bit alone, without reading MACCMD.
  */
-static void b43_phy_ac_noise_sample_request(struct b43_wldev *dev)
+void b43_phy_ac_noise_sample_request(struct b43_wldev *dev)
 {
 	b43_write32(dev, B43_MMIO_MACCMD, B43_MACCMD_BGNOISE);
 	dev->phy.ac->noise_pending = true;
@@ -9369,7 +9363,7 @@ static bool b43_phy_ac_wd_peek(struct b43_wldev *dev, bool arm_tone)
 }
 
 /* The mode change that closes the turn, separate for the same reason. */
-static bool b43_phy_ac_wd_mode_next(struct b43_wldev *dev)
+bool b43_phy_ac_wd_mode_next(struct b43_wldev *dev)
 {
 	if (!b43_mac_try_suspend(dev))
 		return false;
@@ -9488,7 +9482,7 @@ void b43_phy_ac_wd_stats_poll_opt(struct b43_wldev *dev,
 }
 
 /* Closing re-read of the window zeroed at the head, plus 0x008c. */
-static void b43_phy_ac_wd_stats_tail(struct b43_wldev *dev)
+void b43_phy_ac_wd_stats_tail(struct b43_wldev *dev)
 {
 	u32 pwr[B43_PHY_AC_MAX_CORES] = { 0 };
 	u16 noise[B43_PHY_AC_MAX_CORES] = { 0 };
@@ -9516,7 +9510,7 @@ static void b43_phy_ac_wd_stats_tail(struct b43_wldev *dev)
 	b43_noise_pwr_report(dev, pwr, dev->phy.ac->num_cores);
 }
 
-static void b43_phy_ac_wd_stats_poll(struct b43_wldev *dev)
+void b43_phy_ac_wd_stats_poll(struct b43_wldev *dev)
 {
 	b43_phy_ac_wd_stats_poll_opt(dev, true, 2);
 }
@@ -9611,8 +9605,8 @@ static bool b43_phy_ac_temp_throttle(struct b43_wldev *dev)
  * The second half of a watchdog turn: statistics poll, optional
  * tempsense (@tempsense, MAC suspended), latch of the SHM window (@tail).
  */
-static bool b43_phy_ac_wd_body(struct b43_wldev *dev, bool tempsense,
-			       bool tail)
+bool b43_phy_ac_wd_body(struct b43_wldev *dev, bool tempsense,
+			bool tail)
 {
 	b43_phy_ac_wd_stats_poll(dev);
 
@@ -9638,7 +9632,7 @@ static bool b43_phy_ac_wd_body(struct b43_wldev *dev, bool tempsense,
  * is no programmed value either). The d6220, the agcombo and the DSL-3580L
  * leave it unprogrammed and measure every 10 s; the tg789vac programs 5.
  */
-static unsigned int b43_phy_ac_temps_period(struct b43_wldev *dev)
+unsigned int b43_phy_ac_temps_period(struct b43_wldev *dev)
 {
 	u8 p = dev->dev->bus_sprom->temps_period;
 
@@ -9656,7 +9650,7 @@ static unsigned int b43_phy_ac_temps_period(struct b43_wldev *dev)
  * known: the segments that reach thirty turns are exactly the radar ones.
  * Every channel is the simpler assumption.
  */
-static void b43_phy_ac_wd_region_dump(struct b43_wldev *dev)
+void b43_phy_ac_wd_region_dump(struct b43_wldev *dev)
 {
 	u16 off;
 
@@ -9983,7 +9977,7 @@ static u16 b43_phy_ac_rxiqcal(struct b43_wldev *dev)
  * The LOFT LUTs are filled from the first TX calibration's LO result and
  * put back to their base after the second.
  */
-static bool b43_phy_ac_calibrate(struct b43_wldev *dev)
+bool b43_phy_ac_calibrate(struct b43_wldev *dev)
 {
 	B43_AC_FN();
 
@@ -10334,7 +10328,7 @@ void b43_phy_ac_noise_sample_done(struct b43_wldev *dev)
  * cold05 the stock driver goes straight from op_channel_calibrate()'s
  * mac_enable to the host-flag clear.
  */
-static void b43_phy_ac_post_bringup_tail(struct b43_wldev *dev)
+void b43_phy_ac_post_bringup_tail(struct b43_wldev *dev)
 {
 	B43_AC_FN();
 
@@ -11137,6 +11131,10 @@ const struct b43_phy_operations b43_phyops_ac_rev18 = {
 	.get_default_chan	= b43_phy_ac_op_get_default_chan,
 	.recalc_txpower		= b43_phy_ac_op_recalc_txpower,
 	.adjust_txpower		= b43_phy_ac_rev18_op_adjust_txpower,
+	.pwork_1sec		= b43_phy_ac_rev18_op_pwork_1sec,
+	.pwork_60sec		= b43_phy_ac_rev18_op_pwork_60sec,
+	.channel_calibrate	= b43_phy_ac_rev18_op_channel_calibrate,
+	.noise_sample_done	= b43_phy_ac_rev18_noise_sample_done,
 	.beacon_rate_set	= b43_phy_ac_op_beacon_rate_set,
 	B43_CAL_OPS(b43_phy_ac_cal_entries)
 };
