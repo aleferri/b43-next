@@ -2715,6 +2715,24 @@ static void b43_psm_state_print(struct b43_wldev *dev)
 	       b43_read32(dev, B43_MMIO_GEN_IRQ_REASON));
 }
 
+static void b43_ucode40_counters(struct b43_wldev *dev)
+{
+	u16 v[10];
+	unsigned int i;
+
+	if (dev->dev->core_rev != 40 || dev->fw.rev != 784)
+		return;
+	for (i = 0; i < ARRAY_SIZE(v); i++)
+		v[i] = b43_shm_read16(dev, B43_SHM_SHARED,
+				      B43_SHM_SH_TXFUNFL + 2 * i);
+	b43err(dev->wl, "ucode40: epoch cuts %u, underflows FIFO %u %u %u %u %u %u, template %u, PHY errors %u, TSF offset 0x%04x, beacon lengths %u %u\n",
+	       b43_shm_read16(dev, B43_SHM_SHARED, 0x16BE),
+	       v[0], v[1], v[2], v[3], v[4], v[5], v[8], v[9],
+	       b43_shm_read16(dev, B43_SHM_SHARED, B43_SHM_SH_BTSFOFF),
+	       b43_shm_read16(dev, B43_SHM_SHARED, B43_SHM_SH_BTL0),
+	       b43_shm_read16(dev, B43_SHM_SHARED, B43_SHM_SH_BTL1));
+}
+
 static void b43_ac_report_phy_txerr(struct b43_wldev *dev)
 {
 	u16 base = dev->fw.layout.shm ? dev->fw.layout.shm->txerr : 0;
@@ -2744,6 +2762,7 @@ static void b43_ac_report_phy_txerr(struct b43_wldev *dev)
 		b43_shm_read16(dev, B43_SHM_SHARED, base + B43_TXERR_FRAME),
 		ctl[0], ctl[1], ctl[2], plcp[0], plcp[1], plcp[2], plcp[3],
 		plcp[4], plcp[5], plcp[6]);
+	b43_ucode40_counters(dev);
 	if (__ratelimit(&dev->txerr_dump_rs))
 		b43_ac_dump_tx_state(dev, "TX fault");
 	b43_shm_write16(dev, B43_SHM_SHARED, base, 0);
@@ -9013,6 +9032,7 @@ void b43_controller_restart(struct b43_wldev *dev, const char *reason)
 		return;
 	}
 	b43err_restart(dev->wl, "Controller RESET (%s) ...\n", reason);
+	b43_ucode40_counters(dev);
 	ieee80211_queue_work(dev->wl->hw, &dev->restart_work);
 }
 
