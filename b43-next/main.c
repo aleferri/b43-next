@@ -2756,6 +2756,26 @@ static void b43_ac_report_phy_txerr(struct b43_wldev *dev)
 	b43_shm_write16(dev, B43_SHM_SHARED, base, 0);
 }
 
+/* The PHY control words and the PLCP of the frame being sent */
+static const u16 b43_txerr_regs[] = {
+	B43_MMIO_TXE0_PHYCTL, B43_MMIO_TXE0_PHYCTL1,
+	B43_MMIO_TXE0_MMPLCP0, B43_MMIO_TXE0_MMPLCP1,
+};
+
+/*
+ * The PHY's TX error register and the frame, which the hard IRQ handler took:
+ * only the AC's microcode saves them.
+ */
+static void b43_report_phy_txerr(struct b43_wldev *dev)
+{
+	const u16 *f = dev->txerr_frame;
+
+	b43err(dev->wl, "PHY transmission error 0x%04x, phyctl %04x %04x, plcp %04x %04x\n",
+	       dev->phy.type == B43_PHYTYPE_N ?
+			b43_phy_read(dev, B43_NPHY_TXERR) : 0,
+	       f[0], f[1], f[2], f[3]);
+}
+
 static void b43_do_interrupt_thread(struct b43_wldev *dev)
 {
 	u32 reason;
@@ -2795,7 +2815,7 @@ static void b43_do_interrupt_thread(struct b43_wldev *dev)
 		b43_ac_report_phy_txerr(dev);
 	if (unlikely(reason & B43_IRQ_PHY_TXERR) &&
 	    dev->phy.type != B43_PHYTYPE_AC) {
-		b43err(dev->wl, "PHY transmission error\n");
+		b43_report_phy_txerr(dev);
 		rmb();
 		if (unlikely(atomic_dec_and_test(&dev->phy.txerr_cnt))) {
 			atomic_set(&dev->phy.txerr_cnt,
@@ -3007,6 +3027,11 @@ static irqreturn_t b43_do_interrupt(struct b43_wldev *dev)
 	dma_reason[5] = b43_read32(dev, B43_MMIO_DMA5_REASON)
 	    & 0x0000DC00;
 */
+
+	if (unlikely(reason & B43_IRQ_PHY_TXERR) &&
+	    dev->phy.type != B43_PHYTYPE_AC)
+		for (i = 0; i < ARRAY_SIZE(b43_txerr_regs); i++)
+			dev->txerr_frame[i] = b43_read16(dev, b43_txerr_regs[i]);
 
 	/* ACK the interrupt. */
 	b43_write32(dev, B43_MMIO_GEN_IRQ_REASON, reason);

@@ -1104,6 +1104,8 @@ struct b43_wldev {
 	/* Reason code of the last interrupt. */
 	u32 irq_reason;
 	u32 dma_reason[6];
+	/* The transmit engine at the last PHY TX error: b43_txerr_regs[] */
+	u16 txerr_frame[4];
 	/* The currently active generic-interrupt mask. */
 	u32 irq_mask;
 
