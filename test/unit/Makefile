@@ -132,6 +132,7 @@ TRACES      ?= $(abspath ../../../b43-next-traces)
 TRACE_TOOLS ?= $(abspath ../../../b43-next-trace-tools)
 export TRACES TRACE_TOOLS
 R7000    := $(TRACES)/bcm4360-rev3/r7000/traces
+BCM43602 := $(TRACES)/bcm43602-rev1/macbook-pro-2015/traces/vfio-sta-2g6-20
 HOLD     := --min-block 8 --gap-tol 2 --baseline baseline.tsv
 
 # make fills in only the first % of a prerequisite, hence the $$*.
@@ -178,7 +179,13 @@ COND  = --cold
 gate-ac-rev1: rev1-cold-2g20 rev1-hot-2g20 rev1-cold-5g20 rev1-cold-5g40 \
 	      rev1-cold-5g80 rev1-hot-5g20
 
+gate-ac-rev18: $(BIN)
+	../integration/bcm43602_sta.py --baseline baseline.tsv \
+		$(BCM43602)/vfio-sta-redacted-ops.txt.gz
+	../integration/bcm43602_sta.py --baseline baseline.tsv \
+		$(BCM43602)/vfio-boot-redacted-ops.txt.gz
+
 clean:
 	rm -rf build $(BIN) trace.*.out
 
-.PHONY: all check clean trace gate-ac-rev1
+.PHONY: all check clean trace gate-ac-rev1 gate-ac-rev18

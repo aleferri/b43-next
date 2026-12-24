@@ -81,6 +81,8 @@ jobs:
         include:
           - family: ac-rev1
             traces: bcm4360-rev3/r7000/traces
+          - family: ac-rev18
+            traces: bcm43602-rev1/macbook-pro-2015/traces/vfio-sta-2g6-20
     name: ${{ matrix.family }}
     steps:
       - uses: actions/checkout@v7

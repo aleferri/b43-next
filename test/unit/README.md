@@ -196,7 +196,7 @@ MAC races or scheduling.
 ## The score baseline
 
 ```
-make gate-ac-rev1
+make gate-ac-rev1 gate-ac-rev18
 ```
 
 scores the port against the captures of one PHY family and exits non-zero when

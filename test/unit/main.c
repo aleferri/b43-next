@@ -26,6 +26,8 @@
 #include "b43.h"
 #include "phy_common.h"
 #include "phy_ac.h"
+#include "phy_ac_common.h"
+#include "tables_phy_ac.h"
 #include "radio_2069.h"
 #include "calstat.h"
 #include "rxiqcal_phy_ac.h"
@@ -72,6 +74,16 @@ static struct bcmn_bus         g_bcma_bus;
 static struct bcmn_device      g_bcma_dev;
 static struct b43_bus_dev      g_bus_dev;
 static struct b43_wldev        g_wldev;
+/* The ops of the board's PHY revision, as b43_phy_allocate() selects them */
+static const struct b43_phy_operations *g_ops = &b43_phyops_ac;
+
+static void run_watchdog(struct b43_wldev *dev)
+{
+	if (g_ops == &b43_phyops_ac_rev18)
+		b43_phy_ac_rev18_watchdog(dev);
+	else
+		b43_phy_ac_watchdog(dev);
+}
 
 /* The header geometries are in xmit.c, outside the link. */
 const struct b43_fw_hdr b43_hdr_351, b43_hdr_410, b43_hdr_598,
@@ -374,6 +386,9 @@ static void mount_board(const struct board_profile *p)
 	g_hw.wiphy = NULL;
 	g_wl.hw = &g_hw;
 
+	g_ops = p->phy_rev == 18 ? &b43_phyops_ac_rev18 : &b43_phyops_ac;
+	/* As b43_phy_ac_rev18_op_prepare_structs() */
+	g_ac.txgain_2g = p->phy_rev == 18 ? b43_actab_txgain_2g_rev18 : NULL;
 	memset(&g_wldev, 0, sizeof(g_wldev));
 	g_wldev.dev = &g_bus_dev;
 	g_wldev.wl  = &g_wl;
@@ -382,9 +397,9 @@ static void mount_board(const struct board_profile *p)
 
 		if (e && *e && atoi(e)) {
 			b43_calstat_setup(&g_calstat, &g_wldev,
-					  b43_phyops_ac.cal_entries,
-					  b43_phyops_ac.nr_cal_entries,
-					  calloc(b43_phyops_ac.nr_cal_entries,
+					  g_ops->cal_entries,
+					  g_ops->nr_cal_entries,
+					  calloc(g_ops->nr_cal_entries,
 						 sizeof(struct b43_cal_ring)));
 			b43_calstat_start(&g_calstat, calloc(1, g_calstat.size));
 			g_wldev.calstat = &g_calstat;
@@ -636,7 +651,7 @@ static void run_op_init(void)
 			b43_test_plan_radio_reads(0x0033 + co, r33,
 						  ARRAY_SIZE(r33));
 	}
-	int r = b43_phyops_ac.init(&g_wldev);
+	int r = g_ops->init(&g_wldev);
 	fprintf(stderr, "test: op_init returned %d\n", r);
 }
 
@@ -741,7 +756,7 @@ static void run_rfkill(void)
 		}
 	}
 
-	b43_phyops_ac.software_rfkill(&g_wldev, false);
+	g_ops->software_rfkill(&g_wldev, false);
 	fprintf(stderr, "test: software_rfkill(false) done\n");
 }
 
@@ -833,7 +848,7 @@ static void run_timeline(void)
 				!strcmp(nkind, "TPL");
 			if (!g_wd_reload)
 				fseek(f, at, SEEK_SET);
-			b43_phyops_ac.pwork_1sec(&g_wldev);
+			g_ops->pwork_1sec(&g_wldev);
 			if (g_wd_reload) {
 				g_wd_reload = false;
 				emit_core_beacon_reload(g_beacon_reloads++);
@@ -847,10 +862,10 @@ static void run_timeline(void)
 				g_wldev.cac_pending = false;
 				emit_core_cac_gate(true);
 				b43_mac_suspend(&g_wldev);
-				b43_phyops_ac.channel_calibrate(&g_wldev, true);
+				g_ops->channel_calibrate(&g_wldev, true);
 			}
 		} else if (!strcmp(kind, "NOISE"))
-			b43_phy_ac_noise_sample_done(&g_wldev);
+			g_ops->noise_sample_done(&g_wldev);
 		else {
 			fprintf(stderr, "test: unknown timeline event %s\n", kind);
 			exit(1);
@@ -1490,7 +1505,7 @@ static void run_switch_channel(void)
 			(int)(sizeof(poll_0x0380) / sizeof(u16)));
 	}
 
-	int r = b43_phyops_ac.switch_channel(&g_wldev, 36);
+	int r = g_ops->switch_channel(&g_wldev, 36);
 
 		/*
 		 * b43_op_config()'s order: switch_channel, the core's BSS
@@ -1500,15 +1515,15 @@ static void run_switch_channel(void)
 		 * gain control sweep and the calibrations: where the vendor emits it.
 		 */
 	emit_core_bss_config();
-	if (b43_phyops_ac.recalc_txpower(&g_wldev, true) ==
+	if (g_ops->recalc_txpower(&g_wldev, true) ==
 	    B43_TXPWR_RES_NEED_ADJUST) {
 		emit_core_bss_mode();
-		b43_phyops_ac.adjust_txpower(&g_wldev);
+		g_ops->adjust_txpower(&g_wldev);
 	}
 	emit_core_conf_tx_passes();
 
 	if (r == 0)
-		b43_phyops_ac.channel_calibrate(&g_wldev, false);
+		g_ops->channel_calibrate(&g_wldev, false);
 	else
 		b43_mac_enable(&g_wldev);
 
@@ -1525,7 +1540,7 @@ static void run_switch_channel(void)
 		run_timeline();
 		emit_core_stop();
 		b43_mac_suspend(&g_wldev);
-		b43_phyops_ac.software_rfkill(&g_wldev, true);
+		g_ops->software_rfkill(&g_wldev, true);
 		b43_mac_enable(&g_wldev);
 	}
 
@@ -2070,14 +2085,14 @@ static void run_full(void)
 		 * preamble would land on the first entry instead of the fourth.
 		 */
 		g_wldev.phy.chandef = NULL;
-		b43_phyops_ac.switch_analog(&g_wldev, true);
-		b43_phyops_ac.switch_analog(&g_wldev, false);
-		b43_phyops_ac.switch_analog(&g_wldev, true);
+		g_ops->switch_analog(&g_wldev, true);
+		g_ops->switch_analog(&g_wldev, false);
+		g_ops->switch_analog(&g_wldev, true);
 		g_wldev.phy.chandef = saved;
 	}
 
 	/* The entry of b43_phy_init(), the one that carries the preamble. */
-	b43_phyops_ac.switch_analog(&g_wldev, true);
+	g_ops->switch_analog(&g_wldev, true);
 	/*
 	 * The order is the trace's, and it matters more than the values: a
 	 * single inversion drops the op from the comparison. On cold01: AMT
@@ -2371,7 +2386,7 @@ int main(int argc, char **argv)
 			g_ac.temp_cal_valid = true;
 			g_wldev.dev->bus_sprom->phycal_tempdelta = 1;
 			b43_test_fail_suspend_at = site;
-			b43_phy_ac_watchdog(&g_wldev);
+			run_watchdog(&g_wldev);
 			if (b43_test_fail_suspend_at || g_wldev.mac_suspended ||
 			    g_ac.wd_turns != 9 || g_ac.wd_switch_turns != 9 ||
 			    g_ac.temp_cal != -100 || b43_test_restarts != (site == 4)) {
@@ -2420,7 +2435,7 @@ int main(int argc, char **argv)
 		 */
 		seed_crs_rings(1);
 		seed_crs_chain(1, 3);
-		b43_phy_ac_watchdog(&g_wldev);
+		run_watchdog(&g_wldev);
 		/*
 		 * The window's latch is not the tail of the round: it comes with
 		 * the noise sample, 2 ms later and on another CPU, and in the cold
@@ -2428,7 +2443,7 @@ int main(int argc, char **argv)
 		 * timeline and the flow delivers it, or the extract's last eight ops
 		 * have nobody to emit them.
 		 */
-		b43_phy_ac_noise_sample_done(&g_wldev);
+		g_ops->noise_sample_done(&g_wldev);
 	} else if (!strcmp(flow, "crsmin")) {
 		/*
 		 * Self-test of the crsmin chain (uses no oracle). It runs
@@ -2473,7 +2488,7 @@ int main(int argc, char **argv)
 			if (k > 0)
 				b43_test_mirror_phy_set(0x0324, 0x00ff);
 
-			b43_phyops_ac.pwork_60sec(&g_wldev);
+			g_ops->pwork_60sec(&g_wldev);
 			got = b43_test_mirror_phy_get(0x0324) & 0xff;
 			fprintf(stderr,
 				"crsmin: cycle %u  CRS low byte=0x%02x expected=0x%02x  %s%s\n",
