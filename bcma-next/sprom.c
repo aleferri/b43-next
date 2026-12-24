@@ -733,6 +733,9 @@ static void bcmn_sprom_extract_r12(struct bcmn_bus *bus, const u16 *sprom)
 			p->maxp5ga[2 * j + 1] = v >> 8;
 		}
 
+		for (j = 0; j < ARRAY_SIZE(p->pa2ga_r12); j++)
+			p->pa2ga_r12[j] =
+				sprom[SPOFF(base + SSBN_SPROM12_PWR_PA2GA) + j];
 		for (j = 0; j < ARRAY_SIZE(p->pa5ga_r12); j++)
 			p->pa5ga_r12[j] =
 				sprom[SPOFF(base + SSBN_SPROM12_PWR_PA5GA) + j];
@@ -831,6 +834,8 @@ static void bcmn_sprom_extract_r12(struct bcmn_bus *bus, const u16 *sprom)
 	     SSBN_SPROM8_TEMPDELTA_PERIOD);
 	SPEX(temps_hysteresis, SSBN_SPROM11_TEMPDELTA,
 	     SSBN_SPROM8_TEMPDELTA_HYSTERESIS);
+
+	SPEX(pdoffsetcck, SSBN_SPROM12_PDOFFSETCCK, 0xFFFF);
 
 	/* Words 81-83 store agbg0..2 then aga0..2, high byte first. */
 	v = sprom[SPOFF(SSBN_SPROM12_AGBG10)];

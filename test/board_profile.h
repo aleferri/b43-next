@@ -65,6 +65,8 @@ struct board_profile {
 	u16 pdoffset80ma[3];
 	u8 pdoffset2g40ma[3];
 	u8 pdoffset2g40mvalid;
+	/* The raw word of SROM rev 12, for table 0x21 on 2.4 GHz. */
+	u16 pdoffsetcck;
 	/* rpcal2g and rpcal5gb0..3: SROM words 182, 183, 190, 191, 198. */
 	u16 rpcal[5];
 	/* mcsbw{20,40}5g{l,m,h}po, NVRAM. Index 0 = 5gl, 1 = 5gm, 2 = 5gh. */
@@ -82,6 +84,8 @@ struct board_profile {
 	/* The 2.4 GHz fields, per core: pa2ga (a1, b0, b1) and rxgains 2g. Only
 	 * the archer profile carries them; the routers are zero there. */
 	u16 pa2ga[3][3];
+	/* The four pa2ga words of SROM rev 12, bcm43602 only. */
+	u16 pa2ga_r12[3][4];
 	/* 2.4 GHz power: maxp2ga per core, mcsbw{20,40}2gpo, cckbw202gpo. */
 	u8 maxp2ga[3];
 	u32 mcsbw2g_po[2];
@@ -679,11 +683,11 @@ static const struct board_profile PROFILE_HP2230 = {
  * rev 49, PHY rev 18 and radio 2069 rev 7.
  *
  * The SROM is rev 12. The SROM values below are the words of srom.txt of the
- * same directory, at the offsets that bcmn_sprom_extract_r12() reads. srom.txt
- * holds words 0-255 (bytes 0x000-0x1ff). The per-chain power blocks of rev 12
+ * same directory, at the offsets that the extractor of bcma-next/sprom.c reads.
+ * srom.txt holds words 0-255 (bytes 0x000-0x1ff). The per-chain power blocks of rev 12
  * start at word 256, so pa5ga, maxp5ga and the 5 GHz rxgains stay at zero.
- * maxp2ga comes from words 256, 328 and 400. macOS reads those too, and
- * vfio-boot of vfio-sta-2g6-20 has them as CC.RD, with word n at
+ * maxp2ga, pa2ga and pdoffsetcck come from words 256-472. macOS reads those
+ * too, and vfio-boot of vfio-sta-2g6-20 has them as CC.RD, with word n at
  * off=0x0800 + 2 * n. The MAC words of srom.txt are masked, so macaddr stays at
  * zero too. The 2.4 GHz rxgains are not from the SROM, see there.
  */
@@ -729,8 +733,18 @@ static const struct board_profile PROFILE_BCM43602 = {
 	/* mcsbw202gpo, mcsbw402gpo, cckbw202gpo=0 (srom.txt) */
 	.mcsbw2g_po = { 0x76544000, 0x76544000 },
 	.cckbw202gpo = 0,
-	/* Low byte of CC.RD off=0x0a00, 0x0a90 and 0x0b20 in vfio-boot */
+	/* SROM word 472, CC.RD off=0x0bb0 in vfio-boot */
+	.pdoffsetcck = 0x1d07,
+	/*
+	 * SROM words 256-260, 328-332 and 400-404: CC.RD off=0x0a00-0x0a08,
+	 * 0x0a90-0x0a98 and 0x0b20-0x0b28 in vfio-boot
+	 */
 	.maxp2ga = { 80, 80, 80 },
+	.pa2ga_r12 = {
+		{ 0x1c1f, 0xbef2, 0x0000, 0x0ba7 },
+		{ 0x1bbe, 0xbec6, 0x0000, 0x0000 },
+		{ 0x1c5c, 0xbe32, 0x0000, 0x0af2 },
+	},
 	/* mcsbw{20,40,80}5g{l,m,h}po (srom.txt) */
 	.mcsbw5g_po = {
 		{ 0x97644000, 0x97644000, 0x97644000 },
@@ -812,6 +826,7 @@ static inline void board_profile_to_sprom(const struct board_profile *p,
 	memcpy(s->pdoffset80ma, p->pdoffset80ma, sizeof(s->pdoffset80ma));
 	memcpy(s->pdoffset2g40ma, p->pdoffset2g40ma, sizeof(s->pdoffset2g40ma));
 	s->pdoffset2g40mvalid = p->pdoffset2g40mvalid;
+	s->pdoffsetcck = p->pdoffsetcck;
 	s->rpcal2g = p->rpcal[0];
 	memcpy(s->rpcal5gb, &p->rpcal[1], sizeof(s->rpcal5gb));
 
@@ -864,6 +879,8 @@ static inline void board_profile_to_sprom(const struct board_profile *p,
 		       sizeof(s->core_pwr_info[c].maxp5ga));
 		memcpy(s->core_pwr_info[c].pa2ga, p->pa2ga[c],
 		       sizeof(s->core_pwr_info[c].pa2ga));
+		memcpy(s->core_pwr_info[c].pa2ga_r12, p->pa2ga_r12[c],
+		       sizeof(s->core_pwr_info[c].pa2ga_r12));
 		s->core_pwr_info[c].maxp2ga = p->maxp2ga[c];
 	}
 	s->mcsbw202gpo = p->mcsbw2g_po[0];
