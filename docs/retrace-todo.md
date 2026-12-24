@@ -1257,6 +1257,40 @@ ucode revision.
   gain table fits this board's front end is open: the two drivers program
   different gains at the same index.
 
+## BCM43602 (PHY rev 18, microcode 937)
+
+The board is a MacBook Pro (Early 2015), the reference its macOS driver
+(`$TRACES/bcm43602-rev1/macbook-pro-2015`). The scores are in
+[`test/integration/README.md`](../test/integration/README.md).
+
+Captures still needed: none for 2.4 GHz at 20 MHz. The sets
+`vfio-sta-5g36-40`, `vfio-sta-5g36-80` and `vfio-sta-5g149-80` are there for
+5 GHz.
+
+- **Wrong values.** Nine in the PHY, radio and MAC ops of `vfio-sta-2g6-20`.
+  Four are the values first saved from `0x0416`, `0x0417` and `0x0720`: the
+  capture has more core resets before them. Two are on `0x05ab`, where the
+  port sets the same bits in fewer writes and ends on the same value. Three
+  are the TX power target, next item.
+- **TX power target.** `0x0646`, `0x0846` and `0x0a46` are `0x4a` in the port
+  and `0x46` in the capture on channel 1. macOS has `0x48` on channels 2-11,
+  `0x44` on channel 12 and `0x36` on channel 13, and the SROM has one maxp2ga
+  for the band. Closed by the rule that gives the four values.
+- **TX power index.** macOS writes `0x0643`, `0x0843` and `0x0a43` again and
+  again while it runs. The port does not. Closed by the input that these
+  writes follow.
+- **Microcode 937.** Its layout row takes the TX header, the template offsets
+  and most shared memory cells from 784. The cookie was seen in the capture. The
+  receive offset was measured on the board, but not for frames without PADDING
+  that the hardware decrypted. The rest is assumed. Closed cell by cell, by a
+  capture or a reading on the board.
+- **Channel change.** The port takes the PHY and the radio down and up at each
+  channel change, as on the other AC-PHY chips. macOS only tunes. No loss was
+  seen with it on channels 4, 6 and 10.
+- **Not written yet.** 5 GHz, 40 and 80 MHz, channel 14, TX A-MPDUs.
+- **Not tested.** Access point mode, beamforming, a weak signal, and transfers
+  longer than one hour.
+
 ## Working rules
 
 - An absence counts only if the class is traced in that capture
