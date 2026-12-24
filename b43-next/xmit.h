@@ -239,6 +239,8 @@ struct b43_txhdr_ac {
 
 /* TX offload prefix byte 2: aggregate context boundary, not passthrough. */
 #define B43_TXH_AC_TOE_EPOCH		BIT(1)
+/* The same bit in tso_info, b43_fw_layout.tso_epoch */
+#define B43_TXH_AC_TSO_EPOCH		0x0200
 
 /* MAC TX control, low */
 #define B43_TXH_AC_MAC_AMPDU		0x0040	/* Aggregatable */

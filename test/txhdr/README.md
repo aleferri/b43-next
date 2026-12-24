@@ -22,4 +22,5 @@ changes them changes `expected.txt` in the same commit.
 
 `make check-ac802` checks the AC layouts and an A-MPDU's figures for rate
 control, `make check-ampdu` its TX status through `dma.c`: the MPDUs reported
-and queued again, the sample rate control gets and the BARs.
+and queued again, the sample rate control gets and the BARs; and the epoch
+that bounds an A-MPDU, on D11 40 also in `tso_info`.
