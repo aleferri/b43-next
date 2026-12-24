@@ -109,10 +109,10 @@ says.
   0x2b1/0x2b2, 0x2bf/0x2c0 at the end. Without 0x358 the board on channel 112
   at 40 MHz found the saturation at PGA 15 and 13; wl finds 10/10 on the
   centre 38 and 12/8 on 151.
-- The PAPD again within a second of the power control moving a core's gain
-  index by 4 or more, as wl's watchdog: #2769810, 0.75 s after the full
-  calibration on 151, with core 0's index from 35 to 25. Of wl's 14 runs one
-  is not explained: #1008381, with the indices 1 and 2 away.
+- The PAPD again from the 1 s watchdog, with the power control on (0x1e7) and
+  a core's gain index 2 or more from the last PAPD's. No exception in the 71
+  ticks of wl 6.30.223.248 nor in the 708 of wl 7.14.89.14 on
+  `hp-182c-d6220`, with 0x1ed/0x1ee moved on purpose; brcmsmac waits for 4.
 - PHY 0x324 bit 8 clear at 5 GHz: neither wl 6.30.223.248 nor 7.14.89.14
   writes the register, b43 set the bit at 40 MHz on both bands. On channel 112
   at 40 MHz, at -57 dBm, one MPDU in four came with a bad FCS.
