@@ -89,7 +89,8 @@ $(B)/fw_layout.o: $(REPO)/b43-next/fw_layout.c | $(B)
 
 -include $(B)/ac802.d $(B)/fw_layout.d
 
-# an A-MPDU's TX status through dma.c; the exit status is the case that differs
+# an A-MPDU's TX status and epoch through dma.c; the exit status is the case
+# that differs, the D11 revision for the epoch
 .PHONY: check-ampdu
 check-ampdu: $(B)/ampdu
 	./$(B)/ampdu

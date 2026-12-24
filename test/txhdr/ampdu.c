@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
  * An AC A-MPDU's TX status through dma.c: which MPDUs are reported, which
- * are queued again, and the one sample rate control gets of them.
+ * are queued again, and the one sample rate control gets of them. And the
+ * epoch that bounds an A-MPDU, where each core's microcode looks for it.
  */
 #include "dma.c"
 
@@ -164,6 +165,38 @@ static struct result run(unsigned int n, u64 bitmap, u8 tries, bool retried, boo
 	return r;
 }
 
+/* The epoch in both of its places over a gap in the sequence numbers. */
+static bool epoch_ok(u8 core_rev, bool in_tso)
+{
+	static const struct {
+		u16 sn;
+		bool epoch;
+	} mpdus[] = { { 100, 1 }, { 101, 1 }, { 90, 0 }, { 91, 0 }, { 102, 1 } };
+	static struct b43_wldev dev;
+	struct b43_dmaring ring = { .dev = &dev };
+	unsigned int i;
+
+	dev.fw.layout = *b43_fw_layout_get(b43_fw_family_find(core_rev, B43_PHYTYPE_AC), 784);
+	for (i = 0; i < ARRAY_SIZE(mpdus); i++) {
+		struct ieee80211_qos_hdr hdr = {
+			.frame_control = cpu_to_le16(IEEE80211_FTYPE_DATA |
+						     IEEE80211_STYPE_QOS_DATA),
+			.seq_ctrl = cpu_to_le16(IEEE80211_SN_TO_SEQ(mpdus[i].sn)),
+		};
+		struct sk_buff skb = { .data = (u8 *)&hdr };
+		struct b43_txhdr_ac txh = {
+			.toe = { 0x02, 0, 0x02 },
+			.mac_ctl_lo = cpu_to_le16(B43_TXH_AC_MAC_AMPDU),
+		};
+
+		ring.ac_epoch = b43_dma_ac_epoch_prepare(&ring, &skb, &txh);
+		if (txh.toe[2] != (mpdus[i].epoch ? 0x02 : 0) ||
+		    le16_to_cpu(txh.tso_info) != (in_tso && mpdus[i].epoch ? 0x0200 : 0))
+			return false;
+	}
+	return true;
+}
+
 int main(void)
 {
 	const struct {
@@ -196,5 +229,9 @@ int main(void)
 		if (memcmp(&r, &cases[i].r, sizeof(r)))
 			return i + 1;
 	}
+	if (!epoch_ok(40, true))
+		return 40;
+	if (!epoch_ok(42, false))
+		return 42;
 	return 0;
 }

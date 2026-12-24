@@ -1717,9 +1717,10 @@ void b43_dma_ac_epoch_invalidate(struct b43_wldev *dev)
  * Called under the same wl->mutex that serializes this ring's submissions.
  */
 static struct b43_ac_tx_epoch
-b43_dma_ac_epoch_prepare(const struct b43_ac_tx_epoch *prev,
+b43_dma_ac_epoch_prepare(const struct b43_dmaring *ring,
 			struct sk_buff *skb, struct b43_txhdr_ac *txh)
 {
+	const struct b43_ac_tx_epoch *prev = &ring->ac_epoch;
 	struct ieee80211_hdr *hdr = (void *)skb->data;
 	const struct ieee80211_tx_info *info = IEEE80211_SKB_CB(skb);
 	const struct b43_txhdr_ac_rate *r = &txh->rate[0];
@@ -1778,6 +1779,8 @@ epoch:
 		next.value ^= 1;
 	txh->toe[2] = (txh->toe[2] & ~B43_TXH_AC_TOE_EPOCH) |
 		      (next.value ? B43_TXH_AC_TOE_EPOCH : 0);
+	if (ring->dev->fw.layout.tso_epoch)
+		txh->tso_info = cpu_to_le16(next.value ? B43_TXH_AC_TSO_EPOCH : 0);
 	return next;
 }
 
@@ -1977,8 +1980,7 @@ static int dma_tx_fragment(struct b43_dmaring *ring,
 	}
 
 	if (tx_epoch)
-		ac_epoch = b43_dma_ac_epoch_prepare(&ring->ac_epoch, skb,
-					       (void *)header);
+		ac_epoch = b43_dma_ac_epoch_prepare(ring, skb, (void *)header);
 
 	if (ring->txhdr_dma) {
 		meta_hdr->dmaaddr = ring->txhdr_dma + (header - ring->txhdr_cache);
