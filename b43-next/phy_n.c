@@ -10256,7 +10256,7 @@ static void b43_nphy_op_channel_calibrate(struct b43_wldev *dev,
 
 /*
  * Calibrate PAPD again when the TX power control has moved the gain index
- * of a core by 4 or more since the last calibration.
+ * of a core by 2 or more since the last calibration.
  */
 static void b43_nphy_txpwr_papd_cal(struct b43_wldev *dev)
 {
@@ -10273,7 +10273,7 @@ static void b43_nphy_txpwr_papd_cal(struct b43_wldev *dev)
 	b43_power_saving_ctl_bits(dev, B43_PS_AWAKE);
 	for (core = 0; core < 2; core++)
 		if (abs(b43_nphy_txpwr_idx_cur(dev, core) -
-			nphy->papd_txpwr_idx[core]) >= 4)
+			nphy->papd_txpwr_idx[core]) >= 2)
 			break;
 	if (core == 2) {
 		b43_power_saving_ctl_bits(dev, 0);
