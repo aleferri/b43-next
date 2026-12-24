@@ -1341,7 +1341,7 @@ static int b43_generate_txhdr_fw4(struct b43_wldev *dev,
 		return -EINVAL;
 
 	if (r.enc == B43_TX_HT)
-		txhdr->phy_rate = r.rate;
+		txhdr->phy_rate = r.rate | (r.bw ? 0x80 : 0);
 	else if (r.enc == B43_TX_OFDM)
 		txhdr->phy_rate = b43_plcp_get_ratecode_ofdm(r.rate);
 	else
