@@ -381,8 +381,6 @@ static void b43_phy_ac_loopback_gain_search(struct b43_wldev *dev);
 static void b43_phy_ac_wd_stats_clear(struct b43_wldev *dev);
 static void b43_phy_ac_noise_sample_request(struct b43_wldev *dev);
 static void b43_phy_ac_tx_gain_bbmult_load(struct b43_wldev *dev);
-static bool b43_phy_ac_may_calibrate_tx(struct b43_wldev *dev);
-static void b43_phy_ac_radar_arm(struct b43_wldev *dev, bool on);
 static bool b43_phy_ac_calibrate(struct b43_wldev *dev);
 static void b43_phy_ac_loopback_radio_restore(struct b43_wldev *dev);
 
@@ -1016,7 +1014,6 @@ static void b43_phy_ac_wd_flat_sweep(struct b43_wldev *dev)
 		b43_shm_read16(dev, B43_SHM_SHARED, off);
 }
 
-static void b43_phy_ac_txpwr_target_write(struct b43_wldev *dev);
 static void b43_phy_ac_farrow_setup(struct b43_wldev *dev,
 				    struct ieee80211_channel *channel);
 
@@ -1509,8 +1506,8 @@ void b43_phy_ac_chainmask_block(struct b43_wldev *dev,
  * 0x1c4 where 0x05d6 is 1, 3, 5 and 7, following the site where the mask
  * changes between setup and TX power passes.
  */
-static void b43_phy_ac_bss_cc_update(struct b43_wldev *dev,
-				     enum b43_phy_ac_chain_site site)
+void b43_phy_ac_bss_cc_update(struct b43_wldev *dev,
+			      enum b43_phy_ac_chain_site site)
 {
 	u16 pair[2];
 	u16 cc = b43_shm_read16(dev, B43_SHM_SHARED, B43_SHM_SH_BEACPHYCTL_AC);
@@ -1761,8 +1758,8 @@ static u16 b43_phy_ac_beacon_pwr_offset_at(struct b43_wldev *dev,
  * shm 0x00ce, the beacon's PHY control word 1: its power offset above the
  * primary's subband, as b43_txhdr_ac_legacy() fills a frame's.
  */
-static u16 b43_phy_ac_beacon_phyctl1(struct b43_wldev *dev,
-				     enum b43_phy_ac_chain_site site)
+u16 b43_phy_ac_beacon_phyctl1(struct b43_wldev *dev,
+			      enum b43_phy_ac_chain_site site)
 {
 	return b43_phy_ac_beacon_pwr_offset_at(dev, site) |
 	       b43_phy_ac_chanspec_sb(dev->phy.ac->chanspec);
@@ -1807,7 +1804,7 @@ void b43_phy_ac_shm_mac_config_block(struct b43_wldev *dev)
  *   18064-18064, 18079-18079, 22894-22894, 22897-22897, 22911-22911,
  *   25929-25929]
  */
-static void b43_phy_ac_classctl_write(struct b43_wldev *dev, bool arm)
+void b43_phy_ac_classctl_write(struct b43_wldev *dev, bool arm)
 {
 	B43_AC_FN();
 	struct b43_phy_ac *phy_ac = dev->phy.ac;
@@ -2463,7 +2460,7 @@ bool b43_phy_ac_txpwr_recalc(struct b43_wldev *dev)
  * stock driver does (0x0846 before 0x0646). Called from the channel setup at
  * its two sites and from adjust_txpower().
  */
-static void b43_phy_ac_txpwr_target_write(struct b43_wldev *dev)
+void b43_phy_ac_txpwr_target_write(struct b43_wldev *dev)
 {
 	struct b43_phy_ac *ac = dev->phy.ac;
 	unsigned int cr;
@@ -2486,8 +2483,8 @@ static void b43_phy_ac_txpwr_target_write(struct b43_wldev *dev)
  * SROM this matches its tables 0x40 and 0x60 128/128 on both chains. No board
  * here has an empty pa2ga, so the 5 GHz default is used for 2.4 GHz too.
  */
-static void b43_phy_ac_est_pwr_lut(struct b43_wldev *dev, unsigned int core,
-				   unsigned int grp, u16 *lut)
+void b43_phy_ac_est_pwr_lut(struct b43_wldev *dev, unsigned int core,
+			    unsigned int grp, u16 *lut)
 {
 	static const struct { s16 a1, b0, b1; } pwrdet_def[3] = {
 		{ (s16)0xff49, (s16)0x12d9, (s16)0xfd99 },
@@ -5196,13 +5193,8 @@ const u16 b43_phy_ac_adc_lo[8] = { 0x33c, 0x33d, 0x340, 0x341,
  * [capture-ref: router-data/d6220/cold-sweep.zip!cold01-ch36-bw20.txt;
  *   11284-11301, 28531-28554]
  */
-struct b43_phy_ac_gaincurve {
-	u8 bbmult;
-	u16 coeff[3];
-};
-
-static void b43_phy_ac_read_gaincurve(struct b43_wldev *dev, u16 offset,
-				      struct b43_phy_ac_gaincurve *gc)
+void b43_phy_ac_read_gaincurve(struct b43_wldev *dev, u16 offset,
+			       struct b43_phy_ac_gaincurve *gc)
 {
 	u16 cell[3];
 	u32 packed;
@@ -5922,7 +5914,7 @@ static bool b43_phy_ac_chan_has_radar_duty(struct b43_wldev *dev)
  * an AP comes up, so these run where the cold captures have them absent;
  * see docs/retrace-todo.md.
  */
-static bool b43_phy_ac_may_calibrate_tx(struct b43_wldev *dev)
+bool b43_phy_ac_may_calibrate_tx(struct b43_wldev *dev)
 {
 	if (!b43_phy_ac_chan_has_radar_duty(dev))
 		return true;
@@ -5954,7 +5946,7 @@ static void b43_phy_ac_cal_readback(struct b43_wldev *dev)
 	B43_CAL_PEEK(dev, 0);
 }
 
-static void b43_phy_ac_pwr_report(struct b43_wldev *dev)
+void b43_phy_ac_pwr_report(struct b43_wldev *dev)
 {
 	const struct ssbn_sprom *sprom = dev->dev->bus_sprom;
 	struct b43_phy_ac *ac = dev->phy.ac;
@@ -10106,7 +10098,7 @@ static u16 b43_phy_ac_radar_on(struct b43_wldev *dev, unsigned int i)
 	}
 }
 
-static void b43_phy_ac_radar_arm(struct b43_wldev *dev, bool on)
+void b43_phy_ac_radar_arm(struct b43_wldev *dev, bool on)
 {
 	struct b43_phy_ac *ac = dev->phy.ac;
 	unsigned int i;
@@ -11146,6 +11138,8 @@ const struct b43_phy_operations b43_phyops_ac_rev18 = {
 	.switch_analog		= b43_phy_ac_rev18_op_switch_analog,
 	.switch_channel		= b43_phy_ac_rev18_op_switch_channel,
 	.get_default_chan	= b43_phy_ac_op_get_default_chan,
+	.recalc_txpower		= b43_phy_ac_op_recalc_txpower,
+	.adjust_txpower		= b43_phy_ac_rev18_op_adjust_txpower,
 	.beacon_rate_set	= b43_phy_ac_op_beacon_rate_set,
 	B43_CAL_OPS(b43_phy_ac_cal_entries)
 };

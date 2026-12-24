@@ -129,6 +129,31 @@ static void b43_phy_ac_rev18_channel_switch_prep(struct b43_wldev *dev)
 }
 
 /*
+ * As b43_phy_ac_rx_gate_with_adc_hold(), with one read of the classifier
+ * control before its write and not two.
+ * [capture-ref: bcm43602-rev1/macbook-pro-2015 vfio-sta-2g6-20]
+ */
+static void b43_phy_ac_rev18_rx_gate(struct b43_wldev *dev, bool arm)
+{
+	b43_phy_ac_classctl_write(dev, arm);
+	b43_phy_ac_adc_hold(dev, !arm);
+	b43_phy_ac_clip_det(dev, !arm);
+}
+
+/* As b43_phy_ac_bbmult_write(), with the table gate of rev 18. */
+static void b43_phy_ac_rev18_bbmult_write(struct b43_wldev *dev,
+					  unsigned int core, u16 val)
+{
+	u16 gate = b43_phy_ac_rev18_gate_lock(dev);
+
+	b43_actab_write_bulk(dev, B43_ACTAB_IQLOCAL, 0x0063 + 4 * core, 16, 1,
+			     &val);
+	b43_actab_write_bulk(dev, B43_ACTAB_IQLOCAL, 0x0073 + 4 * core, 16, 1,
+			     &val);
+	b43_phy_ac_rev18_gate_unlock(dev, gate);
+}
+
+/*
  * The board values come from SROM rev 12, and the FEM control table is that of
  * femctrl 2, sub-type 4, the MacBook Pro 2015. No capture shows the table of
  * another front end, so other boards do not start.
@@ -1020,6 +1045,174 @@ static void b43_phy_ac_rev18_txpwr_index(struct b43_wldev *dev)
 }
 
 /*
+ * The est_pwr table of one core on 2.4 GHz. SROM rev 12 has four words where
+ * rev 11 has three, and the function differs from b43_ppr_est_pwr(): it rounds
+ * down, stops at 0 and bends with the fourth word,
+ *
+ *	w0 / 64 + w1 * i / 2^14 - w3 * i / (2^13 * (128 - i))
+ *
+ * Worked out from the capture and the SROM of the same card. It gives all 128
+ * entries on the three cores, of which one has w3 = 0. The third word is zero
+ * on all three, so its part is not known.
+ * [capture-ref: bcm43602-rev1/macbook-pro-2015 vfio-sta-2g6-20]
+ */
+static void b43_phy_ac_rev18_est_pwr_lut(struct b43_wldev *dev,
+					 unsigned int core, unsigned int grp,
+					 u16 *lut)
+{
+	const u16 *pa = dev->dev->bus_sprom->core_pwr_info[core].pa2ga_r12;
+	s32 w0 = (s16)pa[0], w1 = (s16)pa[1], w3 = (s16)pa[3];
+	s32 i;
+
+	if (b43_current_band(dev->wl) != NL80211_BAND_2GHZ ||
+	    !(pa[0] || pa[1])) {
+		b43_phy_ac_est_pwr_lut(dev, core, grp, lut);
+		return;
+	}
+	if (pa[2])
+		b43warn(dev->wl,
+			"AC-PHY: core %u has a third pa2ga word, not applied\n",
+			core);
+
+	for (i = 0; i < 128; i++) {
+		s32 num = (256 * w0 + w1 * i) * (128 - i) - 2 * w3 * i;
+
+		lut[i] = num > 0 ? min(num / (16384 * (128 - i)), 0x7f) : 0;
+	}
+}
+
+/*
+ * As b43_phy_ac_txpwrctrl_setup(), but 0x0071 gets 0x96 and not 0xc8, bit 10
+ * of 0x0070 stays clear, and the index write is that of rev 18. All four sta
+ * captures, 2.4 and 5 GHz, have these values. macOS also writes 0x0643 of each
+ * core here, 0x39, 0x3f and 0x39. They differ by core and may belong to the
+ * board, so the port leaves them out.
+ * [capture-ref: bcm43602-rev1/macbook-pro-2015 vfio-sta-2g6-20]
+ */
+static void b43_phy_ac_rev18_txpwrctrl_setup(struct b43_wldev *dev, u16 freq)
+{
+	B43_AC_FN();
+	struct b43_phy_ac *ac = dev->phy.ac;
+	unsigned int grp = b43_phy_ac_pa5g_group(dev, freq);
+	u32 ppr[24] = { 0 };
+	unsigned int core;
+
+	ac->pa5g_grp = (u8)grp;
+
+	B43_PHY_AC_REQUIRE(dev,
+			   B43_PHY_AC_STATE_RX_WAITED |
+			   B43_PHY_AC_STATE_RX_OFDM,
+			   B43_PHY_AC_STATE_RX_CCK |
+			   B43_PHY_AC_STATE_CLIP_ALL_DIS |
+			   B43_PHY_AC_STATE_CCA_RESET |
+			   B43_PHY_AC_STATE_MAC_EN);
+
+	/*
+	 * Table 0x21, see b43_phy_ac_txpwrctrl_program(). On 2.4 GHz macOS also
+	 * fills entry 17, with 7, 8 and 7 for cores 0, 1 and 2. The pdoffsetcck
+	 * word of the card, 0x1d07, has them as five bits per core. That layout
+	 * was worked out from this one card, and whether the bits are signed is
+	 * not known.
+	 */
+	if (b43_current_band(dev->wl) == NL80211_BAND_2GHZ &&
+	    dev->dev->bus_sprom->pdoffsetcck != 0xffff)
+		for_each_set_bit(core, &ac->coremask, ac->num_cores)
+			ppr[17] |= (u32)((dev->dev->bus_sprom->pdoffsetcck >>
+					  (5 * core)) & 0x1f) << (8 * core);
+	for_each_set_bit(core, &ac->coremask, ac->num_cores) {
+		const struct ssbn_sprom *sp = dev->dev->bus_sprom;
+		u32 o40, o80;
+
+		if (b43_current_band(dev->wl) == NL80211_BAND_2GHZ) {
+			if (sp->pdoffset2g40mvalid)
+				break;
+			ppr[5] |= (u32)(u8)sign_extend32(sp->pdoffset2g40ma[core],
+							 3) << (8 * core);
+			continue;
+		}
+		o40 = (sp->pdoffset40ma[core] >> (4 * grp)) & 0xf;
+		o80 = (sp->pdoffset80ma[core] >> (4 * grp)) & 0xf;
+		ppr[1] |= o40 << (8 * core);
+		ppr[5] |= o40 << (8 * core);
+		ppr[6] |= o40 << (8 * core);
+		ppr[10] |= o80 << (8 * core);
+	}
+
+	b43_phy_maskset(dev, 0x0072, (u16)~0x0001, 0x0001);
+	b43_phy_maskset(dev, 0x0070, (u16)~0x8000, 0x0000);
+	b43_phy_maskset(dev, 0x0070, (u16)~0x0100, 0x0100);
+	b43_phy_maskset(dev, 0x0072, (u16)~0x4000, 0x0000);
+	b43_phy_maskset(dev, 0x0072, (u16)~0x4000, 0x4000);
+	b43_phy_maskset(dev, 0x0070, (u16)~0x8000, 0x0000);
+
+	b43_phy_ac_rev18_txpwr_index(dev);
+
+	b43_phy_maskset(dev, 0x0071, (u16)~0x00ff, 0x0096);
+	b43_phy_maskset(dev, 0x0071, (u16)~0x0700, 0x0400);
+	b43_phy_maskset(dev, 0x0070, (u16)~0x0800, 0x0000);
+	b43_phy_maskset(dev, 0x0070, (u16)~0x0400, 0x0000);
+
+	b43_phy_ac_txpwr_target_write(dev);
+
+	for_each_set_bit(core, &ac->coremask, ac->num_cores) {
+		u16 lut[128];
+
+		b43_phy_ac_rev18_est_pwr_lut(dev, core, grp, lut);
+		b43_actab_write_bulk(dev, B43_ACTAB_ESTPWR(core), 0, 16, 128,
+				     lut);
+	}
+	b43_actab_write_bulk(dev, 0x21, 0, 32, 24, ppr);
+}
+
+/* As b43_phy_ac_afe_gain_regs(), with the index write of rev 18. */
+static void b43_phy_ac_rev18_afe_gain_regs(struct b43_wldev *dev,
+					   bool gain_word)
+{
+	B43_AC_FN();
+	struct b43_phy_ac *ac = dev->phy.ac;
+	unsigned int c;
+
+	b43_phy_maskset(dev, 0x0070, (u16)~0xe000, 0xe000);
+	if (gain_word)
+		b43_phy_ac_rev18_txpwr_index(dev);
+	for_each_set_bit(c, &ac->coremask, ac->num_cores)
+		b43_phy_maskset(dev, 0x0678 + c * 0x200, (u16)~0x0004, 0);
+}
+
+/*
+ * As b43_phy_ac_op_adjust_txpower(), for the rev 18 functions it calls: the
+ * shared one puts the est_pwr tables and 0x0070 back to what rev 1 has. The
+ * port has 20 MHz only, so there is no pass for a 20 MHz cap in a wider
+ * channel.
+ */
+void b43_phy_ac_rev18_op_adjust_txpower(struct b43_wldev *dev)
+{
+	B43_AC_FN();
+	struct b43_phy_ac *ac = dev->phy.ac;
+	u16 gate;
+
+	b43_mac_suspend(dev);
+	b43_cal_begin(dev, B43_CAL_TXPWR);
+
+	b43_phy_ac_bss_cc_update(dev, B43_PHY_AC_CHAIN_TXPWR);
+	b43_shm_write16(dev, B43_SHM_SHARED, B43_SHM_SH_BEACPWROFF_AC,
+			b43_phy_ac_beacon_phyctl1(dev, B43_PHY_AC_CHAIN_TXPWR));
+	b43_shm_write16(dev, B43_SHM_SHARED, 0x00d0, 0x0000);
+	b43_phy_ac_chainmask_block(dev, B43_PHY_AC_CHAIN_TXPWR);
+	b43_phy_ac_prb_rsp_rate_po(dev, B43_PHY_AC_CHAIN_TXPWR);
+
+	gate = b43_phy_ac_rev18_gate_lock(dev);
+	b43_phy_ac_rev18_txpwrctrl_setup(dev, ac->cal_freq);
+	b43_phy_ac_rev18_gate_unlock(dev, gate);
+	b43_phy_ac_rev18_afe_gain_regs(dev, !(ac->status_mask &
+					      B43_PHY_AC_STATE_FIRST_BRINGUP));
+
+	b43_phy_ac_pwr_report(dev);
+	b43_mac_enable(dev);
+	ac->txpwr_adjust_due = false;
+}
+
+/*
  * As b43_phy_ac_init_regs(), but a later bring-up has one pass and does not
  * cycle the table gate. macOS sets bit 9 of 0x040a and writes the TX power
  * index before the ADC values, on the first bring-up too.
@@ -1040,6 +1233,145 @@ static void b43_phy_ac_rev18_init_regs(struct b43_wldev *dev)
 		b43_phy_write(dev, b43_phy_ac_adc_hi[i], first ? 0x097a : 0x03bf);
 	for (i = 0; i < ARRAY_SIZE(b43_phy_ac_adc_lo); i++)
 		b43_phy_write(dev, b43_phy_ac_adc_lo[i], first ? 0x08fa : 0x0340);
+}
+
+/*
+ * macOS reads the gain limit (0x44, 0x45) and gain (0x5e) tables of each core,
+ * six cells at a time, before it writes 0x17dc and 0x17d4. The values it reads
+ * are those that noise shaping wrote. How the two registers follow from them is
+ * not known, so both have the values of the capture.
+ * [capture-ref: bcm43602-rev1/macbook-pro-2015 vfio-sta-2g6-20]
+ */
+static void b43_phy_ac_rev18_rxgain_readback(struct b43_wldev *dev)
+{
+	static const struct {
+		u8 id, off;
+	} unlocked[] = {
+		{ 0x5e, 0x08 }, { 0x5e, 0x48 }, { 0x44, 0x08 }, { 0x45, 0x08 },
+		{ 0x5e, 0x11 }, { 0x5e, 0x51 }, { 0x44, 0x11 }, { 0x45, 0x11 },
+		{ 0x5e, 0x08 }, { 0x44, 0x08 }, { 0x45, 0x08 },
+		{ 0x5e, 0x11 }, { 0x44, 0x11 }, { 0x45, 0x11 },
+	}, locked[] = {
+		{ 0x44, 0x08 }, { 0x45, 0x08 }, { 0x5e, 0x11 }, { 0x5e, 0x51 },
+		{ 0x44, 0x08 }, { 0x45, 0x08 }, { 0x44, 0x11 }, { 0x45, 0x11 },
+		{ 0x5e, 0x08 }, { 0x5e, 0x48 }, { 0x44, 0x08 }, { 0x45, 0x08 },
+		{ 0x5e, 0x11 }, { 0x5e, 0x51 }, { 0x44, 0x11 }, { 0x45, 0x11 },
+	};
+	unsigned int core, i;
+	u16 gate;
+
+	B43_AC_FN();
+	for (core = 0; core < dev->phy.ac->num_cores; core++) {
+		for (i = 0; i < ARRAY_SIZE(unlocked); i++) {
+			/* The read takes the gate, and leaves it to its caller. */
+			b43_actab_read_log(dev, unlocked[i].id + core * 0x20,
+					   unlocked[i].off, 6);
+			b43_phy_ac_tbl_write_gate(dev, false);
+		}
+	}
+
+	gate = b43_phy_ac_rev18_gate_lock(dev);
+	for (core = 0; core < dev->phy.ac->num_cores; core++) {
+		for (i = 0; i < ARRAY_SIZE(locked); i++)
+			b43_actab_read_log(dev, locked[i].id + core * 0x20,
+					   locked[i].off, 6);
+	}
+	b43_phy_write(dev, 0x17dc, 0x0031);
+	b43_phy_write(dev, 0x17d4, 0x0024);
+	b43_phy_ac_rev18_gate_unlock(dev, gate);
+}
+
+/*
+ * As b43_phy_ac_adc_reset(), but a gate that is locked already is not written,
+ * and macOS locks and unlocks it once more after each core.
+ * [capture-ref: bcm43602-rev1/macbook-pro-2015 vfio-sta-2g6-20]
+ */
+static void b43_phy_ac_rev18_adc_reset(struct b43_wldev *dev)
+{
+	B43_AC_FN();
+	struct b43_phy_ac *ac = dev->phy.ac;
+	unsigned int c, i;
+
+	B43_PHY_AC_REQUIRE_HELD(dev, B43_PHY_AC_STATE_MAC_EN);
+
+	for_each_set_bit(c, &ac->coremask, ac->num_cores) {
+		struct b43_phy_ac_gaincurve gc;
+		u16 gate = b43_phy_ac_rev18_gate_lock(dev);
+
+		b43_phy_ac_read_gaincurve(dev, 0x40, &gc);
+		for (i = 0; i < ARRAY_SIZE(gc.coeff); i++)
+			b43_actab_write_bulk(dev, B43_ACTAB_RFSEQ,
+					     0x0100 + c + 3 * i, 16, 1,
+					     &gc.coeff[i]);
+		b43_phy_ac_rev18_bbmult_write(dev, c, gc.bbmult);
+		b43_phy_ac_rev18_gate_unlock(dev, gate);
+
+		gate = b43_phy_ac_rev18_gate_lock(dev);
+		b43_phy_ac_rev18_gate_unlock(dev, gate);
+	}
+}
+
+/*
+ * As b43_phy_ac_txpwrctrl_enable(), but the AFE stage, the power detector and
+ * the gain read-back come between 0x0339 and the ADC config, and the ADC config
+ * has one round. b43_phy_ac_rev18_channel_setup() left bit 0 of 0x05a0 clear,
+ * and the power detector sets it.
+ * [capture-ref: bcm43602-rev1/macbook-pro-2015 vfio-sta-2g6-20; from 323099]
+ */
+static void b43_phy_ac_rev18_txpwrctrl_enable(struct b43_wldev *dev)
+{
+	B43_AC_FN();
+	u8 c, num_cores = dev->phy.ac->num_cores;
+	unsigned int i;
+	u16 stat;
+
+	b43_phy_read_log(dev, 0x0070);
+	b43_phy_maskset(dev, 0x0070, (u16)~0xe000, 0x0000);
+	/* 0x7f80 in all four sta captures, 2.4 and 5 GHz; rev 1 has 0x7f18 */
+	b43_phy_write(dev, 0x1641, 0x7f80);
+	b43_phy_maskset(dev, 0x0070, (u16)~0xe000, 0xe000);
+
+	/* As on rev 1, not on a first bring-up. */
+	if (!(dev->phy.ac->status_mask & B43_PHY_AC_STATE_FIRST_BRINGUP))
+		b43_phy_ac_rev18_txpwr_index(dev);
+	for_each_set_bit(c, &dev->phy.ac->coremask, num_cores)
+		b43_phy_maskset(dev, 0x0678 + c * 0x200, (u16)~0x0004, 0x0000);
+
+	/* The PLL lock check, see b43_phy_ac_txpwrctrl_enable(). */
+	if (read_poll_timeout_atomic(b43_radio_read, stat, stat & 0x0100,
+				     10, 1000, true, dev, 0x090b))
+		b43warn(dev->wl, "radio 2069: PLL lock timeout (0x90b=0x%04x)\n",
+			stat);
+
+	b43_phy_ac_rev18_reset_cca(dev);
+	/* 0x3000 in all four sta captures; rev 1 does not write it here */
+	b43_radio_maskset(dev, 0x065d, (u16)~0x3000, 0x3000);
+	b43_phy_ac_rev18_rx_gate(dev, false);
+	b43_phy_write(dev, 0x0339, 0x0fff);
+	b43_phy_ac_radar_arm(dev, dev->radar_arm);
+
+	b43_radio_2069_rev18_afe_lpf_stage(dev, 0x3800);
+	b43_phy_ac_rev18_set_pdet(dev, false);
+	b43_phy_ac_rev18_rxgain_readback(dev);
+
+	for (i = 0; i < ARRAY_SIZE(b43_phy_ac_adc_hi); i++)
+		b43_phy_write(dev, b43_phy_ac_adc_hi[i], 0x03ac);
+	for (i = 0; i < ARRAY_SIZE(b43_phy_ac_adc_lo); i++)
+		b43_phy_write(dev, b43_phy_ac_adc_lo[i], 0x032c);
+
+	b43_phy_maskset(dev, 0x016e, (u16)~0x0002, 0x0002);
+	b43_phy_maskset(dev, 0x016e, (u16)~0x0001, 0x0001);
+	b43_phy_maskset(dev, 0x016e, (u16)~0x0010, 0x0010);
+	b43_phy_write(dev, 0x016f, 0x07d0);
+	b43_phy_write(dev, 0x0170, 0x07d0);
+
+	/* The bracket of the idle-TSSI measurement, and only with it. */
+	if (!b43_phy_ac_may_calibrate_tx(dev))
+		return;
+
+	b43_phy_ac_rev18_rx_gate(dev, true);
+	b43_phy_write(dev, 0x0339, 0x0000);
+	b43_phy_ac_rev18_reset_cca(dev);
 }
 
 /*
@@ -1437,7 +1769,7 @@ int b43_phy_ac_rev18_op_switch_channel(struct b43_wldev *dev, unsigned int new_c
 	const struct b43_phy_ac_channeltab_e_radio2069 *e2069;
 	struct b43_phy_ac_channeltab_e_radio2069 row;
 	struct b43_phy *phy = &dev->phy;
-	u16 off;
+	u16 off, gate;
 	bool stale;
 
 	/*
@@ -1609,6 +1941,10 @@ int b43_phy_ac_rev18_op_switch_channel(struct b43_wldev *dev, unsigned int new_c
 	B43_AC_BLOCK(dev, "afecal");
 	b43_radio_2069_afecal(dev);
 
+	B43_AC_BLOCK(dev, "adc_reset_txpwrctrl");
+	b43_phy_ac_rev18_adc_reset(dev);
+	b43_phy_ac_rev18_txpwrctrl_enable(dev);
+
 	B43_AC_BLOCK(dev, "shm_readback");
 	b43_phy_ac_shm_readback_block(dev);
 	/*
@@ -1641,6 +1977,19 @@ int b43_phy_ac_rev18_op_switch_channel(struct b43_wldev *dev, unsigned int new_c
 	b43_phy_ac_wd_stats_poll_opt(dev, true, 0);
 	b43_phy_ac_chainmask_block(dev, B43_PHY_AC_CHAIN_SETUP);
 	b43_phy_ac_prb_rsp_rate_po(dev, B43_PHY_AC_CHAIN_SETUP);
+	gate = b43_phy_ac_rev18_gate_lock(dev);
+
+	B43_AC_BLOCK(dev, "txpwrctrl_setup");
+	b43_phy_ac_rev18_txpwrctrl_setup(dev, channel->center_freq);
+
+	b43_phy_ac_rev18_gate_unlock(dev, gate);
+	/*
+	 * The gain word is absent on a first bring-up, here and in adc_reset().
+	 * cal_restore() has it wherever block D ran.
+	 */
+	B43_AC_BLOCK(dev, "afe_gain");
+	b43_phy_ac_rev18_afe_gain_regs(dev, !(dev->phy.ac->status_mask &
+					     B43_PHY_AC_STATE_FIRST_BRINGUP));
 	b43_mhf_maskset(dev, 3, (u16)~0x0040, 0x0040);
 	b43_ofdm_pctl1_update(dev);
 	/*
