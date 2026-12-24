@@ -120,8 +120,20 @@ build/mac_suspend_test: mac_suspend_test.c build/mac_suspend.inc $(B43)/b43.h
 	awk '/^#define B43_(MACCTL_ENABLED|IRQ_MAC_SUSPENDED|MMIO_MACCTL|MMIO_GEN_IRQ_REASON)[[:space:]]/' $(B43)/b43.h > build/mac_regs.h
 	$(CC) -Wall -Werror -Ibuild -include build/mac_regs.h $< -o $@
 
-check: $(BIN) build/mac_suspend_test
+build/tx_cookie.inc: $(B43)/dma.c $(B43)/dma.h | build
+	sed -n '/^#define B43_TX_MAX_FRAGS[[:space:]]/p' $(B43)/dma.h > $@
+	sed -n -e '/^#define TX_SLOTS_M/p' \
+	    -e '/^static inline int next_slot(/,/^}/p' \
+	    -e '/^#define B43_COOKIE_FIFO_NR/,/^}/p' \
+	    -e '/^static int first_used_slot(/,/^static void dma_tx_wake(/{ /^static void dma_tx_wake(/!p; }' \
+	    $(B43)/dma.c >> $@
+
+build/tx_cookie_test: tx_cookie_test.c build/tx_cookie.inc
+	$(CC) -Wall -Werror -Ibuild $< -o $@
+
+check: $(BIN) build/mac_suspend_test build/tx_cookie_test
 	./build/mac_suspend_test
+	./build/tx_cookie_test
 	./$(BIN) periodic-suspend-timeout > /dev/null
 	./$(BIN) crsmin d6220 > /dev/null
 
