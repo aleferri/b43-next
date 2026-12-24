@@ -9391,10 +9391,15 @@ static void b43_nphy_channel_setup(struct b43_wldev *dev,
 			       centre_151 ? 0x00444444 : 0x44444444);
 	}
 
-	/* Set at 40 MHz only; it helps to receive weak signals. */
+	/*
+	 * Set at 2.4 GHz and 40 MHz only, where it helps to receive weak
+	 * signals. wl does not write it.
+	 */
 	if (phy->rev == 16)
 		b43_phy_maskset(dev, 0x324, ~0x100,
-				b43_is_40mhz(dev) ? 0x100 : 0);
+				b43_is_40mhz(dev) &&
+				new_channel->band == NL80211_BAND_2GHZ ?
+				0x100 : 0);
 
 	if (phy->rev >= 7 && phy->radio_rev == 9)
 		b43_nphy_channel_setup_2057_rev9(dev, ch);
