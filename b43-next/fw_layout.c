@@ -252,7 +252,7 @@ B43_FW_FAMILY(ucode42, b43_fw_revs_ucode42);
  * memory offsets are not known.
  */
 static const struct b43_fw_range b43_fw_revs_ucode49[] = {
-	{ 937, 937, { .hdr = &b43_ac_hdr_784,
+	{ 937, 937, { .hdr = &b43_ac_hdr_937,
 		      .keyidxblock = B43_SHM_SH_KEYIDXBLOCK_AC,
 		      .new_kidx_api = true, .g_chanid_number = true,
 		      .kidx_empty_zero = true, .sec_algo_d11 = true,
