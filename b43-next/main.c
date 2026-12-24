@@ -1326,6 +1326,21 @@ static void b43_short_slot_timing_disable(struct b43_wldev *dev)
 	b43_set_slot_time(dev, 20);
 }
 
+/*
+ * The band's initvals set the long slot on both bands, and mac80211 reports
+ * the slot of the BSS only when it changes.
+ */
+static void b43_restore_slot_time(struct b43_wldev *dev)
+{
+	struct ieee80211_vif *vif = dev->wl->vif;
+
+	if (b43_current_band(dev->wl) == NL80211_BAND_5GHZ ||
+	    (vif && vif->bss_conf.use_short_slot))
+		b43_short_slot_timing_enable(dev);
+	else
+		b43_short_slot_timing_disable(dev);
+}
+
 /* DummyTransmission function, as documented on
  * https://bcm-v4.sipsolutions.net/802.11/DummyTransmission
  */
@@ -5511,6 +5526,7 @@ static int b43_switch_band(struct b43_wldev *dev,
 	if (phy->type == B43_PHYTYPE_HT)
 		phy->do_full_init = true;
 	b43_phy_init(dev);
+	b43_restore_slot_time(dev);
 
 	return 0;
 }
