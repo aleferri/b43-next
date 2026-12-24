@@ -8050,6 +8050,8 @@ static bool b43_nphy_papd_cal_core(struct b43_wldev *dev, u8 core, u8 gain,
 	b43_phy_maskset(dev, core ? B43_NPHY_PAPD_CAL_SHIFTS1 :
 				    B43_NPHY_PAPD_CAL_SHIFTS0,
 			0xF000, 0x0BB3);
+	/* Not in brcmsmac */
+	b43_phy_write(dev, 0x358, 0);
 	b43_phy_write(dev, 0x2E5, ghz5 && gain_search ? 0x10 : 0x20);
 	b43_phy_maskset(dev, B43_NPHY_PAPD_CAL_YREFEPSILON, ~0x003F, 25);
 	b43_phy_maskset(dev, B43_NPHY_PAPD_CAL_ADDRESS, ~0x3F3F,
