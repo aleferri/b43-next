@@ -8143,8 +8143,8 @@ static u8 b43_nphy_papd_find_gain(struct b43_wldev *dev, u8 core)
 
 static u8 b43_nphy_txpwr_idx_cur(struct b43_wldev *dev, u8 core)
 {
-	u16 stat = b43_phy_read(dev, core ? B43_NPHY_C2_TXPCTL_STAT :
-					    B43_NPHY_C1_TXPCTL_STAT);
+	u16 stat = b43_phy_read_mac_on(dev, core ? B43_NPHY_C2_TXPCTL_STAT :
+						   B43_NPHY_C1_TXPCTL_STAT);
 
 	return FIELD_GET(B43_NPHY_TXPCTL_STAT_BIDX, stat);
 }

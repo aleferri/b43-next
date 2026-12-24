@@ -303,6 +303,11 @@ bool b43_radio_wait_value(struct b43_wldev *dev, u16 offset, u16 mask,
 u16 b43_phy_read(struct b43_wldev *dev, u16 reg)
 {
 	assert_mac_suspended(dev);
+	return b43_phy_read_mac_on(dev, reg);
+}
+
+u16 b43_phy_read_mac_on(struct b43_wldev *dev, u16 reg)
+{
 	dev->phy.writes_counter = 1;
 
 	if (dev->phy.ops->phy_read)

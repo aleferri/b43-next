@@ -363,6 +363,11 @@ bool b43_has_hardware_pctl(struct b43_wldev *dev);
 u16 b43_phy_read(struct b43_wldev *dev, u16 reg);
 
 /**
+ * b43_phy_read_mac_on - b43_phy_read() where the MAC may be enabled
+ */
+u16 b43_phy_read_mac_on(struct b43_wldev *dev, u16 reg);
+
+/**
  * b43_phy_write - 16bit PHY register write access
  */
 void b43_phy_write(struct b43_wldev *dev, u16 reg, u16 value);
