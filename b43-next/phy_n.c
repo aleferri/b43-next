@@ -10270,16 +10270,17 @@ static void b43_nphy_txpwr_papd_cal(struct b43_wldev *dev)
 	    dev->wl->hw->conf.flags & IEEE80211_CONF_OFFCHANNEL)
 		return;
 
-	b43_mac_suspend(dev);
+	b43_power_saving_ctl_bits(dev, B43_PS_AWAKE);
 	for (core = 0; core < 2; core++)
 		if (abs(b43_nphy_txpwr_idx_cur(dev, core) -
 			nphy->papd_txpwr_idx[core]) >= 4)
 			break;
 	if (core == 2) {
-		b43_mac_enable(dev);
+		b43_power_saving_ctl_bits(dev, 0);
 		return;
 	}
 
+	b43_mac_suspend(dev);
 	b43_phy_lock(dev);
 	/* The calibration measures through each core's own receiver. */
 	if (rxchain != 3)
@@ -10334,11 +10335,15 @@ static void b43_nphy_op_noise_sample_done(struct b43_wldev *dev)
 	b43_generate_noise_sample(dev);
 }
 
+static void b43_nphy_op_pwork_1sec(struct b43_wldev *dev)
+{
+	b43_nphy_txpwr_papd_cal(dev);
+}
+
 static void b43_nphy_op_pwork_15sec(struct b43_wldev *dev)
 {
 	if (time_after_eq(jiffies, dev->phy.n->perical_last + secs_to_jiffies(120)))
 		b43_nphy_perical(dev, B43_NPHY_PERICAL_WATCHDOG);
-	b43_nphy_txpwr_papd_cal(dev);
 }
 
 static unsigned int b43_nphy_op_get_default_chan(struct b43_wldev *dev)
@@ -10478,6 +10483,7 @@ const struct b43_phy_operations b43_phyops_n = {
 	.radio_tunes		= b43_nphy_op_radio_tunes,
 	.get_default_chan	= b43_nphy_op_get_default_chan,
 	.recalc_txpower		= b43_nphy_op_recalc_txpower,
+	.pwork_1sec		= b43_nphy_op_pwork_1sec,
 	.pwork_15sec		= b43_nphy_op_pwork_15sec,
 	.noise_sample_done	= b43_nphy_op_noise_sample_done,
 	.channel_calibrate	= b43_nphy_op_channel_calibrate,
