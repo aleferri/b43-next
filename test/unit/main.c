@@ -2520,6 +2520,56 @@ int main(int argc, char **argv)
 		}
 		fprintf(stderr, "crsmin: %s\n", fails ? "FAIL" : "PASS");
 		return fails ? 1 : 0;
+	} else if (!strcmp(flow, "txpwr-limit")) {
+		/*
+		 * Self-test of the TX power target under a power limit (uses no
+		 * oracle). A limit below the antenna gain of the board must give
+		 * the lowest target. The limit comes from the user first, then
+		 * from the channel. The expected values are in quarter dBm and
+		 * hold for the board dsl, antenna gain 7.25 dB, on channel 36 at
+		 * 20 MHz.
+		 */
+		static const struct {
+			int limit_dbm;
+			unsigned int ceiling, target;
+		} want[] = {
+			{ 20, 51, 45 },
+			{ 11, 15, 9 },
+			{ 8, 3, 4 },
+			{ 7, 1, 4 },
+			{ 4, 1, 4 },
+			{ 20, 51, 45 },
+		};
+		unsigned int k, by_channel;
+		int fails = 0;
+
+		g_ac.cal_channel = g_chan.hw_value;
+		g_ac.cal_width = g_hw.conf.chandef.width;
+		g_ac.cal_freq = g_hw.conf.chandef.center_freq1;
+
+		for (by_channel = 0; by_channel < 2; by_channel++) {
+			for (k = 0; k < ARRAY_SIZE(want); k++) {
+				int limit = want[k].limit_dbm;
+
+				g_wldev.phy.desired_txpower = by_channel ? 0 : limit;
+				b43_test_reg_init(by_channel ? limit : 30, NULL);
+				b43_phyops_ac.recalc_txpower(&g_wldev, true);
+				if (g_ac.txpwr_calc_ceiling == want[k].ceiling &&
+				    g_ac.txpwr_max[0] == want[k].target &&
+				    g_ac.txpwr_max[1] == want[k].target)
+					continue;
+				fprintf(stderr,
+					"txpwr-limit: %s limit %d dBm: ceiling %d, targets %d and %d, expected %u and %u\n",
+					by_channel ? "channel" : "user", limit,
+					(int)g_ac.txpwr_calc_ceiling,
+					(int)g_ac.txpwr_max[0],
+					(int)g_ac.txpwr_max[1],
+					want[k].ceiling, want[k].target);
+				fails++;
+			}
+		}
+		fprintf(stderr, "txpwr-limit: %s\n", fails ? "FAIL" : "PASS");
+		return fails ? 1 : 0;
 	} else if (!strcmp(flow, "full")) {
 		run_full();
 	} else {
