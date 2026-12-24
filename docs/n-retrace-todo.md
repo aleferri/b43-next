@@ -101,10 +101,13 @@ says.
   multiplier 107 at 20 MHz and 75 at 40, epsilon entries 0-35 smoothed over
   5. The writes are wl's at both widths; wl 7.14.89.14 starts the full pass at
   17 (0x29f), wl 6.30.223.248 and b43 at 25.
-- PHY 0x358 at 0 before each run of the PAPD, on both bands (249 of 249 in the
-  capture). Without it the board on channel 112 at 40 MHz found the
-  saturation at PGA 15 and 13; wl finds 10/10 on the centre 38 and 12/8 on
-  151.
+- The PAPD's sequence, on both bands: PHY 0x358 at 0 before each run (249 of
+  249 in the capture), and at 2.4 GHz, where b43 followed brcmsmac, radio
+  0x081/0x106 (`TR2G_CONFIG1`) cleared meanwhile, the coupler's attenuation
+  0xf2 and 0x2e5 at 0x10 in the gain search. b43 leaves out reads alone: of
+  0x340/0x341 at the tone and of 0x2b1/0x2b2, 0x2bf/0x2c0 at the end. Without
+  0x358 the board on channel 112 at 40 MHz found the saturation at PGA 15 and
+  13; wl finds 10/10 on the centre 38 and 12/8 on 151.
 - `TSSIA` 0x21 at 5 GHz, the TSSI gain the power loop runs with.
 - The antenna switch control (table 9) at 0x10-0x18 and 0x30-0x38 at 5 GHz,
   the 2.4 GHz values 0x10 cells further, and the first TX to RX delay (table
@@ -131,9 +134,6 @@ Open:
   0x32-0x35 by read-modify-write (0x020c0257 and 0x020c0277 at 0x32 and
   0x34 after the band init, 0x020c020c in b43), and the strength filters in
   another order.
-- In the PAPD at 2.4 GHz wl 6.30.223.248 also clears radio 0x081/0x106
-  (`TR2G_CONFIG1`) meanwhile, sets the core's 2G coupler attenuation to 0xf2
-  and 0x2e5 to 0x10 in the gain search; b43 does as the BCM43227's wl.
 - On b43-tools' virtual chip (Revèrbd's `hp-182c` board) b43-next probes the
   chip, reads its SROM and starts hostapd on channel 36 at 40 MHz. The MAC
   suspends its ucode left unanswered waited on the N-PHY's RX I/Q estimate,
