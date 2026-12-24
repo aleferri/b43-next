@@ -2284,8 +2284,8 @@ static u16 b43_phy_ac_locale_20in_ceiling(struct b43_phy_ac *ac)
 
 /*
  * Regulatory ceiling for the configuration in quarter-dBm, 0 when none
- * applies: QDB(ch->max_power) - antgain clamped at zero, an upper bound on
- * the SROM limit as in brcmsmac, over every 20 MHz channel a bonded
+ * applies: QDB(ch->max_power) - antgain, at least 1, an upper bound on the
+ * SROM limit as in brcmsmac, over every 20 MHz channel a bonded
  * configuration occupies. cfg80211's max_power is EIRP, so the antenna gain
  * comes off.
  *
@@ -2325,8 +2325,8 @@ static u16 b43_phy_ac_reg_ceiling(struct b43_wldev *dev)
 			continue;
 
 		lim = INT_TO_Q52(sub->max_power) - antgain;
-		if (lim < 0)
-			lim = 0;
+		if (lim < 1)
+			lim = 1;
 		if (lim < best)
 			best = lim;
 	}
@@ -2338,8 +2338,8 @@ static u16 b43_phy_ac_reg_ceiling(struct b43_wldev *dev)
 	if (dev->phy.desired_txpower > 0) {
 		int lim = INT_TO_Q52(dev->phy.desired_txpower) - antgain;
 
-		if (lim < 0)
-			lim = 0;
+		if (lim < 1)
+			lim = 1;
 		if (lim < best)
 			best = lim;
 	}
