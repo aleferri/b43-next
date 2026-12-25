@@ -8774,8 +8774,10 @@ static void b43_nphy_perical_run(struct b43_wldev *dev)
 	case 1:
 		nphy->perical_last = jiffies;
 		nphy->perical_first = full;
-		if (full)
+		if (full) {
 			nphy->crsminpwr = 0;
+			nphy->perical_done = 0;
+		}
 		nphy->txiqlocal_chanspec.center_freq =
 			dev->phy.chandef->chan->center_freq;
 		nphy->txiqlocal_chanspec.channel_type =
@@ -8786,8 +8788,9 @@ static void b43_nphy_perical_run(struct b43_wldev *dev)
 		nphy->mphase_cal_phase_id++;
 		break;
 	case 2 ... 7:
-		if (b43_nphy_cal_tx_iq_lo(dev, nphy->cal_target_gain, full,
-					  true)) {
+		/* wl repeats the first one in full, and then the short one */
+		if (b43_nphy_cal_tx_iq_lo(dev, nphy->cal_target_gain,
+					  nphy->perical_done < 2, true)) {
 			b43_nphy_perical_mphase_reset(dev);
 			break;
 		}
@@ -8816,6 +8819,8 @@ static void b43_nphy_perical_run(struct b43_wldev *dev)
 		/* TODO: the VCO calibration of radio 2056 */
 		if (dev->phy.rev >= 7)
 			b43_radio_2057_vcocal(dev);
+		if (nphy->perical_done < 2)
+			nphy->perical_done++;
 		restore = true;
 		b43_nphy_perical_mphase_reset(dev);
 		break;

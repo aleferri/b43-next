@@ -996,6 +996,8 @@ struct b43_phy_n {
 	unsigned long perical_last;
 	/* The periodic calibration that runs is the first on its channel */
 	bool perical_first;
+	/* The calibrations done on the channel, up to 2 */
+	u8 perical_done;
 	/* The radar detector, armed on the tuned channel or not */
 	struct b43_radar radar;
 	bool radar_armed;
