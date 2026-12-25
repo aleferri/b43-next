@@ -6837,6 +6837,21 @@ static const struct b43_nphy_rxcal_gain b43_nphy_rxcal_gain_2ghz_rev7[] = {
 	{ 0, 0, 6, 3, 0, 10 },
 };
 
+/* A core's baseband multiplier: on rev 7+ both copies in table 15, as wl */
+static void b43_nphy_set_core_bbmult(struct b43_wldev *dev, u8 core, u8 bbmult)
+{
+	static const u8 offsets[] = { 87, 95 };
+	unsigned int i, n = dev->phy.rev >= 7 ? 2 : 1;
+	u16 m1m2;
+
+	for (i = 0; i < n; i++) {
+		m1m2 = b43_ntab_read(dev, B43_NTAB16(15, offsets[i]));
+		m1m2 &= core ? 0xFF00 : 0x00FF;
+		m1m2 |= core ? bbmult : bbmult << 8;
+		b43_ntab_write(dev, B43_NTAB16(15, offsets[i]), m1m2);
+	}
+}
+
 /*
  * Set a fixed TX power index on the cores of core_mask, or with a negative
  * index restore the TX gain saved when the first index was set.
@@ -6848,7 +6863,7 @@ static void b43_nphy_tx_pwr_index(struct b43_wldev *dev, u8 core_mask,
 	struct b43_phy_n *nphy = dev->phy.n;
 	struct b43_phy_n_txpwrindex *txpi;
 	u16 tx_ind0 = 192, iq_ind0 = 320, lo_ind0 = 448;
-	u16 rad_gain, dac_gain, m1m2, iqcomp_a, iqcomp_b, tmp;
+	u16 rad_gain, dac_gain, iqcomp_a, iqcomp_b, tmp;
 	u16 afe_over, dac_gain_reg, buf[2];
 	u32 txgain, iqcomp, locomp;
 	bool tx_pwr_ctrl_state;
@@ -6891,11 +6906,7 @@ static void b43_nphy_tx_pwr_index(struct b43_wldev *dev, u8 core_mask,
 			b43_ntab_write(dev, B43_NTAB16(7, 0x110 + core),
 				       txpi->rad_gain);
 
-			m1m2 = b43_ntab_read(dev, B43_NTAB16(15, 87));
-			m1m2 &= (core == 0) ? 0x00FF : 0xFF00;
-			m1m2 |= (core == 0) ? (txpi->bbmult << 8) :
-					      txpi->bbmult;
-			b43_ntab_write(dev, B43_NTAB16(15, 87), m1m2);
+			b43_nphy_set_core_bbmult(dev, core, txpi->bbmult);
 
 			if (restore_cals) {
 				buf[0] = txpi->iqcomp_a;
@@ -6984,10 +6995,7 @@ static void b43_nphy_tx_pwr_index(struct b43_wldev *dev, u8 core_mask,
 			b43_ntab_write(dev, B43_NTAB16(7, 0x110 + core),
 				       rad_gain);
 
-			m1m2 = b43_ntab_read(dev, B43_NTAB16(15, 87));
-			m1m2 &= (core == 0) ? 0x00FF : 0xFF00;
-			m1m2 |= (core == 0) ? (bbmult << 8) : bbmult;
-			b43_ntab_write(dev, B43_NTAB16(15, 87), m1m2);
+			b43_nphy_set_core_bbmult(dev, core, bbmult);
 
 			iqcomp = b43_ntab_read(dev,
 					       B43_NTAB32(tbl,

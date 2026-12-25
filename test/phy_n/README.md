@@ -34,13 +34,13 @@ register as one, on both sides, as the AC captures carry them. The second row co
 the core's MMIO, shared memory and wrapper accesses are outside a harness
 that compiles no core, and its calls into the core are counted on stderr.
 
-On 2026-12-22, `--min-block 8 --gap-tol 2`:
+On 2026-12-25, `--min-block 8 --gap-tol 2`:
 
 | capture | PHY+radio, 30 dBm | PHY+radio, `N_MAXPWR=20` |
 |---|---|---|
-| cold-2g1-20 | 22870/27590 = 82.89% | 21526/28934 = 74.40% |
-| cold-2g6-20 | 22872/27590 = 82.90% | 21528/28934 = 74.40% |
-| cold-2g11-20 | 22875/27595 = 82.90% | 21531/28939 = 74.40% |
+| cold-2g1-20 | 22928/27566 = 83.17% | 21584/28910 = 74.66% |
+| cold-2g6-20 | 22930/27566 = 83.18% | 21586/28910 = 74.67% |
+| cold-2g11-20 | 22933/27571 = 83.18% | 21589/28915 = 74.66% |
 
 At 30 dBm the adjusted power table b43 writes (tables 26/27 at 64-147)
 is wl's, and wl rewrites the same table many times, in steps b43 does not

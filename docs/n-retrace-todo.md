@@ -138,6 +138,9 @@ says.
 - A new channel's TX I/Q-LO calibration in full, from zero, in all six phases:
   wl's 11 in the capture are. b43 took the last channel's coefficients and the
   short commands instead; wl uses those only to repeat it on the same channel.
+- The baseband multiplier's second copy (table 15 at 0x5f) with the first one
+  at a fixed power index. After a calibration b43 left the TX gain
+  pre-calibration's 0x4040 there.
 - The power loop's start at 5 GHz: gain index 0x12, set before the control
   goes on, and then the one the loop had when it was turned off. wl keeps it
   for the band, across channels, scans and visits to 2.4 GHz (0x24/0x21 after
