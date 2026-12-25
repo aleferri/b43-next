@@ -2623,9 +2623,9 @@ static void b43_nphy_tx2rx_sequence_long(struct b43_wldev *dev)
  * What wl 7.14.164.18 writes after its gain control on the BCM43217 (radio
  * 2057 rev 14, external PA, 2.4 GHz), the same on every channel: table 7 at
  * 0x050-0x05f and 0x0d0-0x0df, 0x30a/0x308, table 8 at 0x08/0x18/0x0c/0x1c,
- * AFECTL_C1/C2 bits 2 and 6 (without bit 6 the TSSI I rails read -32 and
- * +31), 0x09f, 0x323 bit 0, table 16 at 0x108-0x10b and 0x21e bit 0. The
- * register names are not known.
+ * AFECTL_C1/C2 (without bit 6 the TSSI I rails read -32 and +31), 0x09f,
+ * 0x323 bit 0, table 16 at 0x108-0x10b and 0x21e bit 0. The register names
+ * are not known.
  */
 static void b43_nphy_workarounds_2057_rev14_epa_tail(struct b43_wldev *dev)
 {
@@ -2649,18 +2649,7 @@ static void b43_nphy_workarounds_2057_rev14_epa_tail(struct b43_wldev *dev)
 	b43_ntab_write_bulk(dev, B43_NTAB16(8, 0x18), 4, t8_18);
 	b43_ntab_write_bulk(dev, B43_NTAB16(8, 0x0c), 4, t8_0c);
 	b43_ntab_write_bulk(dev, B43_NTAB16(8, 0x1c), 4, t8_0c);
-	/*
-	 * wl's four read-modify-write pairs: the second and fourth write back
-	 * the value they read, which leaves the register's content as it was
-	 */
-	b43_phy_set(dev, B43_NPHY_AFECTL_C1, 0x0004);
-	b43_phy_set(dev, B43_NPHY_AFECTL_C2, 0x0004);
-	b43_phy_set(dev, B43_NPHY_AFECTL_C1, 0x0004);
-	b43_phy_set(dev, B43_NPHY_AFECTL_C2, 0x0004);
-	b43_phy_set(dev, B43_NPHY_AFECTL_C1, 0x0040);
-	b43_phy_set(dev, B43_NPHY_AFECTL_C2, 0x0040);
-	b43_phy_set(dev, B43_NPHY_AFECTL_C1, 0x0040);
-	b43_phy_set(dev, B43_NPHY_AFECTL_C2, 0x0040);
+	b43_nphy_aux_adc_on(dev);
 	b43_phy_write(dev, B43_PHY_N(0x09f), 0x0001);
 	b43_phy_mask(dev, B43_PHY_N(0x323), ~0x0001);
 	for (i = 0; i < ARRAY_SIZE(t16); i++)
