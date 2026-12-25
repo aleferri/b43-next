@@ -3649,7 +3649,8 @@ static void b43_set_phytxctl_defaults(struct b43_wldev *dev)
 /*
  * brcms_upd_ofdm_pctl1_table(): PHY control word 1 of the OFDM rate blocks,
  * which the microcode sends its ACKs, CTSs and Block Acks with, rewritten
- * with the STF mode. wl writes SISO on every chip captured. The initvals
+ * with the STF mode. wl writes SISO on every chip captured but the BCM43228
+ * (N-PHY rev 16), which takes CDD on every 5 GHz channel. The initvals
  * already hold it on the LCN-, LCN40- and HT-PHY; the BCM43217's hold CDD
  * (0x000a, 0x020a, ... 0x1a0a), with which the microcode sends on both
  * cores, at 40 MHz as a CDD duplicate. The AC-PHY's word has another
@@ -3670,7 +3671,7 @@ void b43_ofdm_pctl1_update(struct b43_wldev *dev)
 
 		if (dev->phy.type != B43_PHYTYPE_AC)
 			val = (val & ~B43_TXH_PHY1_MODE) |
-			      B43_TXH_PHY1_MODE_SISO;
+			      b43_ofdm_phy1_mode(dev);
 		b43_shm_write16(dev, B43_SHM_SHARED, cell, val);
 	}
 }
@@ -5527,6 +5528,8 @@ static int b43_switch_band(struct b43_wldev *dev,
 		phy->do_full_init = true;
 	b43_phy_init(dev);
 	b43_restore_slot_time(dev);
+	if (phy->type == B43_PHYTYPE_N)
+		b43_ofdm_pctl1_update(dev);
 
 	return 0;
 }
