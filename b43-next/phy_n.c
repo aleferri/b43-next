@@ -8778,8 +8778,8 @@ static void b43_nphy_perical_run(struct b43_wldev *dev)
 		nphy->mphase_cal_phase_id++;
 		break;
 	case 2 ... 7:
-		if (b43_nphy_cal_tx_iq_lo(dev, nphy->cal_target_gain, full,
-					  true)) {
+		if (b43_nphy_cal_tx_iq_lo(dev, nphy->cal_target_gain,
+					  nphy->perical_first, true)) {
 			b43_nphy_perical_mphase_reset(dev);
 			break;
 		}

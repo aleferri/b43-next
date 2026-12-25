@@ -135,6 +135,9 @@ says.
   capture, at the up and on a new operating channel. brcmsmac's
   `SCAN_RM_IN_PROGRESS` is on the same functions: the idle TSSI, the init and
   the multi-phase calibration, the PAPD watchdog, the noise sample.
+- A new channel's TX I/Q-LO calibration in full, from zero, in all six phases:
+  wl's 11 in the capture are. b43 took the last channel's coefficients and the
+  short commands instead; wl uses those only to repeat it on the same channel.
 - The power loop's start at 5 GHz: gain index 0x12, set before the control
   goes on, and then the one the loop had when it was turned off. wl keeps it
   for the band, across channels, scans and visits to 2.4 GHz (0x24/0x21 after
