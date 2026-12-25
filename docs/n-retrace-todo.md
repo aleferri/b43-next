@@ -116,6 +116,13 @@ says.
 - PHY 0x324 bit 8 clear at 5 GHz: neither wl 6.30.223.248 nor 7.14.89.14
   writes the register, b43 set the bit at 40 MHz on both bands. On channel 112
   at 40 MHz, at -57 dBm, one MPDU in four came with a bad FCS.
+- The microcode's OFDM responses (ACK, CTS, Block Ack) in CDD at 5 GHz: wl
+  6.30.223.248 leaves the rates' PHY control word 1 at 0x000a, 0x020a, ...
+  0x1a0a on every 5 GHz channel, at 20 and 40 MHz. At 2.4 GHz it takes SISO on
+  channel 1 at the up and CDD on the others; b43 has SISO on all of them.
+- The legacy OFDM frames and the RTSs in CDD at 5 GHz too: wl 6.30.102.7 (the
+  DSL-3580L's, firmware 784.2) on the virtual board sends its management
+  frames with word 1 at 0x000b, its RTSs at 40 MHz with 0x100d.
 - `TSSIA` 0x21 at 5 GHz, the TSSI gain the power loop runs with.
 - The antenna switch control (table 9) at 0x10-0x18 and 0x30-0x38 at 5 GHz,
   the 2.4 GHz values 0x10 cells further, and the first TX to RX delay (table
