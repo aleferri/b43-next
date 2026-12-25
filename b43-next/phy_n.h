@@ -963,7 +963,6 @@ struct b43_phy_n_pwr_ctl_info {
 struct b43_phy_n {
 	u8 antsel_type;
 	u8 cal_orig_pwr_idx[2];
-	u8 measure_hold;
 	u8 phyrxchain;
 	u8 hw_phyrxchain;
 	u8 hw_phytxchain;
@@ -971,7 +970,6 @@ struct b43_phy_n {
 	u32 deaf_count;
 	u32 rxcalparams;
 	bool hang_avoid;
-	bool mute;
 	u16 papd_epsilon_offset[2];
 	u8 papd_txpwr_idx[2];
 	s32 preamble_override;

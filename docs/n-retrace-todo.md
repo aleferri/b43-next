@@ -129,6 +129,12 @@ says.
   domain channel 112 is NO_IR also while associated: the power loop ran with
   channel 1's idle TSSI, and the uploads peaked at 49 Mbit/s against 104 after
   `iw reg set IT`, same module.
+- Nothing calibrated during a scan, its returns to the operating channel
+  included: wl restores what it has (4476 PHY and radio writes a return, none
+  to IQLOCAL_CMD, IQEST_CMD or SAMP_CMD) and calibrates 11 times in the
+  capture, at the up and on a new operating channel. brcmsmac's
+  `SCAN_RM_IN_PROGRESS` is on the same functions: the idle TSSI, the init and
+  the multi-phase calibration, the PAPD watchdog, the noise sample.
 - The power loop's start at 5 GHz: gain index 0x12, set before the control
   goes on, and then the one the loop had when it was turned off. wl keeps it
   for the band, across channels, scans and visits to 2.4 GHz (0x24/0x21 after

@@ -8606,6 +8606,14 @@ static bool b43_nphy_cal_width_ok(struct b43_wldev *dev,
 	return cs->center_freq && is40 == b43_is_40mhz(dev);
 }
 
+/* Whether b43_phy_initn() keeps the RSSI calibration stored for @cs */
+static bool b43_nphy_cal_kept(struct b43_wldev *dev,
+			      const struct b43_chanspec *cs)
+{
+	return b43_nphy_cal_width_ok(dev, cs) ||
+	       (cs->center_freq && b43_nphy_scanning(dev));
+}
+
 static bool b43_nphy_txiqlocal_on_channel(struct b43_wldev *dev)
 {
 	struct b43_chanspec *chanspec = &dev->phy.n->txiqlocal_chanspec;
@@ -8629,6 +8637,9 @@ static void b43_nphy_perical_mphase_restart(struct b43_wldev *dev)
 {
 	struct b43_phy_n *nphy = dev->phy.n;
 
+	/* A full calibration cut short is still to be done in full */
+	if (nphy->mphase_cal_phase_id > 1 && nphy->perical_first)
+		nphy->txiqlocal_chanspec.center_freq = 0;
 	nphy->mphase_cal_phase_id = 1;
 	nphy->mphase_txcal_cmdidx = 0;
 }
@@ -8858,6 +8869,8 @@ static void b43_nphy_perical(struct b43_wldev *dev,
 		b43_nphy_perical_mphase_reset(dev);
 		return;
 	}
+	if (b43_nphy_scanning(dev))
+		return;
 
 	switch (reason) {
 	case B43_NPHY_PERICAL_PHYINIT:
@@ -9052,10 +9065,10 @@ static int b43_phy_initn(struct b43_wldev *dev)
 	do_rssi_cal = false;
 	if (phy->rev >= 3) {
 		if (b43_current_band(dev->wl) == NL80211_BAND_2GHZ)
-			do_rssi_cal = !b43_nphy_cal_width_ok(dev,
+			do_rssi_cal = !b43_nphy_cal_kept(dev,
 						&nphy->rssical_chanspec_2G);
 		else
-			do_rssi_cal = !b43_nphy_cal_width_ok(dev,
+			do_rssi_cal = !b43_nphy_cal_kept(dev,
 						&nphy->rssical_chanspec_5G);
 
 		if (do_rssi_cal)
@@ -9066,74 +9079,71 @@ static int b43_phy_initn(struct b43_wldev *dev)
 		b43_nphy_rssi_cal(dev);
 	}
 
-	if (!((nphy->measure_hold & 0x6) != 0)) {
+	if (!b43_nphy_scanning(dev)) {
 		if (b43_current_band(dev->wl) == NL80211_BAND_2GHZ)
 			do_cal = !b43_nphy_cal_width_ok(dev,
 						&nphy->iqcal_chanspec_2G);
 		else
 			do_cal = !b43_nphy_cal_width_ok(dev,
 						&nphy->iqcal_chanspec_5G);
+	}
 
-		if (nphy->mute)
-			do_cal = false;
+	if (do_cal) {
+		target = b43_nphy_get_tx_gains(dev);
 
-		if (do_cal) {
-			target = b43_nphy_get_tx_gains(dev);
-
-			if (nphy->antsel_type == 2)
-				b43_nphy_superswitch_init(dev, true);
-			if (nphy->perical != 2) {
-				b43_nphy_rssi_cal(dev);
-				if (phy->rev >= 3) {
-					nphy->cal_orig_pwr_idx[0] =
-					    nphy->txpwrindex[0].index_internal;
-					nphy->cal_orig_pwr_idx[1] =
-					    nphy->txpwrindex[1].index_internal;
-					b43_nphy_precal_tx_gain(dev);
-					target = b43_nphy_get_tx_gains(dev);
-				}
-				if (!b43_nphy_cal_tx_iq_lo(dev, target, true, false))
-					if (b43_nphy_cal_rx_iq(dev, target, 2) == 0)
-						b43_nphy_save_cal(dev);
-				b43_nphy_precal_tx_gain_restore(dev);
-			} else if (nphy->mphase_cal_phase_id == 0 &&
-				   b43_nphy_precal_2057_rev14_epa(dev)) {
-				/*
-				 * wl calibrates this radio after the TX power
-				 * control setup of its first power update: see
-				 * b43_nphy_op_recalc_txpower().
-				 */
-				nphy->init_cal_pending = true;
-			} else if (nphy->mphase_cal_phase_id == 0 &&
-				   b43_nphy_2057_rev9(dev)) {
-				b43_nphy_perical(dev, B43_NPHY_PERICAL_PHYINIT);
-			} else if (nphy->mphase_cal_phase_id == 0) {
-				/*
-				 * TODO: N PHY Periodic Calibration with arg 3.
-				 * b43 lacks the multi-phase calibration; run
-				 * its TX I/Q-LO and RX I/Q steps at once. Rev 7
-				 * restores the TSSI path after the TX step; rev
-				 * 3-6 does not yet, so it gets the RX step only.
-				 * Rev 19+ has no RF control overrides yet.
-				 */
-				if (phy->rev >= 7 && phy->rev < 19) {
-					b43_nphy_precal_tx_gain(dev);
-					target = b43_nphy_get_tx_gains(dev);
-					if (!b43_nphy_cal_tx_iq_lo(dev, target,
-								   true, false) &&
-					    b43_nphy_cal_rx_iq(dev, target,
-							       2) == 0)
-						b43_nphy_save_cal(dev);
-					b43_nphy_precal_tx_gain_restore(dev);
-				} else if (phy->rev >= 3 && phy->rev < 7 &&
-					   b43_nphy_cal_rx_iq(dev, target,
-							      2) == 0) {
-					b43_nphy_save_cal(dev);
-				}
+		if (nphy->antsel_type == 2)
+			b43_nphy_superswitch_init(dev, true);
+		if (nphy->perical != 2) {
+			b43_nphy_rssi_cal(dev);
+			if (phy->rev >= 3) {
+				nphy->cal_orig_pwr_idx[0] =
+				    nphy->txpwrindex[0].index_internal;
+				nphy->cal_orig_pwr_idx[1] =
+				    nphy->txpwrindex[1].index_internal;
+				b43_nphy_precal_tx_gain(dev);
+				target = b43_nphy_get_tx_gains(dev);
 			}
-		} else {
-			b43_nphy_restore_cal(dev);
+			if (!b43_nphy_cal_tx_iq_lo(dev, target, true, false))
+				if (b43_nphy_cal_rx_iq(dev, target, 2) == 0)
+					b43_nphy_save_cal(dev);
+			b43_nphy_precal_tx_gain_restore(dev);
+		} else if (nphy->mphase_cal_phase_id == 0 &&
+			   b43_nphy_precal_2057_rev14_epa(dev)) {
+			/*
+			 * wl calibrates this radio after the TX power
+			 * control setup of its first power update: see
+			 * b43_nphy_op_recalc_txpower().
+			 */
+			nphy->init_cal_pending = true;
+		} else if (nphy->mphase_cal_phase_id == 0 &&
+			   b43_nphy_2057_rev9(dev)) {
+			b43_nphy_perical(dev, B43_NPHY_PERICAL_PHYINIT);
+		} else if (nphy->mphase_cal_phase_id == 0) {
+			/*
+			 * TODO: N PHY Periodic Calibration with arg 3.
+			 * b43 lacks the multi-phase calibration; run
+			 * its TX I/Q-LO and RX I/Q steps at once. Rev 7
+			 * restores the TSSI path after the TX step; rev
+			 * 3-6 does not yet, so it gets the RX step only.
+			 * Rev 19+ has no RF control overrides yet.
+			 */
+			if (phy->rev >= 7 && phy->rev < 19) {
+				b43_nphy_precal_tx_gain(dev);
+				target = b43_nphy_get_tx_gains(dev);
+				if (!b43_nphy_cal_tx_iq_lo(dev, target,
+							   true, false) &&
+				    b43_nphy_cal_rx_iq(dev, target,
+						       2) == 0)
+					b43_nphy_save_cal(dev);
+				b43_nphy_precal_tx_gain_restore(dev);
+			} else if (phy->rev >= 3 && phy->rev < 7 &&
+				   b43_nphy_cal_rx_iq(dev, target,
+						      2) == 0) {
+				b43_nphy_save_cal(dev);
+			}
 		}
+	} else {
+		b43_nphy_restore_cal(dev);
 	}
 
 	b43_nphy_tx_pwr_ctrl_coef_setup(dev);
@@ -9905,7 +9915,7 @@ static void b43_nphy_work(struct work_struct *work)
 					     phy.work.work);
 	struct b43_phy_n *nphy = dev->phy.n;
 	unsigned long delay = HZ;
-	bool offchannel;
+	bool scanning;
 
 	guard(mutex)(&dev->wl->mutex);
 	if (b43_status(dev) < B43_STAT_STARTED || !dev->phy.radio_on ||
@@ -9914,9 +9924,9 @@ static void b43_nphy_work(struct work_struct *work)
 		return;
 	}
 
-	offchannel = dev->wl->hw->conf.flags & IEEE80211_CONF_OFFCHANNEL;
+	scanning = b43_nphy_scanning(dev);
 	if (nphy->mphase_cal_phase_id) {
-		if (offchannel) {
+		if (scanning) {
 			b43_nphy_perical_mphase_restart(dev);
 		} else {
 			b43_nphy_perical_run(dev);
@@ -9930,13 +9940,13 @@ static void b43_nphy_work(struct work_struct *work)
 		}
 	} else if (nphy->radar_armed) {
 		b43_nphy_radar_poll(dev);
-	} else if (!offchannel && b43_nphy_aci_wanted(dev)) {
+	} else if (!scanning && b43_nphy_aci_wanted(dev)) {
 		b43_nphy_aci_tick(dev);
 	}
 
 	if (nphy->radar_armed && !nphy->mphase_cal_phase_id)
 		delay = msecs_to_jiffies(B43_RADAR_POLL_MS);
-	if (nphy->mphase_cal_phase_id || nphy->radar_armed || offchannel ||
+	if (nphy->mphase_cal_phase_id || nphy->radar_armed || scanning ||
 	    b43_nphy_aci_wanted(dev))
 		ieee80211_queue_delayed_work(dev->wl->hw, &dev->phy.work,
 					     delay);
@@ -10212,6 +10222,7 @@ static int b43_nphy_op_switch_channel(struct b43_wldev *dev,
 	 * leaves it to the power update after the init.
 	 */
 	if (b43_nphy_precal_2057_rev14_epa(dev) && nphy->init_cal_freq &&
+	    !b43_nphy_scanning(dev) &&
 	    nphy->init_cal_freq != channel->center_freq &&
 	    b43_nphy_cal_width_ok(dev, &nphy->iqcal_chanspec_2G)) {
 		nphy->init_cal_pending = true;
@@ -10246,8 +10257,7 @@ static void b43_nphy_op_channel_calibrate(struct b43_wldev *dev,
 		b43_phy_unlock(dev);
 	}
 	if (dev->cac_pending ||
-	    (!(dev->wl->hw->conf.flags & IEEE80211_CONF_OFFCHANNEL) &&
-	     !b43_nphy_txiqlocal_on_channel(dev)))
+	    !b43_nphy_txiqlocal_on_channel(dev))
 		b43_nphy_perical(dev, B43_NPHY_PERICAL_PHYINIT);
 	if (nphy->radar_armed)
 		ieee80211_queue_delayed_work(dev->wl->hw, &dev->phy.work,
@@ -10273,7 +10283,7 @@ static void b43_nphy_txpwr_papd_cal(struct b43_wldev *dev)
 	if (!b43_nphy_2057_rev9(dev) || !b43_nphy_ipa(dev) ||
 	    !nphy->txpwrctrl || nphy->mphase_cal_phase_id ||
 	    !dev->phy.radio_on || dev->cac_pending ||
-	    dev->wl->hw->conf.flags & IEEE80211_CONF_OFFCHANNEL)
+	    b43_nphy_scanning(dev))
 		return;
 
 	b43_power_saving_ctl_bits(dev, B43_PS_AWAKE);
@@ -10319,7 +10329,7 @@ static void b43_nphy_op_noise_sample_done(struct b43_wldev *dev)
 		return;
 	/* Drop a round that a scan took off the operating channel; the next
 	 * one starts 30 s later. */
-	if ((dev->wl->hw->conf.flags & IEEE80211_CONF_OFFCHANNEL) ||
+	if (b43_nphy_scanning(dev) ||
 	    (nc->nr_samples && dev->noise_channel != dev->phy.channel)) {
 		nc->calculation_running = false;
 		return;
