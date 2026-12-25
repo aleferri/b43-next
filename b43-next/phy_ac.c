@@ -5018,7 +5018,10 @@ b43_phy_ac_post_noise_shaping_core_transition(struct b43_wldev *dev,
 	 * set (0x70ff) and the 0x0033 nibble at 0x60 (0x4060); with the 5 GHz
 	 * values QPSK and 16-QAM 1/2 lost 17 % of their frames on the EA6900.
 	 *
-	 * On 2.4 GHz wl keeps the 0x0033 nibble at 0x60 at 40 MHz as well.
+	 * On 2.4 GHz wl keeps the 0x0033 nibble at 0x60 at 40 MHz as well,
+	 * and sets radio 0x002c bits 7:4 to 0xf there (the RT-AC66U B1 under
+	 * 7.14). At 20 MHz wl's 0x002c value differs per board; here it is
+	 * the reset 0x6, written back so a 40 -> 20 MHz switch drops the 0xf.
 	 */
 	if (b43_current_band(dev->wl) == NL80211_BAND_2GHZ &&
 	    dev->phy.ac->cal_width == NL80211_CHAN_WIDTH_20)
@@ -5030,9 +5033,12 @@ b43_phy_ac_post_noise_shaping_core_transition(struct b43_wldev *dev,
 	b43_phy_read_log(dev, 0x06dc + stride);
 	b43_phy_maskset(dev, 0x06ee + stride, (u16)~0x000c,
 			b43_phy_ac_agc_ee(dev, core) & 0x000c);
-	if (b43_current_band(dev->wl) == NL80211_BAND_2GHZ)
+	if (b43_current_band(dev->wl) == NL80211_BAND_2GHZ) {
 		b43_radio_maskset(dev, 0x0033 + stride, (u16)~0x00f0, 0x0060);
-	else
+		b43_radio_maskset(dev, 0x002c + stride, (u16)~0x00f0,
+				  dev->phy.ac->cal_width == NL80211_CHAN_WIDTH_40
+					? 0x00f0 : 0x0060);
+	} else
 		b43_radio_maskset(dev, 0x0033 + stride, (u16)~0x00f0,
 				  dev->phy.ac->cal_width == NL80211_CHAN_WIDTH_20
 					? 0x0080 : 0x00c0);
