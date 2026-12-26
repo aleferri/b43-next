@@ -2252,6 +2252,8 @@ static struct b43_dmaring *parse_cookie_fifo(struct b43_wldev *dev,
 			break;
 		s = (s + n) % ring->nr_slots;
 	}
+	b43dbg(dev->wl, "TX status cookie 0x%04X matches no frame on DMA ring %d (%d slots used)\n",
+	       cookie, ring->index, ring->used_slots);
 	*slot = -1;
 	return ring;
 }
