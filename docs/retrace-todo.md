@@ -1278,8 +1278,9 @@ Captures still needed: none for 2.4 GHz at 20 MHz. The sets
   South Korea. A capture from another country can show if the values depend on
   it. Closed by the rule that gives these values.
 - **Temperature.** `b43_phy_ac_temp_update()` uses the line of the BCM4352 and
-  BCM4360. On a MacBook Pro (Early 2015) it gives 32 to 38 C before and after
-  two minutes of TCP. Closed by a comparison with another sensor.
+  BCM4360. On a MacBook Pro (Early 2015) it gives 27 C at association, 36 C
+  after two minutes of TCP and 37 C after six. Closed by a comparison with
+  another sensor.
 - **TX power index.** macOS writes `0x0643`, `0x0843` and `0x0a43` again and
   again while it runs. The port does not. Closed by the input that these
   writes follow.
@@ -1291,6 +1292,9 @@ Captures still needed: none for 2.4 GHz at 20 MHz. The sets
 - **Channel change.** The port takes the PHY and the radio down and up at each
   channel change, as on the other AC-PHY chips. macOS only tunes. No loss was
   seen with it on channels 4, 6 and 10.
+- **Other boards.** The PCI ID matches only the MacBook Pro (Early 2015),
+  subsystem 106b:0133, and the driver knows only its front end. Closed for a
+  board by a capture of it.
 - **Not written yet.** 5 GHz, 40 and 80 MHz, channel 14, TX A-MPDUs.
 - **Not tested.** Access point mode, beamforming, a weak signal, and transfers
   longer than one hour.
