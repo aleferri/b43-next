@@ -934,6 +934,8 @@ void b43_macfilter_set(struct b43_wldev *dev, u16 offset, const u8 *mac)
 		case B43_MACFILTER_BSSID:
 			index = B43_AMT_BSSID;
 			flags = B43_AMT_F_BSSID;
+			if (dev->fw.layout.amt_bssid_ta)
+				flags |= B43_AMT_F_TA;
 			break;
 		default:
 			B43_WARN_ON(1);
@@ -3789,6 +3791,75 @@ static int b43_txfifo_init_rev42(struct b43_wldev *dev)
 }
 
 /*
+ * Without this setup no received frame reaches the host. The values and their
+ * order are those of the macOS driver. Which of the writes the chip needs is
+ * not known, so all are here. The registers written by number have no known
+ * name on this core.
+ * [capture-ref: bcm43602-rev1/macbook-pro-2015/traces/vfio-sta-2g6-20/
+ *   vfio-sta-redacted-ops.txt.gz; 313495-315226]
+ */
+#define B43_BUFMEM_BLOCKS_REV49		104
+#define B43_BUFMEM_CHAIN_RETRIES_REV49	11
+
+static int b43_bufmem_init_rev49(struct b43_wldev *dev)
+{
+	static const struct {
+		u16 reg_b00;
+		u16 rqpri, txptr, def, aux, sel;
+	} fifos[] = {
+		{ 0x0000, 0x0068, 0x0068, 0x0068, 0x6468, 0x17 },
+		{ 0x0000, 0x04f8, 0x0020, 0x0001, 0x0202, 0x10 },
+		{ 0x0000, 0x04f8, 0x0020, 0x0001, 0x0202, 0x11 },
+		{ 0x0000, 0x04f8, 0x0020, 0x0001, 0x0202, 0x12 },
+		{ 0x0000, 0x04f8, 0x0020, 0x0001, 0x0202, 0x13 },
+		{ 0x0000, 0x04f8, 0x000a, 0x0001, 0x0202, 0x14 },
+		{ 0x0000, 0x04f8, 0x0002, 0x0001, 0x0202, 0x15 },
+		{ 0x005c, 0x005f, 0x005f, 0x0001, 0x0202, 0x16 },
+		{ 0x000a, 0x000d, 0x000d, 0x0001, 0x0202, 0x18 },
+	};
+	const unsigned int n = B43_BUFMEM_BLOCKS_REV49;
+	unsigned int i;
+	u16 v;
+
+	b43_write16(dev, 0x42c, 0x0000);
+	b43_write16(dev, 0x42e, 0x5fff);
+	b43_write16(dev, 0x43a, 0x6000);
+	b43_write16(dev, 0x43c, 0xbfff);
+	b43_write16(dev, 0x406, 0x0101);
+	b43_write16(dev, 0x406, 0x0001);
+
+	b43_write16(dev, B43_MMIO_XMTFIFOFLUSH, 0x0560);
+	b43_write16(dev, B43_MMIO_XMTFIFOCMD, 0x0005);
+	if (read_poll_timeout_atomic(b43_read16, v, !(v & 0x0001), 10, 1000,
+				     false, dev, B43_MMIO_XMTFIFOCMD))
+		return -ETIMEDOUT;
+
+	for (i = 0; i < ARRAY_SIZE(fifos); i++) {
+		if (fifos[i].reg_b00)
+			b43_write16(dev, 0xb00, fifos[i].reg_b00);
+		b43_txfifo_alloc(dev, fifos[i].rqpri, fifos[i].txptr,
+				 fifos[i].def, fifos[i].aux, fifos[i].sel);
+	}
+
+	/* The command field never clears here either, see core rev 42 above */
+	for (i = 0; i < n; i++) {
+		b43_write16(dev, B43_MMIO_AGGFIFODATA2, i);
+		b43_write16(dev, B43_MMIO_AGGFIFODATA3, min(i + 2, n - 1));
+		b43_write16(dev, B43_MMIO_AGGFIFODATA1, min(3u, n - i));
+		b43_write16(dev, B43_MMIO_AGGFIFODATA0,
+			    B43_TXFIFO_CHAIN_GO | (i << 4) | B43_TXFIFO_CHAIN_CMD);
+		if (read_poll_timeout_atomic(b43_read16, v,
+					     !(v & B43_TXFIFO_CHAIN_CMD), 10,
+					     10 * B43_BUFMEM_CHAIN_RETRIES_REV49,
+					     false, dev,
+					     B43_MMIO_AGGFIFODATA0) &&
+		    (v & B43_TXFIFO_CHAIN_GO))
+			return -ETIMEDOUT;
+	}
+	return 0;
+}
+
+/*
  * The aggregation queue manager, which builds the A-MPDUs the microcode
  * sends. The stock drivers write it right after the TX FIFOs, 6.30.223
  * under 832 (router-data/archer-t5e/mmiotrace.zip) and 7.14.43 under 928
@@ -4086,6 +4157,11 @@ static int b43_chip_init(struct b43_wldev *dev)
 			goto err_gpio_clean;
 		b43_aqm_init_rev42(dev);
 		b43_mac_switch_freq(dev, 0);
+	} else if (dev->dev->core_rev == 49) {
+		b43dbg(dev->wl, "init: buffer memory\n");
+		err = b43_bufmem_init_rev49(dev);
+		if (err)
+			goto err_gpio_clean;
 	}
 
 	/*
@@ -6583,8 +6659,14 @@ static int b43_phy_versioning(struct b43_wldev *dev)
 #endif
 #ifdef CONFIG_B43_NEXT_PHY_AC
 	case B43_PHYTYPE_AC:
+		/*
+		 * Core rev 49 with PHY rev 18 is the BCM43602. The code for
+		 * the two was tested on that chip only, so another chip with
+		 * them stops here.
+		 */
 		if (core_rev == 49)
-			unsupported = phy_rev != 18;
+			unsupported = phy_rev != 18 ||
+				      dev->dev->chip_id != 0xaa52;
 		else
 			unsupported = phy_rev > 1;
 		break;
@@ -6687,7 +6769,8 @@ static int b43_phy_versioning(struct b43_wldev *dev)
 			unsupported = 1;
 		break;
 	case B43_PHYTYPE_AC:
-		if (radio_id != 0x2069)
+		if (radio_id != 0x2069 ||
+		    (core_rev == 49 && radio_rev != 7))
 			unsupported = 1;
 		break;
 	default:
@@ -8194,6 +8277,7 @@ static int b43_setup_bands(struct b43_wldev *dev,
 	struct ieee80211_hw *hw = dev->wl->hw;
 	struct b43_phy *phy = &dev->phy;
 	struct ieee80211_supported_band *band_2g = &b43_band_2GHz;
+	const bool bcm43602 = dev->dev->chip_id == 0xaa52;
 	bool limited_5g;
 
 	/* We don't support all 2 GHz channels on some devices */
@@ -8201,6 +8285,9 @@ static int b43_setup_bands(struct b43_wldev *dev,
 		band_2g = &b43_band_2ghz_no_ch14;
 	else if (phy->radio_ver == 0x2057 && phy->radio_rev == 14)
 		band_2g = &b43_band_2ghz_limited;
+	/* No BCM43602 capture holds channel 14, so its row is not validated */
+	else if (bcm43602)
+		band_2g = &b43_band_2ghz_no_ch14;
 	limited_5g = phy->radio_ver == 0x2057 &&
 		     phy->radio_rev == 9;
 
@@ -8216,8 +8303,17 @@ static int b43_setup_bands(struct b43_wldev *dev,
 		 * vht2g, and then without what needs 80 MHz or the sounding:
 		 * the short guard interval at 80 MHz and the beamformer.
 		 */
-		*band = b43_band_2GHz;
+		*band = *band_2g;
 		b43_ac_set_ht_vht_cap(dev, band);
+		/*
+		 * The BCM43602 offers 20 MHz only at 2.4 GHz. set_channel
+		 * refuses 40 MHz only after the bandwidth switch has started
+		 * the PHY init again, and that init fails. cfg80211 refuses
+		 * the request earlier when the band does not offer 40 MHz.
+		 */
+		if (bcm43602)
+			band->ht_cap.cap &= ~(IEEE80211_HT_CAP_SUP_WIDTH_20_40 |
+					      IEEE80211_HT_CAP_SGI_40);
 		if (modparam_vht2g)
 			band->vht_cap.cap &=
 				~(IEEE80211_VHT_CAP_SHORT_GI_80 |
@@ -8264,7 +8360,12 @@ static int b43_setup_bands(struct b43_wldev *dev,
 		wiphy_ext_feature_set(hw->wiphy, NL80211_EXT_FEATURE_AQL);
 		hw->max_tx_aggregation_subframes = IEEE80211_MAX_AMPDU_BUF_HT;
 		hw->max_rx_aggregation_subframes = IEEE80211_MAX_AMPDU_BUF_HT;
-		if (have_5ghz_phy) {
+		/*
+		 * The BCM43602 offers no 5 GHz band yet. set_channel refuses
+		 * 5 GHz there only after mac80211 has switched the band. The
+		 * init then fails, and the restart of the controller can fail.
+		 */
+		if (have_5ghz_phy && !bcm43602) {
 			struct ieee80211_supported_band *band =
 				&dev->wl->band_5ghz_ac;
 

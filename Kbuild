@@ -122,6 +122,11 @@ endif
 ifeq ($(B43_NEXT_CSA),y)
 b43n-opts += CSA
 endif
+# The PCI ID of the BCM43602 in the MacBook Pro (Early 2015). Off by default:
+# brcmfmac has the same ID and drives the chip on 5 GHz too.
+ifeq ($(B43_NEXT_BCM43602),y)
+bcmn-opts += BCM43602
+endif
 
 $(foreach o,$(ssbn-opts),$(eval CONFIG_SSBN_$(o) := y))
 $(foreach o,$(bcmn-opts),$(eval CONFIG_BCMN_$(o) := y))

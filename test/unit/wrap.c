@@ -803,6 +803,72 @@ static bool is_tbl_data_port(u16 reg)
 	       reg == B43_PHY_AC_TABLE_DATA_2;
 }
 
+/*
+ * AC_READ_MIRROR lists PHY registers (comma separated) whose reads return what
+ * the port wrote there. The oracle serves the n-th value of the capture to the
+ * n-th read, so for a register that only the driver changes, one read more or
+ * less than the capture shifts every value after it. The value from before the
+ * port's first access is the first one of the capture (phy_mirror_seed()).
+ */
+static bool phy_read_from_mirror(u16 reg)
+{
+	static bool named[MIRROR_PHY_SZ], parsed;
+
+	if (!parsed) {
+		const char *s = getenv("AC_READ_MIRROR");
+		char *next;
+
+		parsed = true;
+		while (s && *s) {
+			unsigned long addr = strtoul(s, &next, 0);
+
+			if (next == s || addr >= MIRROR_PHY_SZ) {
+				fprintf(stderr, "AC_READ_MIRROR: bad entry %s\n", s);
+				exit(1);
+			}
+			named[addr] = true;
+			s = *next == ',' ? next + 1 : next;
+		}
+	}
+	return reg < MIRROR_PHY_SZ && named[reg];
+}
+
+static bool mirror_phy_known[MIRROR_PHY_SZ];
+
+/* Before a read or a masked write of a listed register. */
+static void phy_mirror_seed(u16 reg)
+{
+	u16 v;
+
+	if (!phy_read_from_mirror(reg) || mirror_phy_known[reg])
+		return;
+	mirror_phy_known[reg] = true;
+	if (oracle_take(oracle_phy, reg, &v))
+		mirror_phy[reg] = v;
+}
+
+/*
+ * A write to 0x1xxx reaches the register of every core. The mirror repeats it
+ * for the registers that AC_READ_MIRROR lists, and leaves the others alone.
+ */
+static void mirror_phy_all_cores(u16 reg, u16 keep, u16 set)
+{
+	unsigned int core;
+
+	if (!(reg & 0x1000))
+		return;
+	for (core = 0; core < 3; core++) {
+		u16 r = (u16)((reg & 0x0fff) + core * 0x200);
+
+		if (!phy_read_from_mirror(r))
+			continue;
+		if (keep)
+			phy_mirror_seed(r);
+		mirror_phy_known[r] = true;
+		mirror_phy[r] = (mirror_phy[r] & keep) | set;
+	}
+}
+
 static u16 phy_read_value(u16 reg)
 {
 	struct read_plan *p = plan_lookup(phy_plans, phy_plans_n, reg);
@@ -812,7 +878,8 @@ static u16 phy_read_value(u16 reg)
 	if (is_tbl_data_port(reg) && p && p->iter < p->cap)
 		return p->results[p->iter++];
 
-	if (oracle_take(oracle_phy, reg, &v))
+	phy_mirror_seed(reg);
+	if (!phy_read_from_mirror(reg) && oracle_take(oracle_phy, reg, &v))
 		return v;
 
 	if (p && p->iter < p->cap)
@@ -898,8 +965,12 @@ void __wrap_b43_phy_write(struct b43_wldev *dev, u16 reg, u16 val)
 {
 	phy_selected = reg;
 	fprintf(trace(), "cpu1 PHY.WR   addr=0x%04x val=0x%04x\n", reg, val);
-	if (reg < MIRROR_PHY_SZ) mirror_phy[reg] = val;
+	if (reg < MIRROR_PHY_SZ) {
+		mirror_phy[reg] = val;
+		mirror_phy_known[reg] = true;
+	}
 	phy_state_track(dev, reg, val);
+	mirror_phy_all_cores(reg, 0, val);
 }
 
 void __wrap_b43_phy_mask(struct b43_wldev *dev, u16 reg, u16 mask)
@@ -915,7 +986,9 @@ void __wrap_b43_phy_mask(struct b43_wldev *dev, u16 reg, u16 mask)
 	 */
 	phy_selected = reg;
 	fprintf(trace(), "cpu1 PHY.AND  addr=0x%04x val=0x%04x\n", reg, mask);
+	phy_mirror_seed(reg);
 	if (reg < MIRROR_PHY_SZ) mirror_phy[reg] &= mask;
+	mirror_phy_all_cores(reg, mask, 0);
 }
 
 void __wrap_b43_phy_set(struct b43_wldev *dev, u16 reg, u16 val)
@@ -930,7 +1003,9 @@ void __wrap_b43_phy_set(struct b43_wldev *dev, u16 reg, u16 val)
 	 */
 	phy_selected = reg;
 	fprintf(trace(), "cpu1 PHY.OR   addr=0x%04x val=0x%04x\n", reg, val);
+	phy_mirror_seed(reg);
 	if (reg < MIRROR_PHY_SZ) mirror_phy[reg] |= val;
+	mirror_phy_all_cores(reg, 0xffff, val);
 }
 
 /*
@@ -950,10 +1025,12 @@ void __wrap_b43_phy_maskset(struct b43_wldev *dev, u16 reg, u16 mask, u16 set)
 	phy_selected = reg;
 	fprintf(trace(), "cpu1 PHY.MOD  addr=0x%04x val=0x%04x mask=0x%04x\n",
 		reg, set, (u16)~mask);
+	phy_mirror_seed(reg);
 	if (reg < MIRROR_PHY_SZ) {
 		mirror_phy[reg] = (mirror_phy[reg] & mask) | set;
 		phy_state_track(dev, reg, mirror_phy[reg]);
 	}
+	mirror_phy_all_cores(reg, mask, set);
 }
 
 /*

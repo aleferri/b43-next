@@ -205,6 +205,59 @@ reads of 0x4b0. The PHY PLL's request is wl's, in
 psm_corectlsts (0x4f0) after every core reset and taken back before the
 core's disable, with none in clk_ctl_st.
 
+### The AC-PHY rev 18: the MacBook Pro's BCM43602
+
+```sh
+./bcm43602_sta.py [--first] [CAPTURE-ops.txt.gz]
+```
+
+scores `../unit`'s `ac_trace full bcm43602` against a macOS bus capture of the
+card. Only the PHY port runs, not b43's core. The capture holds repeated chip
+starts. The script takes the last full one, and reads the first-init setting
+and the channel from it. It prints the three before the score. With `--first`
+it takes the first bring-up of a `vfio-boot` capture instead, which has no row
+in `baseline.tsv` yet. Both of its lines count all the port's ops, so the table
+load of a first bring-up is in them. It needs
+`$TRACES/bcm43602-rev1/macbook-pro-2015`.
+
+On 2026-12-24, `--min-block 8 --gap-tol 2`: `raw` 8202/19608 = 41.83%,
+PHY+radio+MAC 8197/8573 = 95.61%. "199 queues exhausted" counts the reads that
+the port makes of a register after the capture's values for it have run out.
+They get the last value written, or that of a read plan.
+
+Reads of the table write gate, PHY 0x019e, of
+0x0070 and of the registers that the temperature and idle-TSSI readings save do
+not come from the oracle but from the port's own writes (`AC_READ_MIRROR` of
+`../unit/wrap.c`). Only the value from before the port's first access is the
+capture's.
+In the capture only the driver changes 0x019e, apart from a chip reset, which
+clears it.
+
+`cmp_skip.py --by-kind` splits the `raw` line. The split is information only,
+and `baseline.tsv` does not hold it. The same run, PHY+radio+MAC:
+
+| kind | score | wrong |
+|---|---|---|
+| read | 1865/1939 = 96.18% | 0 |
+| write | 1635/1675 = 97.61% | 2 |
+| change bits | 1205/1338 = 90.06% | 4 |
+| table data | 2279/2279 = 100.00% | 0 |
+
+A read and the write of the same register right after it count as one change of
+bits. It is wrong when the capture changes a bit outside the port's mask, which
+the `raw` line does not see. No pair here does. Table data is wrong when the
+table or the cell differs, even with an equal value.
+
+The target power 0x0646 is 0x4a in the port and 0x46 in the capture on each
+core. The capture has other targets on other 2.4 GHz channels, 0x48 on
+channels 2-11 and 0x36 on channel 13. The SROM has one maxp2ga for the band, so
+a limit per channel is at work. The harness has no such limit.
+
+Some of the missing accesses are left out of the port on purpose. The macOS
+driver reads a PHY register and writes the same value back 60 times in this
+window where the port does nothing, 14 of them on 0x05ab. No bit changes, so
+the port does not repeat them, and the score counts them as missing.
+
 ### bcma's PMU against the stock attach
 
 ```sh

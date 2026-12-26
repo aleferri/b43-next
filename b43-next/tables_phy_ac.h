@@ -17,6 +17,9 @@ struct b43_wldev;
 /* Load the AC-PHY init tables into the PHY's table memory. */
 void b43_phy_ac_tables_init(struct b43_wldev *dev);
 
+/* The same step for PHY rev 18, whose set of tables is another one. */
+void b43_phy_ac_tables_init_rev18(struct b43_wldev *dev);
+
 /* Bulk write into one of the AC-PHY's internal tables. */
 void b43_actab_write_bulk(struct b43_wldev *dev,
 			  u16 id, u16 offset, u8 width,
@@ -63,6 +66,12 @@ extern const u16 b43_actab_rfseq_rx2tx_cmd[16];
 extern const u16 b43_actab_rfseq_tx2rx_cmd[16];
 extern const u16 b43_actab_rfseq_reset2rx_cmd[16];
 extern const u16 b43_actab_rfseq_reset2rx_dly[16];
+extern const u16 b43_actab_txgain_2g_rev18[128][3];
+extern const u16 b43_actab_rfseq_rx2tx_cmd_rev18[16];
+extern const u16 b43_actab_rfseq_rx2tx_dly_rev18[16];
+extern const u16 b43_actab_rfseq_tx2rx_cmd_rev18[16];
+extern const u16 b43_actab_rfseq_tx2rx_dly_rev18[16];
+extern const u16 b43_actab_rfseq_reset2rx_cmd_rev18[16];
 extern const u16 b43_actab_rfseq_updl_lpf_hpc[2];
 extern const u16 b43_actab_rfseq_updl_tia_hpc[2];
 extern const u16 b43_actab_rfseq_2_cmd[2][3][8];
@@ -81,6 +90,9 @@ extern const u8 b43_actab_fem_fc3_sub5_c2[32];
 extern const u8 b43_actab_fem_fc3_sub0_c0[32];
 extern const u8 b43_actab_fem_fc3_sub0_c1[32];
 extern const u8 b43_actab_fem_fc3_sub0_c2[32];
+extern const u8 b43_actab_fem_fc2_sub4_c0[256];
+extern const u8 b43_actab_fem_fc2_sub4_c1[64];
+extern const u8 b43_actab_fem_fc2_sub4_c2[64];
 
 struct b43_actab_nshp {
 	u16 nvar[5];

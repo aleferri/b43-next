@@ -74,6 +74,7 @@ struct b43_fw_hdr {
 			       const struct b43_txstatus *status);
 	bool txstatus_raw;	/* the status words kept in its raw[] */
 	bool tx_epoch;	/* TOE prefix bit bounds TX aggregate contexts */
+	bool tx_cookie_fifo;	/* cookie = FIFO | frame counter (937) */
 	u8 tx_len;
 	u8 tx_cookie;
 	u8 tx_rts_plcp;
@@ -99,6 +100,7 @@ extern const struct b43_fw_hdr b43_hdr_351;
 extern const struct b43_fw_hdr b43_hdr_410;
 extern const struct b43_fw_hdr b43_hdr_598;
 extern const struct b43_fw_hdr b43_ac_hdr_784;
+extern const struct b43_fw_hdr b43_ac_hdr_937;
 
 /* Everything b43 decides from the microcode it runs. */
 struct b43_fw_layout {
@@ -119,8 +121,9 @@ struct b43_fw_layout {
 	bool dfq_valid;		/* B43_MACCMD_DFQ_VALID from init on */
 	bool ampdu;		/* aggregates the frames flagged A-MPDU */
 	bool txbf;		/* transmit beamforming block */
+	bool amt_bssid_ta;	/* B43_AMT_F_TA on BSSID rows (937) */
 	bool deprecated;	/* warned about at load */
-	bool unknown;		/* a revision the table does not list */
+	bool unknown;		/* in part assumed, warned about at load */
 };
 
 struct b43_fw_range {

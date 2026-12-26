@@ -192,3 +192,25 @@ the core's reads.
 
 The harness does not simulate dynamic hardware, timing (`udelay` is a no-op),
 MAC races or scheduling.
+
+## The score baseline
+
+```
+make gate-ac-rev1 gate-ac-rev18
+```
+
+scores the port against the captures of one PHY family and exits non-zero when
+a segment has fewer equal pairs or more wrong values than its row of
+`baseline.tsv` allows. `.github/workflows/tests.yml` runs one job for each
+family. A row holds the least equal pairs and the most wrong values of
+`cmp_skip.py`'s `raw` line, which `cmp_skip.py --baseline` compares. Port
+accesses that the capture does not have lower the percentage, but do not fail
+the gate. A change that raises a score raises its row in the same commit.
+
+The rev 1 rows are the R7000's, the only board of that revision whose sweeps
+are in `b43-next-traces`. Their percentage is low, and only the counts are
+held. One reason is the format: the capture marks a table write with `TBL.WR`
+but has no write of the table registers 0x000d-0x0011 behind it, and the port
+emits both. In the cold channel 36 segment that is 18830 port writes against
+none. The port also has more `TBL.WR` there, 3517 against 97, which the format
+does not explain.

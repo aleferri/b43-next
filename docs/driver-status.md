@@ -25,7 +25,7 @@ is refused at the probe as an unsupported PHY.
 | HT | BCMA | rev 1 or lower, radio 2059 | b43's, retraced against wl on the BCM4331 |
 | LCN | BCMA | rev 1 or lower, radio 2064 | b43's, retraced against wl on the BCM4313 ([`test/phy_lcn`](../test/phy_lcn/README.md)) |
 | LCN40 | BCMA | rev 3, radio 2065 rev 0: the BCM43142 | partial, see [below](#the-lcn40-phy) |
-| AC | BCMA | rev 1 or lower, radio 2069 | BCM4352 and BCM4360 only, see [below](#the-ac-phy); rev 18 (BCM43602) is recognised, not up |
+| AC | BCMA | rev 1 or lower, radio 2069 | BCM4352 and BCM4360, see [below](#the-ac-phy); rev 18 (BCM43602) at 2.4 GHz, 20 MHz only |
 | AX | BCMA | core rev 130, AX-PHY rev 51 with two RF cores, radio 20704 | b67's driver (`b67-next/`), on bcma-next's BCA host only |
 
 ## The LP-PHY
@@ -120,12 +120,12 @@ end of each core reset and its release before the disable
 - `op_init()` accepts only the BCMA bus and chips `0x4352`/`0x4360`
   (`-EOPNOTSUPP` otherwise).
 - The BCM43602 (chip `0xaa52`, core rev 49, AC-PHY rev 18, radio 2069 rev 7)
-  was recognised on probe via PCI `new_id` and unloaded cleanly. The
-  driver selects `ucode49.fw`, `ac9initvals49.fw` and `ac9bsinitvals49.fw`.
-  The files were unavailable for that test. Firmware loading and interface
-  bring-up remain unverified. On rev 18, `op_init()` returns `-EOPNOTSUPP`
-  and the PHY and radio write paths in `switch_analog` and `software_rfkill`
-  are gated off. See [the sources and test limits](../PROVENANCE.md#bcm43602-core-rev-49).
+  has its own ops in `phy_ac_rev18.c`. It offers 2.4 GHz at 20 MHz, without
+  channel 14. A MacBook Pro (Early 2015) with `ucode49.fw` 937 joins a WPA2
+  network. TCP on channels 1 and 6 gives 37 to 42 Mbit/s down and 30 to 38
+  Mbit/s up, with the country KR and without TX A-MPDUs. 5 GHz, 40 MHz,
+  access point mode and beamforming are not tested.
+  See [the sources and test limits](../PROVENANCE.md#bcm43602-core-rev-49).
 - `op_switch_channel()` returns `-ESRCH` when the radio is not 2069 rev 4 or
   the channel table has no row for the frequency.
 - The 2069 channel table has 64 rows, 2412–2484 MHz and 5170–5825 MHz, keyed

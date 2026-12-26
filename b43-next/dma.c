@@ -1500,10 +1500,36 @@ err_destroy_bk:
 	return err;
 }
 
+/*
+ * Microcode 937 gave no TX status for the cookie of the other microcodes. It
+ * did for this form, which the TX statuses of the macOS driver have. The
+ * captures show it for FIFOs 0, 1 and 3, and 2 and 4 are assumed to follow.
+ * [capture-ref: bcm43602-rev1/macbook-pro-2015/traces/vfio-sta-2g6-20/
+ *   vfio-sta-redacted-ops.txt.gz; 20741 (0x5403), 20846 (0x5603)]
+ *
+ * A frame takes at least TX_SLOTS_MIN slots, so the counter differs between
+ * any two frames in a row.
+ */
+#define B43_COOKIE_FIFO_NR	0x0007
+#define B43_COOKIE_FIFO_COUNT	0x7E00
+
+static u16 cookie_fifo(const struct b43_dmaring *ring, int slot)
+{
+	return FIELD_PREP(B43_COOKIE_FIFO_NR, ring->index) |
+	       FIELD_PREP(B43_COOKIE_FIFO_COUNT, (slot / TX_SLOTS_MIN) &
+						 FIELD_MAX(B43_COOKIE_FIFO_COUNT));
+}
+
+static struct b43_dmaring *parse_cookie_fifo(struct b43_wldev *dev,
+					     u16 cookie, int *slot);
+
 /* Generate a cookie for the TX header. */
 static u16 generate_cookie(struct b43_dmaring *ring, int slot)
 {
 	u16 cookie;
+
+	if (ring->dev->fw.layout.hdr->tx_cookie_fifo)
+		return cookie_fifo(ring, slot);
 
 	/* Use the upper 4 bits of the cookie as
 	 * DMA controller ID and store the slot number
@@ -1526,6 +1552,9 @@ struct b43_dmaring *parse_cookie(struct b43_wldev *dev, u16 cookie, int *slot)
 {
 	struct b43_dma *dma = &dev->dma;
 	struct b43_dmaring *ring = NULL;
+
+	if (dev->fw.layout.hdr->tx_cookie_fifo)
+		return parse_cookie_fifo(dev, cookie, slot);
 
 	switch (cookie & 0xF000) {
 	case 0x1000:
@@ -2186,6 +2215,47 @@ static int tx_frame_slots(struct b43_dmaring *ring, int slot)
 		slot = next_slot(ring, slot);
 	}
 	return 0;
+}
+
+/*
+ * The ring holds more frames than the counter counts. Statuses come in the
+ * order of the ring, so the oldest frame that matches is the one.
+ */
+static struct b43_dmaring *parse_cookie_fifo(struct b43_wldev *dev,
+					     u16 cookie, int *slot)
+{
+	struct b43_dmaring *rings[] = {
+		dev->dma.tx_ring_AC_BK, dev->dma.tx_ring_AC_BE,
+		dev->dma.tx_ring_AC_VI, dev->dma.tx_ring_AC_VO,
+		dev->dma.tx_ring_mcast,
+	};
+	unsigned int fifo = FIELD_GET(B43_COOKIE_FIFO_NR, cookie);
+	struct b43_dmaring *ring;
+	int s, n, used;
+
+	ring = fifo < ARRAY_SIZE(rings) ? rings[fifo] : NULL;
+	if (unlikely(!ring)) {
+		b43warn(dev->wl, "TX-status contains invalid cookie: 0x%04X\n",
+			cookie);
+		return NULL;
+	}
+
+	cookie &= B43_COOKIE_FIFO_NR | B43_COOKIE_FIFO_COUNT;
+	s = first_used_slot(ring);
+	for (used = 0; used < ring->used_slots; used += n) {
+		if (cookie_fifo(ring, s) == cookie) {
+			*slot = s;
+			return ring;
+		}
+		n = tx_frame_slots(ring, s);
+		if (!n)
+			break;
+		s = (s + n) % ring->nr_slots;
+	}
+	b43dbg(dev->wl, "TX status cookie 0x%04X matches no frame on DMA ring %d (%d slots used)\n",
+	       cookie, ring->index, ring->used_slots);
+	*slot = -1;
+	return ring;
 }
 
 static void dma_tx_wake(struct b43_wldev *dev, struct b43_dmaring *ring)

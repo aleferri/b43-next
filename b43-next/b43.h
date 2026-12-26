@@ -486,7 +486,8 @@ enum {
 #define B43_AMT_F_VALID			0x8000
 #define B43_AMT_F_BSSID			(B43_AMT_F_VALID | 0x0002)
 #define B43_AMT_F_SELF			(B43_AMT_F_VALID | 0x0008)
-#define B43_AMT_F_KEY			(B43_AMT_F_VALID | 0x0004)
+#define B43_AMT_F_TA			0x0004
+#define B43_AMT_F_KEY			(B43_AMT_F_VALID | B43_AMT_F_TA)
 /*
  * The further AP interfaces of a multi-BSS setup take the rows below the
  * BSSID, matched as the receiver address (A1) and as the BSSID (A3), above
