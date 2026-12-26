@@ -61,11 +61,11 @@ CFG80211_CERTIFICATION_ONUS, lets an AP on the AC-PHY run on radar
 channels (tested on the RT-AC66U B1 only, not a certified detector).
 `B43_NEXT_CSA=y` lets an AP switch channels with channel switch
 announcements (hostapd's `chan_switch`).
-`B43_NEXT_BCM43602=y` adds the PCI ID of the BCM43602 (14e4:43ba), which the
-kernel's brcmfmac also drives. The driver supports only the front end of the
-MacBook Pro (Early 2015) and refuses other boards, which then have no Wi-Fi
-until b43-next is unloaded. The installed udev rule gives the card to
-b43-next. Without the rule, block brcmfmac first.
+`B43_NEXT_BCM43602=y` adds the PCI ID of the BCM43602 in the MacBook Pro 2015
+(14e4:43ba, subsystem 106b:0133). The build flag is off by default. The
+kernel's brcmfmac has the same ID, so enable the build flag and unload
+brcmfmac first. The frontend is currently only tested against MacBook Pro
+2015, use at your own risk.
 `B43_NEXT_KERNEL_BUS=y` builds the driver alone, on the kernel's bcma and
 ssb instead of its own copies (bcma-next, ssb-next), for the buses the
 kernel has: the cores then come from the kernel's bus, the SoC's own
