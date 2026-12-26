@@ -3830,9 +3830,8 @@ static int b43_bufmem_init_rev49(struct b43_wldev *dev)
 
 	b43_write16(dev, B43_MMIO_XMTFIFOFLUSH, 0x0560);
 	b43_write16(dev, B43_MMIO_XMTFIFOCMD, 0x0005);
-	read_poll_timeout_atomic(b43_read16, v, !(v & 0x0001), 10, 1000, false,
-				 dev, B43_MMIO_XMTFIFOCMD);
-	if (b43_read16(dev, B43_MMIO_XMTFIFOCMD) & 0x0001)
+	if (read_poll_timeout_atomic(b43_read16, v, !(v & 0x0001), 10, 1000,
+				     false, dev, B43_MMIO_XMTFIFOCMD))
 		return -ETIMEDOUT;
 
 	for (i = 0; i < ARRAY_SIZE(fifos); i++) {

@@ -44,6 +44,7 @@ static unsigned int warnings;
 
 #define B43_WARN_ON(x)		assert(!(x))
 #define b43warn(...)		(++warnings)
+#define b43dbg(...)		((void)0)
 #define unlikely(x)		(x)
 #define ARRAY_SIZE(a)		(sizeof(a) / sizeof((a)[0]))
 #define FIELD_MAX(mask)		((mask) >> __builtin_ctz(mask))
