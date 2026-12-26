@@ -30,6 +30,7 @@
 #define  BCMN_IOCTL_CLK			0x0001
 #define  BCMN_IOCTL_FGC			0x0002
 #define  BCMN_IOCTL_CORE_BITS		0x3FFC
+#define  BCMN_IOCTL_ARM_CPUHALT		0x0020	/* ARM CR4 and CA7 */
 #define  BCMN_IOCTL_PME_EN		0x4000
 #define  BCMN_IOCTL_BIST_EN		0x8000
 #define BCMN_IOST			0x0500 /* IO status */

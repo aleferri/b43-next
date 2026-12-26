@@ -142,6 +142,31 @@ static void bcmn_host_pci_awrite32(struct bcmn_device *core, u16 offset,
 	iowrite32(value, core->bus->mmio + (1 * BCMN_CORE_SIZE) + offset);
 }
 
+/*
+ * The second wrapper in the first one's window. The next access to the core
+ * or its first wrapper sets the windows again.
+ */
+static void __iomem *bcmn_host_pci_wrap2(struct bcmn_device *core)
+{
+	int win2 = core->bus->host_is_pcie2 ?
+		BCMN_PCIE2_BAR0_WIN2 : BCMN_PCI_BAR0_WIN2;
+
+	pci_write_config_dword(core->bus->host_pci, win2, core->wrap2);
+	core->bus->mapped_core = NULL;
+	return core->bus->mmio + (1 * BCMN_CORE_SIZE);
+}
+
+static u32 bcmn_host_pci_aread32_wrap2(struct bcmn_device *core, u16 offset)
+{
+	return ioread32(bcmn_host_pci_wrap2(core) + offset);
+}
+
+static void bcmn_host_pci_awrite32_wrap2(struct bcmn_device *core, u16 offset,
+					 u32 value)
+{
+	iowrite32(value, bcmn_host_pci_wrap2(core) + offset);
+}
+
 static const struct bcmn_host_ops bcmn_host_pci_ops = {
 	.read8		= bcmn_host_pci_read8,
 	.read16		= bcmn_host_pci_read16,
@@ -155,6 +180,8 @@ static const struct bcmn_host_ops bcmn_host_pci_ops = {
 #endif
 	.aread32	= bcmn_host_pci_aread32,
 	.awrite32	= bcmn_host_pci_awrite32,
+	.aread32_wrap2	= bcmn_host_pci_aread32_wrap2,
+	.awrite32_wrap2	= bcmn_host_pci_awrite32_wrap2,
 };
 
 static int bcmn_host_pci_probe(struct pci_dev *dev,
@@ -267,6 +294,8 @@ static const struct pci_device_id bcmn_pci_bridge_tbl[] = {
 	{ PCI_DEVICE_SUB(PCI_VENDOR_ID_BROADCOM, 0x4365, PCI_VENDOR_ID_FOXCONN, 0xe092) },
 	{ PCI_DEVICE_SUB(PCI_VENDOR_ID_BROADCOM, 0x4365, PCI_VENDOR_ID_HP, 0x2230) },
 	{ PCI_DEVICE_SUB(PCI_VENDOR_ID_BROADCOM, 0x4365, PCI_VENDOR_ID_HP, 0x804a) },
+	/* The BCM43664 of the Askey RTV1907, as dhd leaves it */
+	{ PCI_DEVICE_SUB(PCI_VENDOR_ID_BROADCOM, 0x4365, PCI_VENDOR_ID_BROADCOM, 0x4365) },
 	{ PCI_DEVICE(PCI_VENDOR_ID_BROADCOM, 0x43a0) },
 	{ PCI_DEVICE(PCI_VENDOR_ID_BROADCOM, 0x43a9) },
 	{ PCI_DEVICE(PCI_VENDOR_ID_BROADCOM, 0x43aa) },

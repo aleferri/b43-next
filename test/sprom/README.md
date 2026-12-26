@@ -14,6 +14,7 @@ $ make check               # $TRACES/dsl3580l/wl1_*.txt (raw mode)
 $ make check-d6220         # $TRACES/d6220/wl1_*.txt (raw mode)
 $ make check-bcm4360usb    # synth-mode round trip on vectors/bcm4360usb.nvram
 $ make check-agcombo       # synth-mode round trip on $TRACES/vd625-agcombo/wl1_nvram.txt
+$ make check-rtv1907       # rev 13: $TRACES/bcm43664-rev4/askey-rtv1907/srom/*_map.bin
 ```
 
 Against another vector:
@@ -32,6 +33,24 @@ is 0 if nothing failed.
 | D6220 (raw) | 82 PASS / 0 FAIL / 2 INFO | the same two |
 | agcombo (synth) | 83 PASS / 0 FAIL / 1 INFO | `country_code` |
 | bcm4360usb (synth) | 32 PASS / 0 FAIL / 52 INFO | keys missing from the minimal NVRAM template |
+| RTV1907 rev 13 maps, all ten | 122 PASS / 0 FAIL / 6 INFO | `boardrev`, `boardflags`, `boardflags2`: not in the firmware's tables; `txchain`, `rxchain`: all ones, not emitted; `ccode` |
+
+## Rev 13
+
+The BCA boards keep their SROM as a map file; the RTV1907's, of the BCM4365,
+BCM4366 and BCM43664, are rev 13, 590 words. Their CRC does not match, as on
+the BCA boards' rev 11 maps. Rev 13 keeps every rev 11 field outside the
+per-chain blocks where rev 11 has it; the blocks move to words 0x100, 0x148,
+0x190 and 0x200, 0x48 words each, and the 5 GHz mid and high rx gains leave
+them for words 0x1e3-0x1e5 and, for chain 3, 0x61.
+
+The other decoder is the stock firmware's own tables: `srom_layout.py`
+writes `srom13_layout.txt` from the variable tables of the RTV1907's
+`rtecdc.bin` 10.10.122.309, with wl.ko 7.14.164's for the names the image
+has in ROM, and `decode_r13.py` decodes a map with it into the raw words and
+an NVRAM dump for `./test`. The chains' bases are not in the tables: they are
+the four 0x48-word areas the rev 13 globals leave free, which hold the
+blocks on every map.
 
 ## Synth mode
 

@@ -39,22 +39,25 @@ struct ssbn_sprom_core_pwr_info {
 	u8 maxpwr_2g, maxpwr_5gl, maxpwr_5g, maxpwr_5gh;
 	u16 pa_2g[4], pa_5gl[4], pa_5g[4], pa_5gh[4];
 
-	/* SROM rev 11 */
+	/*
+	 * SROM rev 11 to 13. Rev 11: 4 sub-bands of 3 PA coefficients on 5
+	 * GHz, 3 on 2.4. Revs 12 and 13: 5 sub-bands of 4, 4, and the 40 and
+	 * 80 MHz ones.
+	 */
 	u8 maxp2ga;
-	u8 maxp5ga[4];
-	u16 pa2ga[3];
-	u16 pa5ga[12];
-
-	u8 maxp5gb4a;		/* SROM rev 12 fifth sub-band */
-	u16 pa5ga_r12[20];
-	u16 pa5ga_r12_bw80[2][4];
+	u8 maxp5ga[5];
+	u16 pa2ga[4];
+	u16 pa5ga[20];
+	u16 pa2g40a[4];
+	u16 pa5g40a[20];
+	u16 pa5g80a[20];
 };
 
-/* Per-band rx gain context, one value per RF chain. SROM rev 11. */
+/* Per-band rx gain context, one value per RF chain. SROM rev 11 to 13. */
 struct ssbn_sprom_rxgains {
-	u8 elnagain[3];
-	u8 triso[3];
-	u8 trelnabyp[3];
+	u8 elnagain[4];
+	u8 triso[4];
+	u8 trelnabyp[4];
 };
 
 struct ssbn_sprom {
@@ -246,7 +249,6 @@ struct ssbn_sprom {
 	/* Antenna gain in quarter dB, per band: agbg0 for 2.4 GHz, aga0 for
 	 * 5 GHz, decoded by ssbn_sprom_antgain_qdb(). */
 	s8 antenna_gain_qdb[2];
-	s8 antenna_gain_r12_qdb[2][3]; /* band, chain */
 	u16 dot11agofdmhrbw202gpo;
 	u16 ofdmlrbw202gpo;
 	u32 mcsbw805glpo;

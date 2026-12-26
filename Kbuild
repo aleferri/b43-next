@@ -93,6 +93,10 @@ ifneq ($(filter ax,$(b43n-phys-built)),)
 bcmn-opts += HOST_SOC_BCA
 endif
 endif
+# The ChipCommon GPIOs of a PCI card as a gpiochip, for gpio-hog nodes in the DT
+ifneq ($(CONFIG_GPIOLIB),)
+bcmn-opts += DRIVER_GPIO
+endif
 ifneq ($(CONFIG_MAC80211_LEDS),)
 ifneq ($(CONFIG_LEDS_CLASS),)
 b43n-opts += LEDS
@@ -163,11 +167,15 @@ b43-next-y += $(addprefix bcma-next/, \
 	driver_chipcommon.o driver_chipcommon_pmu.o driver_chipcommon_b.o)
 b43-next-$(CONFIG_BCMN_DRIVER_PCI) += bcma-next/driver_pci.o bcma-next/driver_pcie2.o
 b43-next-$(CONFIG_BCMN_HOST_PCI) += bcma-next/host_pci.o
+b43-next-$(CONFIG_BCMN_DRIVER_GPIO) += bcma-next/driver_gpio.o
 b43-next-$(CONFIG_BCMN_HOST_SOC_BCM6362) += bcma-next/host_soc_bcm6362.o
 b43-next-$(CONFIG_BCMN_HOST_SOC_BCA) += bcma-next/host_soc_bca.o
 endif
 
-b43-next-$(CONFIG_BCM47XX_NVRAM) += nvram/bcm47xx_sprom.o
+# bcma builds read a board's NVRAM text with it, without the platform's NVRAM
+ifneq ($(CONFIG_BCM47XX_NVRAM)$(CONFIG_B43_NEXT_BCMA),)
+b43-next-y += nvram/bcm47xx_sprom.o
+endif
 endif
 
 include $(src)/b43-next/files.mk
@@ -188,3 +196,6 @@ b43-next-$(CONFIG_B43_NEXT_CALSTAT) += $(call b43n-obj,$(b43n-calstat))
 
 include $(src)/b67-next/files.mk
 b43-next-$(CONFIG_B43_NEXT_PHY_AX) += $(addprefix b67-next/,$(b67n-src:.c=.o))
+ifeq ($(CONFIG_B43_NEXT_PHY_AX)$(CONFIG_B43_NEXT_PHY_AC),yy)
+b43-next-y += $(addprefix b67-next/,$(b67n-ac:.c=.o))
+endif
