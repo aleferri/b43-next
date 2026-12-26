@@ -976,16 +976,22 @@ static void b43_write_macaddr_template_ac(struct b43_wldev *dev, const u8 *mac)
 			  get_unaligned_le16(mac + 4));
 }
 
+static bool b43_mbss_shm(struct b43_wldev *dev);
+static const u8 *b43_mbss_shm_pick(struct b43_wl *wl, const u8 **block);
+
 static void b43_write_mac_bssid_templates(struct b43_wldev *dev)
 {
 	const u8 *mac;
 	const u8 *bssid;
+	const u8 *block;
 	u8 mac_bssid[ETH_ALEN * 2] __aligned(2);
 	int i;
 	u32 tmp;
 
 	bssid = dev->wl->bssid;
 	mac = dev->wl->mac_addr;
+	if (b43_mbss_shm(dev))
+		mac = b43_mbss_shm_pick(dev->wl, &block);
 
 	b43_macfilter_set(dev, B43_MACFILTER_BSSID, bssid);
 
@@ -1229,15 +1235,53 @@ static bool b43_mbss_shm(struct b43_wldev *dev)
 	       dev->fw.rev == B43_MBSS_SHM_FW_REV;
 }
 
-/* The address of the first further AP, which sets their block */
-static const u8 *b43_mbss_block(struct b43_wl *wl)
+static bool b43_mbss_same_block(const u8 *a, const u8 *b)
 {
-	unsigned int i;
+	return !memcmp(a, b, ETH_ALEN - 1) &&
+	       !((a[5] ^ b[5]) & ~(B43_MBSS_MAX - 1));
+}
 
+/*
+ * Which address goes to the MACFILTER self port, and which block the others
+ * are matched by. The port takes any address, the block only four adjacent
+ * ones, so what counts is the addresses and not which interface came first:
+ * a further AP with the factory address takes the port when the others have
+ * block addresses. The first AP keeps the port wherever that works.
+ * The template RAM gets the address of the port too, as the two are the same
+ * with one interface.
+ */
+static const u8 *b43_mbss_shm_pick(struct b43_wl *wl, const u8 **block)
+{
+	const u8 *a[B43_MBSS_MAX];
+	unsigned int i, self, n = 0;
+
+	a[n++] = wl->mac_addr;
 	for (i = 0; i < ARRAY_SIZE(wl->mbss_vif); i++)
 		if (wl->mbss_vif[i])
-			return wl->mbss_vif[i]->addr;
-	return NULL;
+			a[n++] = wl->mbss_vif[i]->addr;
+
+	*block = NULL;
+	if (n == 1)
+		return a[0];
+	for (self = 0; self < n; self++) {
+		*block = a[self ? 0 : 1];
+		for (i = 0; i < n; i++)
+			if (i != self && !b43_mbss_same_block(a[i], *block))
+				break;
+		if (i == n)
+			return a[self];
+	}
+	*block = a[1];
+	return a[0];
+}
+
+static void b43_mbss_shm_check(struct b43_wl *wl, const u8 *self,
+			       const u8 *block, const struct ieee80211_vif *vif)
+{
+	if (vif && !ether_addr_equal(vif->addr, self) &&
+	    !b43_mbss_same_block(vif->addr, block))
+		b43warn(wl, "AP %pM gets no frames: outside the BSSID block of %pM\n",
+			vif->addr, block);
 }
 
 /*
@@ -1253,11 +1297,13 @@ static void b43_mbss_shm_upload(struct b43_wldev *dev)
 {
 	struct b43_wl *wl = dev->wl;
 	u16 mask = B43_MBSS_MAX - 1;
-	const u8 *m;
+	const u8 *m, *self;
+	unsigned int i;
 
 	if (!b43_mbss_shm(dev))
 		return;
-	m = b43_mbss_block(wl);
+	self = b43_mbss_shm_pick(wl, &m);
+	b43_macfilter_set(dev, B43_MACFILTER_SELF, self);
 	if (!m) {
 		b43_shm_write16(dev, B43_SHM_SHARED, B43_SHM_SH_MBSS_BASE, 0);
 		b43_shm_write16(dev, B43_SHM_SHARED, B43_SHM_SH_MBSS_BASE + 2, 0);
@@ -1272,18 +1318,22 @@ static void b43_mbss_shm_upload(struct b43_wldev *dev)
 	b43_shm_write16(dev, B43_SHM_SHARED, B43_SHM_SH_MBSS_BASE + 4,
 			m[4] | (m[5] & ~mask) << 8);
 	b43_shm_write16(dev, B43_SHM_SHARED, B43_SHM_SH_MBSS_MASK, mask);
-	b43dbg(wl, "Multi-AP: base %pM mask 0x%x\n", m, mask);
+	for (i = 0; i < ARRAY_SIZE(wl->mbss_vif); i++)
+		b43_mbss_shm_check(wl, self, m, wl->mbss_vif[i]);
+	b43dbg(wl, "Multi-AP: self %pM base %pM mask 0x%x\n", self, m, mask);
 }
 
 /* A further AP's row in the wide table, or the BCM4331's base address */
 static void b43_mbss_match(struct b43_wldev *dev, unsigned int i,
 			   const u8 *addr)
 {
-	if (b43_amt_wide(dev))
+	if (b43_amt_wide(dev)) {
 		b43_amt_write(dev, B43_AMT_MBSS(i), addr,
 			      addr ? B43_AMT_F_MBSS : 0);
-	else
+	} else {
 		b43_mbss_shm_upload(dev);
+		b43_write_mac_bssid_templates(dev);
+	}
 }
 
 static void b43_upload_card_macaddress(struct b43_wldev *dev)
@@ -1291,7 +1341,8 @@ static void b43_upload_card_macaddress(struct b43_wldev *dev)
 	b43_mbss_amt_upload(dev);
 	b43_mbss_shm_upload(dev);
 	b43_write_mac_bssid_templates(dev);
-	b43_macfilter_set(dev, B43_MACFILTER_SELF, dev->wl->mac_addr);
+	if (!b43_mbss_shm(dev))
+		b43_macfilter_set(dev, B43_MACFILTER_SELF, dev->wl->mac_addr);
 	if (dev->phy.type == B43_PHYTYPE_AC) {
 		b43_write_macaddr_template_ac(dev, dev->wl->mac_addr);
 		b43_shm_macaddr_set(dev, dev->wl->mac_addr);
@@ -7836,8 +7887,6 @@ static int b43_op_add_interface(struct ieee80211_hw *hw,
 	if (wl->operating) {
 		unsigned int i;
 
-		const u8 *block;
-
 		if (vif->type != NL80211_IFTYPE_AP ||
 		    wl->if_type != NL80211_IFTYPE_AP)
 			goto out_mutex_unlock;
@@ -7851,16 +7900,11 @@ static int b43_op_add_interface(struct ieee80211_hw *hw,
 		    (dev->phy.type != B43_PHYTYPE_AC || !b43_amt_wide(dev)))
 			goto out_mutex_unlock;
 		/*
-		 * The BCM4331's ucode matches one base address under a mask:
-		 * an AP outside that block gets no frames at all. Only warn:
-		 * refusing it makes hostapd fail every AP on the radio.
+		 * The BCM4331's ucode matches one base address under a mask: an
+		 * AP that fits neither the block nor the self port gets no
+		 * frames at all. b43_mbss_shm_check() only warns: refusing it
+		 * makes hostapd fail every AP on the radio.
 		 */
-		block = b43_mbss_block(wl);
-		if (b43_mbss_shm(dev) && block &&
-		    (memcmp(vif->addr, block, ETH_ALEN - 1) ||
-		     ((vif->addr[5] ^ block[5]) & ~(B43_MBSS_MAX - 1))))
-			b43warn(wl, "AP %pM gets no frames: outside the BSSID block of %pM\n",
-				vif->addr, block);
 		for (i = 0; i < ARRAY_SIZE(wl->mbss_vif); i++) {
 			if (wl->mbss_vif[i])
 				continue;
