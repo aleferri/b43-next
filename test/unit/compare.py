@@ -951,6 +951,20 @@ def op_forms(raws, profile):
         return tracelib.unfold_bus_seq(raws)
     return [normalize_op(r) for r in raws]
 
+OBJ_SPACE = re.compile(r'^(OBJ\.(?:RD|WR)) addr=(0x[0-9a-f]+)( .*sel=(0x[0-9a-f]+).*)$')
+
+def fold_obj_index(op):
+    """A vendor object access outside shared memory in the bus's terms.
+
+    The wl-diag hooks give every object space's address in bytes, so scratch
+    word 3 is addr=0x000c sel=0x20000; at the bus (test/integration) the
+    index-addressed spaces are traced by their word index, addr=0x0003.
+    Shared memory is in bytes on both sides, and norm() has dropped its sel=."""
+    m = OBJ_SPACE.match(op)
+    if not m:
+        return op
+    return f'{m.group(1)} addr=0x{int(m.group(2), 16) // 4:x}{m.group(3)}'
+
 VENDOR_MOD = re.compile(r'^((?:PHY|RAD)\.MOD addr=\S+) val=(0x[0-9a-f]+) mask=(0x[0-9a-f]+)$')
 
 def mask_vendor_mod(op):
@@ -984,6 +998,8 @@ def load_vendor(path, ep_range, profile=None, expanded=None):
         raws.append(m.group(1))
     raws = expand_bulk_heads(raws, expanded)
     ops = [mask_vendor_mod(o) for o in op_forms(raws, profile)]
+    if profile == 'bus':
+        ops = [fold_obj_index(o) for o in ops]
     return drop_shadow_ops(resolve_wide_reads(ops))
 
 def load_test(path, profile=None):
