@@ -24,26 +24,16 @@ jobs:
             BUILD=build-bcma B43_NEXT_PHYS=lcn,lcn40,ac,ax
 
   # The driver on the kernel's bcma and ssb, as OpenWrt's kmod-b43-next. Linux
-  # 6.18 lacks some SROM fields that it reads: they are in OpenWrt's patches.
+  # 6.18 lacks some SROM fields that it reads: they are in OpenWrt's patches,
+  # whose include/linux hunks are kept in test/kbus/806-include.patch.
   kernel-bus:
     runs-on: ubuntu-latest
     container: alpine:3.23 # Linux 6.18
-    env:
-      OPENWRT: bded41619be254422f4a10848949c67243f38f60 # openwrt/openwrt#26717
     steps:
-      - run: apk add build-base git linux-lts-dev
+      - run: apk add build-base linux-lts-dev patch
       - uses: actions/checkout@v7
-      - name: headers
-        run: |
-          git init -q /tmp/openwrt
-          cd /tmp/openwrt
-          git remote add origin https://github.com/openwrt/openwrt
-          git fetch -q --depth 1 --filter=blob:none origin $OPENWRT
-          git checkout -q $OPENWRT -- target/linux/generic/pending-6.18
-          cd /lib/modules/*/build
-          for p in /tmp/openwrt/target/linux/generic/pending-6.18/806-*.patch; do
-            git apply --include='include/linux/*' $p
-          done
+      # OpenWrt's SROM fields of the kernel's bcma and ssb (test/kbus/806-include.patch)
+      - run: patch -d $(echo /lib/modules/*/build) -p1 < test/kbus/806-include.patch
       - run: |
           make -j4 KSRC=$(echo /lib/modules/*/build) KCFLAGS=-Werror \
             B43_NEXT_KERNEL_BUS=y
