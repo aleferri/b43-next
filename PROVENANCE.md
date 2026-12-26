@@ -10,9 +10,10 @@ public. The BCM43602 format and symbol references are listed below.
 
 ## BCM43602 (core rev 49)
 
-The reference is Broadcom's 43602 tree at
+The reference for the SROM is Broadcom's 43602 tree at
 [afeng11/43602, ccf6c7adde7f218242dcb312d6a0f09247e2a221](https://github.com/afeng11/43602/tree/ccf6c7adde7f218242dcb312d6a0f09247e2a221/43602/src).
-Paths below are relative to `43602/src`.
+Paths below are relative to `43602/src`. The three files named here carry
+an ISC permission notice.
 
 - `include/bcmsrom_fmt.h` and `include/bcmsrom_tbl.h` give word offsets,
   masks and field order. Rev 12 has 512 words. Paths start at 256, 328
@@ -25,10 +26,28 @@ Paths below are relative to `43602/src`.
   72–74. The synthetic vector (`make -C test/sprom check-r12`) checks
   this order. The [public MacBook capture](https://github.com/aleferri/b43-next-traces/tree/main/bcm43602-rev1/macbook-pro-2015#redaction)
   zeros those words, so matching the card's address remains unverified.
-- `wl/sys/d11ucode.h` and `wl/sys/d11ucode_ge40.c` name
-  `d11ucode49`, `d11ac9initvals49` and `d11ac9bsinitvals49`.
-  The driver drops the `d11` prefix and appends `.fw` for its requests.
-  These names establish neither availability nor successful loading.
+
+The driver requests `ucode49.fw`, `ac9initvals49.fw` and `ac9bsinitvals49.fw`
+for core rev 49. The symbol table of `wl.ko` in FreshTomato's
+[2026.5 release for the R7000](https://freshtomato.org/downloads/freshtomato-arm/2026/2026.5/)
+(`freshtomato-R7000-K26ARM-2026.5-AIO-64K.zip`) lists `d11ucode49`,
+`d11ac9initvals49` and `d11ac9bsinitvals49`. The sha256 of the zip file is
+`2eb8d01181fc2c920c849d209de2e8bf0727b7523e3121bca45ed5a0ba27ec4a`, the value
+in the `SHA256SUM` file of the release. The sha256 of `wl.ko` is
+`324566bcb7b34823a590acf76b77b8c4095edc47c74308bae9d0af02e8112a3c`.
+The module is the source of the names only. They establish neither
+availability nor successful loading.
+
+The MAC setup of this core takes its values from the macOS captures: the
+buffer memory, the TX frame ID and the flag of the BSSID row. The code names
+the capture next to them, and follows b43's own setup of core rev 42.
+
+The tests of this core run microcode 937 as the macOS driver uploads it,
+rebuilt from a bus capture with `b43trace fw-from-capture`. The published
+captures leave out the contents of the upload.
+
+All sources of this section are public and open without a login: the 43602 tree
+on GitHub, the FreshTomato release and the macOS captures.
 
 ## Captures
 
