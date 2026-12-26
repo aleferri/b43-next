@@ -75,7 +75,7 @@ static struct b43_wldev        g_wldev;
 
 /* The header geometries are in xmit.c, outside the link. */
 const struct b43_fw_hdr b43_hdr_351, b43_hdr_410, b43_hdr_598,
-			b43_ac_hdr_784;
+			b43_ac_hdr_784, b43_ac_hdr_937;
 
 /*
  * Bit 0 of PHY 0x0270 is the RX-IQ measurement's start flag and the hardware
