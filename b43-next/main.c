@@ -22,6 +22,7 @@
 
 */
 
+#include <linux/cpumask.h>
 #include <linux/delay.h>
 #include <linux/init.h>
 #include <linux/module.h>
@@ -2940,6 +2941,8 @@ static void b43_rx_deliver(struct b43_wl *wl)
 	local_bh_enable();
 }
 
+static void b43_tx_fill(struct b43_wl *wl);
+
 static irqreturn_t b43_interrupt_thread_handler(int irq, void *dev_id)
 {
 	struct b43_wldev *dev = dev_id;
@@ -2947,6 +2950,12 @@ static irqreturn_t b43_interrupt_thread_handler(int irq, void *dev_id)
 	scoped_guard(mutex, &dev->wl->mutex)
 		b43_do_interrupt_thread(dev);
 	b43_rx_deliver(dev->wl);
+	if (dev->phy.type == B43_PHYTYPE_AC && num_online_cpus() == 1) {
+		local_bh_disable();
+		scoped_guard(mutex_try, &dev->wl->mutex)
+			b43_tx_fill(dev->wl);
+		local_bh_enable();
+	}
 
 	return IRQ_HANDLED;
 }
@@ -4575,16 +4584,14 @@ static bool b43_tx_is_ofdm(struct b43_wldev *dev, struct sk_buff *skb)
 	return rate && b43_is_ofdm_rate(rate->hw_value);
 }
 
-static void b43_tx_work(struct work_struct *work)
+static void b43_tx_fill(struct b43_wl *wl)
 {
-	struct b43_wl *wl = container_of(work, struct b43_wl, tx_work);
 	struct b43_wldev *dev;
 	struct sk_buff *skb;
 	bool ofdm_seen = false;
 	int queue_num;
 	int err = 0;
 
-	guard(mutex)(&wl->mutex);
 	dev = wl->current_dev;
 	if (unlikely(!dev || b43_status(dev) < B43_STAT_STARTED))
 		return;
@@ -4629,6 +4636,14 @@ again:
 #if B43_DEBUG
 	dev->tx_count++;
 #endif
+}
+
+static void b43_tx_work(struct work_struct *work)
+{
+	struct b43_wl *wl = container_of(work, struct b43_wl, tx_work);
+
+	guard(mutex)(&wl->mutex);
+	b43_tx_fill(wl);
 }
 
 static void b43_op_tx(struct ieee80211_hw *hw,
@@ -4686,9 +4701,9 @@ static void b43_op_tx(struct ieee80211_hw *hw,
  * b43_op_tx().
  */
 /*
- * Only full-size MSDUs go into an A-MSDU: with a OnePlus Nord 2 two rooms
- * away, aggregating everything took its uplink from 121 to 85 Mbit/s (the
- * TCP ACKs we send it wait for a partner), aggregating MSDUs of 1000
+ * A station sent only short MSDUs gets no A-MSDUs: with a OnePlus Nord 2 two
+ * rooms away, aggregating everything took its uplink from 121 to 85 Mbit/s
+ * (the TCP ACKs we send it wait for a partner), aggregating MSDUs of 1000
  * bytes and more kept it (125) and its downlink (172 against 173).
  *
  * And only onto a frame of the fast transmit path: that one has the room for
@@ -4706,9 +4721,22 @@ static bool b43_op_can_aggregate_in_amsdu(struct ieee80211_hw *hw,
 					  struct sk_buff *head,
 					  struct sk_buff *skb)
 {
-	return skb->len >= 1000 &&
-	       IEEE80211_SKB_CB(head)->control.flags &
-	       IEEE80211_TX_CTRL_FAST_XMIT;
+	const struct ieee80211_tx_info *info = IEEE80211_SKB_CB(head);
+	const struct ieee80211_hdr *hdr = (const void *)head->data;
+	struct ieee80211_sta *sta;
+	unsigned long full;
+
+	if (!(info->control.flags & IEEE80211_TX_CTRL_FAST_XMIT))
+		return false;
+	if (skb->len >= B43_TX_FULL_MSDU_LEN)
+		return true;
+	if (!ieee80211_hw_check(hw, TX_FRAG_LIST))
+		return false;
+	sta = ieee80211_find_sta(info->control.vif, hdr->addr1);
+	if (!sta)
+		return false;
+	full = READ_ONCE(((struct b43_sta *)sta->drv_priv)->tx_full_jiffies);
+	return time_in_range(jiffies, full, full + HZ / 10);
 }
 
 static bool b43_tx_pulls(struct b43_wldev *dev)
@@ -4752,6 +4780,7 @@ static int b43_tx_pull_round(struct b43_wldev *dev, int ac, bool ofdm_op)
 	struct ieee80211_hw *hw = wl->hw;
 	struct b43_ampdu_tx_tid *t;
 	struct ieee80211_txq *txq;
+	struct b43_sta *bsta;
 	struct sk_buff *skb;
 	bool ht = b43_ampdu_tx_host(dev);
 	int err, taken = 0;
@@ -4790,6 +4819,11 @@ static int b43_tx_pull_round(struct b43_wldev *dev, int ac, bool ofdm_op)
 				break;
 			}
 			b43_tx_update_hwps(dev, skb);
+			if (!ht && txq->sta &&
+			    skb_headlen(skb) >= B43_TX_FULL_MSDU_LEN) {
+				bsta = (struct b43_sta *)txq->sta->drv_priv;
+				WRITE_ONCE(bsta->tx_full_jiffies, jiffies);
+			}
 			err = b43_dma_tx(dev, skb);
 			if (err == -ENOSPC) {
 				skb_queue_head(&wl->tx_queue[ac], skb);
@@ -7133,7 +7167,7 @@ static int b43_txfifo_init_ht(struct b43_wldev *dev)
 
 	lockdep_assert_held(&dev->wl->mutex);
 	/* Run only during core initialization, before allocating DMA rings.
-	 * tx_work cannot submit before STARTED and holds this same mutex. */
+	 * b43_tx_fill() submits nothing before STARTED, under this mutex. */
 	if (b43_status(dev) != B43_STAT_UNINIT || !dev->mac_suspended ||
 	    (b43_read32(dev, B43_MMIO_MACCTL) & B43_MACCTL_ENABLED))
 		return -EBUSY;
@@ -7796,14 +7830,17 @@ static int b43_op_sta_state(struct ieee80211_hw *hw, struct ieee80211_vif *vif,
 			    enum ieee80211_sta_state old_state,
 			    enum ieee80211_sta_state new_state)
 {
+	struct b43_sta *bsta = (struct b43_sta *)sta->drv_priv;
 	struct b43_wl *wl = hw_to_b43_wl(hw);
 	struct b43_wldev *dev;
 	bool removed = old_state == IEEE80211_STA_NONE &&
 		       new_state == IEEE80211_STA_NOTEXIST;
 
 	if (old_state == IEEE80211_STA_NOTEXIST &&
-	    new_state == IEEE80211_STA_NONE)
-		((struct b43_sta *)sta->drv_priv)->vif = vif;
+	    new_state == IEEE80211_STA_NONE) {
+		bsta->vif = vif;
+		bsta->tx_full_jiffies = jiffies - HZ;
+	}
 
 	guard(mutex)(&wl->mutex);
 	dev = wl->current_dev;
@@ -8322,8 +8359,8 @@ static int b43_setup_bands(struct b43_wldev *dev,
 		 */
 		ieee80211_hw_set(hw, TX_AMSDU);
 		/*
-		 * The subframes stay on the frag_list, each mapped into a DMA
-		 * slot of its own (dma_tx_map_payload()): otherwise mac80211
+		 * The subframes stay on the frag_list, those of a long A-MSDU
+		 * in a DMA slot each (dma_tx_map_payload()): otherwise mac80211
 		 * copies every A-MSDU into one buffer first.
 		 */
 		ieee80211_hw_set(hw, TX_FRAG_LIST);

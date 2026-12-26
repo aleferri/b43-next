@@ -895,6 +895,7 @@ struct b43_sta {
 	u32 ps_release;
 	/* The interface the station belongs to; an AP can have several. */
 	struct ieee80211_vif *vif;
+	unsigned long tx_full_jiffies;
 };
 
 /*

@@ -242,6 +242,8 @@ struct b43_dmadesc_meta {
  */
 #define B43_TX_MAX_FRAGS	8
 
+#define B43_TX_FULL_MSDU_LEN	1000
+
 struct b43_dmaring;
 
 /* Lowlevel DMA operations that differ between 32bit and 64bit DMA. */
