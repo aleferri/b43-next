@@ -122,8 +122,8 @@ end of each core reset and its release before the disable
 - The BCM43602 (chip `0xaa52`, core rev 49, AC-PHY rev 18, radio 2069 rev 7)
   has its own ops in `phy_ac_rev18.c`. It offers 2.4 GHz at 20 MHz, without
   channel 14. A MacBook Pro (Early 2015) with `ucode49.fw` 937 joins a WPA2
-  network. TCP on channel 6 gives 36 to 45 Mbit/s down and 31 to 34 Mbit/s up,
-  without TX A-MPDUs. 5 GHz, 40 MHz, access point mode and beamforming are not tested.
+  network. TCP on channels 1 and 6 gives 37 to 42 Mbit/s down and 30 to 38
+  Mbit/s up, with the country KR and without TX A-MPDUs. 5 GHz, 40 MHz, access point mode and beamforming are not tested.
   See [the sources and test limits](../PROVENANCE.md#bcm43602-core-rev-49).
 - `op_switch_channel()` returns `-ESRCH` when the radio is not 2069 rev 4 or
   the channel table has no row for the frequency.

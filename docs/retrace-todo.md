@@ -1267,15 +1267,19 @@ Captures still needed: none for 2.4 GHz at 20 MHz. The sets
 `vfio-sta-5g36-40`, `vfio-sta-5g36-80` and `vfio-sta-5g149-80` are there for
 5 GHz.
 
-- **Wrong values.** Nine in the PHY, radio and MAC ops of `vfio-sta-2g6-20`.
+- **Wrong values.** Six in the PHY, radio and MAC ops of `vfio-sta-2g6-20`.
   Four are the values first saved from `0x0416`, `0x0417` and `0x0720`: the
   capture has more core resets before them. Two are on `0x05ab`, where the
-  port sets the same bits in fewer writes and ends on the same value. Three
-  are the TX power target, next item.
-- **TX power target.** `0x0646`, `0x0846` and `0x0a46` are `0x4a` in the port
-  and `0x46` in the capture on channel 1. macOS has `0x48` on channels 2-11,
-  `0x44` on channel 12 and `0x36` on channel 13, and the SROM has one maxp2ga
-  for the band. Closed by the rule that gives the four values.
+  port sets the same bits in fewer writes and ends on the same value.
+- **TX limits.** The target, the chain masks and the OFDM limit of each
+  2.4 GHz channel are a table of what macOS writes
+  (`b43_phy_ac_rev18_tx_limits[]`), and the SROM has one maxp2ga for the band.
+  On channel 1 macOS sometimes takes chain 2 instead of 1. The capture is from
+  South Korea. A capture from another country can show if the values depend on
+  it. Closed by the rule that gives these values.
+- **Temperature.** `b43_phy_ac_temp_update()` uses the line of the BCM4352 and
+  BCM4360. On a MacBook Pro (Early 2015) it gives 32 to 38 C before and after
+  two minutes of TCP. Closed by a comparison with another sensor.
 - **TX power index.** macOS writes `0x0643`, `0x0843` and `0x0a43` again and
   again while it runs. The port does not. Closed by the input that these
   writes follow.
