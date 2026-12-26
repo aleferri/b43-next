@@ -1183,6 +1183,24 @@ static int b43_mbss_slot(struct b43_wl *wl, const struct ieee80211_vif *vif)
 	return -1;
 }
 
+/*
+ * The rows of a station beside APs: its address as the receiver address, and
+ * the BSSID of its AP, which is not the BSSID of the radio.
+ */
+static void b43_sta_amt_upload(struct b43_wldev *dev)
+{
+	struct b43_wl *wl = dev->wl;
+
+	if (!wl->sta_vif)
+		return;
+	b43_amt_write(dev, B43_AMT_STA_SELF, wl->sta_vif->addr, B43_AMT_F_SELF);
+	if (is_zero_ether_addr(wl->sta_bssid))
+		b43_amt_write(dev, B43_AMT_STA_BSSID, NULL, 0);
+	else
+		b43_amt_write(dev, B43_AMT_STA_BSSID, wl->sta_bssid,
+			      B43_AMT_F_BSSID);
+}
+
 static void b43_mbss_amt_upload(struct b43_wldev *dev)
 {
 	struct b43_wl *wl = dev->wl;
@@ -1199,6 +1217,7 @@ static void b43_mbss_amt_upload(struct b43_wldev *dev)
 		if (wl->mbss_vif[i])
 			b43_amt_write(dev, B43_AMT_MBSS(i), wl->mbss_vif[i]->addr,
 				      B43_AMT_F_MBSS);
+	b43_sta_amt_upload(dev);
 }
 
 /* Whether further APs are matched by the SHM base address (BCM4331) */
@@ -1707,6 +1726,8 @@ static void b43_keys_restore(struct b43_wldev *dev, struct b43_key *saved)
 		if (!k)
 			continue;
 		pairwise = k->flags & IEEE80211_KEY_FLAG_PAIRWISE;
+		/* An AP's group key may be in a row, with the zero address. */
+		pairwise |= i >= B43_NR_GROUP_KEYS;
 		if (b43_key_write(dev, pairwise ? -1 : i, saved[i].algorithm,
 				  k->key, k->keylen,
 				  pairwise ? saved[i].addr : NULL, k))
@@ -4967,7 +4988,7 @@ static void b43_ps_send(struct b43_wl *wl, struct sk_buff *skb, bool pm)
 	skb_set_queue_mapping(skb, IEEE80211_AC_VO);
 	IEEE80211_SKB_CB(skb)->flags |= IEEE80211_TX_CTL_USE_MINRATE;
 	rcu_read_lock();
-	if (ieee80211_tx_prepare_skb(wl->hw, wl->vif, skb,
+	if (ieee80211_tx_prepare_skb(wl->hw, b43_sta_vif(wl), skb,
 				     b43_current_band(wl), NULL))
 		b43_op_tx(wl->hw, NULL, skb);
 	rcu_read_unlock();
@@ -4975,7 +4996,11 @@ static void b43_ps_send(struct b43_wl *wl, struct sk_buff *skb, bool pm)
 
 static void b43_ps_send_null(struct b43_wl *wl, bool pm)
 {
-	b43_ps_send(wl, ieee80211_nullfunc_get(wl->hw, wl->vif, -1, true), pm);
+	struct ieee80211_vif *vif = b43_sta_vif(wl);
+
+	if (vif)
+		b43_ps_send(wl, ieee80211_nullfunc_get(wl->hw, vif, -1, true),
+			    pm);
 }
 
 /*
@@ -4990,8 +5015,9 @@ static void b43_ps_send_null(struct b43_wl *wl, bool pm)
  */
 static bool b43_ampdu_kick_wanted(struct b43_wl *wl)
 {
-	return wl->vif && wl->vif->type == NL80211_IFTYPE_STATION &&
-	       wl->vif->cfg.assoc;
+	struct ieee80211_vif *vif = b43_sta_vif(wl);
+
+	return vif && vif->cfg.assoc;
 }
 
 void b43_ampdu_kick_arm(struct b43_wldev *dev)
@@ -5366,6 +5392,10 @@ static int b43_op_conf_tx(struct ieee80211_hw *hw,
 	dev = wl->current_dev;
 	if (unlikely(!dev || (b43_status(dev) < B43_STAT_INITIALIZED)))
 		return -ENODEV;
+
+	/* One set for the radio: the APs' while there is one. */
+	if (vif == wl->sta_vif)
+		return 0;
 
 	memcpy(&(wl->qos_params[queue].p), params, sizeof(*params));
 	b43_mac_suspend(dev);
@@ -6140,6 +6170,43 @@ static void b43_basic_rates_init(struct b43_wldev *dev)
 	b43_update_basic_rates(dev, brates);
 }
 
+static void b43_set_slot_timing(struct b43_wldev *dev, bool use_short)
+{
+	if (use_short)
+		b43_short_slot_timing_enable(dev);
+	else
+		b43_short_slot_timing_disable(dev);
+}
+
+/*
+ * A station beside APs. The radio's rates and slot time are the first AP's
+ * once it beacons, and the station's before: it usually associates first,
+ * and its AP sets the channel.
+ */
+static void b43_sta_info_changed(struct b43_wldev *dev,
+				 struct ieee80211_bss_conf *conf, u64 changed)
+{
+	struct b43_wl *wl = dev->wl;
+
+	if (changed & BSS_CHANGED_BSSID) {
+		if (conf->bssid)
+			ether_addr_copy(wl->sta_bssid, conf->bssid);
+		else
+			eth_zero_addr(wl->sta_bssid);
+		if (b43_status(dev) >= B43_STAT_INITIALIZED)
+			b43_sta_amt_upload(dev);
+	}
+	if (b43_beaconing(wl) ||
+	    !(changed & (BSS_CHANGED_BASIC_RATES | BSS_CHANGED_ERP_SLOT)))
+		return;
+	b43_mac_suspend(dev);
+	if (changed & BSS_CHANGED_BASIC_RATES && conf->basic_rates)
+		b43_update_basic_rates(dev, conf->basic_rates);
+	if (changed & BSS_CHANGED_ERP_SLOT)
+		b43_set_slot_timing(dev, conf->use_short_slot);
+	b43_mac_enable(dev);
+}
+
 static void b43_op_bss_info_changed(struct ieee80211_hw *hw,
 				    struct ieee80211_vif *vif,
 				    struct ieee80211_bss_conf *conf,
@@ -6157,6 +6224,11 @@ static void b43_op_bss_info_changed(struct ieee80211_hw *hw,
 	/* A further BSS: beaconed at TBTT, the rest is the primary's. */
 	if (b43_mbss_slot(wl, vif) >= 0)
 		return;
+
+	if (vif == wl->sta_vif) {
+		b43_sta_info_changed(dev, conf, changed);
+		return;
+	}
 
 	B43_WARN_ON(wl->vif != vif);
 
@@ -6201,12 +6273,8 @@ static void b43_op_bss_info_changed(struct ieee80211_hw *hw,
 	if (changed & (BSS_CHANGED_BASIC_RATES | BSS_CHANGED_ASSOC))
 		b43_update_cck_rx(dev, NULL, false);
 
-	if (changed & BSS_CHANGED_ERP_SLOT) {
-		if (conf->use_short_slot)
-			b43_short_slot_timing_enable(dev);
-		else
-			b43_short_slot_timing_disable(dev);
-	}
+	if (changed & BSS_CHANGED_ERP_SLOT)
+		b43_set_slot_timing(dev, conf->use_short_slot);
 
 	if (dev->phy.type == B43_PHYTYPE_AC &&
 	    changed & BSS_CHANGED_BEACON_ENABLED && conf->enable_beacon)
@@ -6289,6 +6357,13 @@ static int b43_op_set_key(struct ieee80211_hw *hw, enum set_key_cmd cmd,
 			/* We support only pairwise key */
 			return -EOPNOTSUPP;
 		}
+		/*
+		 * The group key of a station beside APs stays with mac80211:
+		 * the group key slots are found by key index alone.
+		 */
+		if (vif == wl->sta_vif &&
+		    !(key->flags & IEEE80211_KEY_FLAG_PAIRWISE))
+			return -EOPNOTSUPP;
 
 		if (key->flags & IEEE80211_KEY_FLAG_PAIRWISE) {
 			if (WARN_ON(!sta))
@@ -6307,7 +6382,9 @@ static int b43_op_set_key(struct ieee80211_hw *hw, enum set_key_cmd cmd,
 			 * mac80211, which encrypts its multicast in software.
 			 */
 			return -EOPNOTSUPP;
-		} else if (b43_mbss_slot(wl, vif) >= 0) {
+		} else if (b43_mbss_slot(wl, vif) >= 0 ||
+			   (wl->sta_vif && algorithm == B43_SEC_ALGO_AES &&
+			    vif->type == NL80211_IFTYPE_AP)) {
 			/*
 			 * The key index block has one set of group key slots,
 			 * the first AP's. wl 7.14 puts the group key of a
@@ -6315,7 +6392,12 @@ static int b43_op_set_key(struct ieee80211_hw *hw, enum set_key_cmd cmd,
 			 * match row has the zero address and B43_AMT_F_KEY
 			 * (router-data/rt-ac66u-b1/mbss-keys.zip: slot 4,
 			 * 0x0045, row 0 0x00000000/0x80040000); its multicast
-			 * takes that slot from the TX header.
+			 * takes that slot from the TX header. The first AP's
+			 * goes there too while a station is beside it
+			 * (b43_sta_beside()): in the group key slots it would
+			 * also be tried on what the station receives. With no
+			 * station the first AP keeps the group key slots, so a
+			 * plain AP setup is unchanged.
 			 */
 			static const u8 zero[ETH_ALEN];
 
@@ -6351,6 +6433,16 @@ static int b43_op_set_key(struct ieee80211_hw *hw, enum set_key_cmd cmd,
 	case DISABLE_KEY: {
 		if (sta && (key->flags & IEEE80211_KEY_FLAG_PAIRWISE))
 			b43_txbf_unlink(dev, sta);
+		/*
+		 * A station's group key that stepped aside for an AP
+		 * (b43_sta_step_aside()) is gone from its slot, while mac80211
+		 * still has its hw_key_idx. Clear the slot only while it holds
+		 * this key, so a stale disable cannot evict whatever took it.
+		 */
+		if (dev->key[key->hw_key_idx].keyconf != key) {
+			err = 0;
+			break;
+		}
 		err = b43_key_clear(dev, key->hw_key_idx);
 		if (err)
 			return err;
@@ -7531,14 +7623,101 @@ err_busdown:
 	return err;
 }
 
+/*
+ * A station beside APs, on their channel: the AC with the wide address match
+ * table only. The radio runs as an AP, so a station that was there first
+ * makes room for the AP as the first interface (b43_sta_step_aside()), and
+ * takes its place again when the last AP goes.
+ */
+static void b43_sta_beside(struct b43_wldev *dev, struct ieee80211_vif *vif)
+{
+	struct b43_wl *wl = dev->wl;
+	static const u8 zero[ETH_ALEN];
+	unsigned int i;
+
+	b43dbg(wl, "Station %pM beside the AP\n", vif->addr);
+	wl->sta_vif = vif;
+	if (vif->bss_conf.bssid)
+		ether_addr_copy(wl->sta_bssid, vif->bss_conf.bssid);
+	else
+		eth_zero_addr(wl->sta_bssid);
+	if (b43_status(dev) < B43_STAT_INITIALIZED)
+		return;
+	/*
+	 * Move the running AP's CCMP group key out of the group key slots and
+	 * into a per-row slot, where the further APs' group keys already are:
+	 * in the group key slots it would also be tried on what the station
+	 * beside it receives. Only needed when a station joins an AP that was
+	 * already up; a later group rekey, or a rekey with no station, places
+	 * the key for itself (b43_op_set_key()). This is a no-op when called
+	 * from b43_sta_step_aside(), which has just cleared the station's own
+	 * group keys from these slots.
+	 */
+	for (i = 0; i < B43_NR_GROUP_KEYS; i++) {
+		struct ieee80211_key_conf *k = dev->key[i].keyconf;
+		u8 algorithm = dev->key[i].algorithm;
+
+		if (!k || algorithm != B43_SEC_ALGO_AES)
+			continue;
+		/*
+		 * With no row free, put the key back in its group key slot:
+		 * mac80211 still has hw_key_idx on it.
+		 */
+		b43_key_clear(dev, i);
+		if (b43_key_write(dev, -1, algorithm, k->key, k->keylen,
+				  zero, k)) {
+			b43warn(wl, "AP group key not moved to a per-row slot\n");
+			if (b43_key_write(dev, i, algorithm, k->key, k->keylen,
+					  NULL, k))
+				b43err(wl, "AP group key %u lost\n", i);
+		}
+	}
+	b43_sta_amt_upload(dev);
+}
+
+static void b43_sta_step_aside(struct b43_wldev *dev)
+{
+	struct b43_wl *wl = dev->wl;
+	unsigned int i;
+
+	/*
+	 * Its group keys go back to mac80211, which decrypts in software what
+	 * comes up encrypted. WEP keys stay, its transmissions use them.
+	 */
+	for (i = 0; i < B43_NR_GROUP_KEYS; i++)
+		if (dev->key[i].keyconf &&
+		    dev->key[i].algorithm == B43_SEC_ALGO_AES)
+			b43_key_clear(dev, i);
+	b43_sta_beside(dev, wl->vif);
+	wl->vif = NULL;
+	wl->operating = false;
+}
+
+/* The station beside the APs is gone, or alone */
+static void b43_sta_beside_clear(struct b43_wldev *dev)
+{
+	struct b43_wl *wl = dev->wl;
+
+	wl->sta_vif = NULL;
+	eth_zero_addr(wl->sta_bssid);
+	if (b43_status(dev) >= B43_STAT_INITIALIZED) {
+		b43_amt_write(dev, B43_AMT_STA_SELF, NULL, 0);
+		b43_amt_write(dev, B43_AMT_STA_BSSID, NULL, 0);
+	}
+}
+
+static bool b43_sta_beside_ok(struct b43_wldev *dev)
+{
+	return dev->phy.type == B43_PHYTYPE_AC && b43_amt_wide(dev);
+}
+
 static int b43_op_add_interface(struct ieee80211_hw *hw,
 				struct ieee80211_vif *vif)
 {
 	struct b43_wl *wl = hw_to_b43_wl(hw);
 	struct b43_wldev *dev;
 	int err = -EOPNOTSUPP;
-
-	/* TODO: allow AP devices to coexist */
+	u64 changed = ~0ULL;
 
 	if (vif->type != NL80211_IFTYPE_AP &&
 	    vif->type != NL80211_IFTYPE_MESH_POINT &&
@@ -7548,6 +7727,29 @@ static int b43_op_add_interface(struct ieee80211_hw *hw,
 
 	mutex_lock(&wl->mutex);
 	dev = wl->current_dev;
+	if (wl->operating && b43_sta_beside_ok(dev)) {
+		if (vif->type == NL80211_IFTYPE_STATION &&
+		    wl->if_type == NL80211_IFTYPE_AP && !wl->sta_vif) {
+			b43_sta_beside(dev, vif);
+			b43_adjust_opmode(dev);
+			mutex_unlock(&wl->mutex);
+			return 0;
+		}
+		/*
+		 * Without the template engine the AP cannot be the operating
+		 * interface, so do not step the station aside for it: the
+		 * wl->operating block below then rejects the AP cleanly with
+		 * -EOPNOTSUPP (wl->if_type is not AP), the station untouched.
+		 */
+		if (vif->type == NL80211_IFTYPE_AP &&
+		    wl->if_type == NL80211_IFTYPE_STATION &&
+		    dev->fw.layout.tpl) {
+			b43_sta_step_aside(dev);
+			/* The station's stay until the AP has its own. */
+			changed &= ~(BSS_CHANGED_BASIC_RATES |
+				     BSS_CHANGED_ERP_SLOT);
+		}
+	}
 	if (wl->operating) {
 		unsigned int i;
 
@@ -7610,7 +7812,7 @@ static int b43_op_add_interface(struct ieee80211_hw *hw,
 	mutex_unlock(&wl->mutex);
 
 	if (err == 0)
-		b43_op_bss_info_changed(hw, vif, &vif->bss_conf, ~0);
+		b43_op_bss_info_changed(hw, vif, &vif->bss_conf, changed);
 
 	return err;
 }
@@ -7627,6 +7829,13 @@ static void b43_op_remove_interface(struct ieee80211_hw *hw,
 	b43dbg(wl, "Removing Interface type %d\n", vif->type);
 
 	mutex_lock(&wl->mutex);
+
+	if (vif == wl->sta_vif) {
+		b43_sta_beside_clear(dev);
+		b43_adjust_opmode(dev);
+		mutex_unlock(&wl->mutex);
+		return;
+	}
 
 	slot = b43_mbss_slot(wl, vif);
 	if (slot >= 0) {
@@ -7654,6 +7863,20 @@ static void b43_op_remove_interface(struct ieee80211_hw *hw,
 			b43_amt_write(dev, B43_AMT_MBSS(i), NULL, 0);
 		wl->vif = next;
 		ether_addr_copy(wl->mac_addr, next->addr);
+		b43_upload_card_macaddress(dev);
+		mutex_unlock(&wl->mutex);
+		b43_op_bss_info_changed(hw, next, &next->bss_conf, ~0);
+		return;
+	}
+	/* The last AP leaves the radio to the station beside it. */
+	if (wl->sta_vif) {
+		next = wl->sta_vif;
+		b43_sta_beside_clear(dev);
+		wl->vif = next;
+		wl->if_type = next->type;
+		ether_addr_copy(wl->mac_addr, next->addr);
+		b43_adjust_opmode(dev);
+		b43_set_pretbtt(dev);
 		b43_upload_card_macaddress(dev);
 		mutex_unlock(&wl->mutex);
 		b43_op_bss_info_changed(hw, next, &next->bss_conf, ~0);
@@ -7769,7 +7992,8 @@ static void b43_op_sta_notify(struct ieee80211_hw *hw,
 	struct b43_wl *wl = hw_to_b43_wl(hw);
 	struct b43_wldev *dev = READ_ONCE(wl->current_dev);
 
-	B43_WARN_ON(!vif || (wl->vif != vif && b43_mbss_slot(wl, vif) < 0));
+	B43_WARN_ON(!vif || (wl->vif != vif && wl->sta_vif != vif &&
+			     b43_mbss_slot(wl, vif) < 0));
 	if (dev && b43_ampdu_tx_host(dev))
 		b43_ampdu_tx_sta_ps(wl, sta, notify_cmd == STA_NOTIFY_SLEEP);
 	else
@@ -8094,6 +8318,9 @@ out:
 	b43_op_config(wl->hw, -1, ~0);
 	if (wl->vif)
 		b43_op_bss_info_changed(wl->hw, wl->vif, &wl->vif->bss_conf, ~0);
+	if (wl->sta_vif)
+		b43_op_bss_info_changed(wl->hw, wl->sta_vif,
+					&wl->sta_vif->bss_conf, ~0);
 
 	b43info(wl, "Controller restarted\n");
 }
@@ -8106,24 +8333,38 @@ static const struct ieee80211_iface_limit b43_if_limits_ac[] = {
 	{ .max = B43_MBSS_MAX, .types = BIT(NL80211_IFTYPE_AP) },
 };
 
-static const struct ieee80211_iface_combination b43_if_comb_ac = {
-	.limits = b43_if_limits_ac,
-	.n_limits = ARRAY_SIZE(b43_if_limits_ac),
-	.max_interfaces = B43_MBSS_MAX,
-	.num_different_channels = 1,
-	.beacon_int_infra_match = true,
+/* On the AC, one of them may be a station (b43_sta_beside()). */
+static const struct ieee80211_iface_limit b43_if_limits_sta[] = {
+	{ .max = 1, .types = BIT(NL80211_IFTYPE_STATION) },
+	{ .max = B43_STA_AP_MAX, .types = BIT(NL80211_IFTYPE_AP) },
 };
 
-static const struct ieee80211_iface_combination b43_if_comb_dfs = {
-	.limits = b43_if_limits_ac,
-	.n_limits = ARRAY_SIZE(b43_if_limits_ac),
-	.max_interfaces = B43_MBSS_MAX,
-	.num_different_channels = 1,
-	.beacon_int_infra_match = true,
-	.radar_detect_widths = BIT(NL80211_CHAN_WIDTH_20_NOHT) |
-			       BIT(NL80211_CHAN_WIDTH_20) |
-			       BIT(NL80211_CHAN_WIDTH_40) |
-			       BIT(NL80211_CHAN_WIDTH_80),
+#define B43_IF_COMB(_limits)					\
+	.limits = _limits,					\
+	.n_limits = ARRAY_SIZE(_limits),			\
+	.max_interfaces = B43_MBSS_MAX,				\
+	.num_different_channels = 1,				\
+	.beacon_int_infra_match = true
+
+static const struct ieee80211_iface_combination b43_if_comb_mbss[] = {
+	{ B43_IF_COMB(b43_if_limits_ac) },
+};
+
+static const struct ieee80211_iface_combination b43_if_comb_ac[] = {
+	{ B43_IF_COMB(b43_if_limits_ac) },
+	{ B43_IF_COMB(b43_if_limits_sta) },
+};
+
+/* No radar detection beside a station, whose AP picks the channel. */
+static const struct ieee80211_iface_combination b43_if_comb_dfs[] = {
+	{
+		B43_IF_COMB(b43_if_limits_ac),
+		.radar_detect_widths = BIT(NL80211_CHAN_WIDTH_20_NOHT) |
+				       BIT(NL80211_CHAN_WIDTH_20) |
+				       BIT(NL80211_CHAN_WIDTH_40) |
+				       BIT(NL80211_CHAN_WIDTH_80),
+	},
+	{ B43_IF_COMB(b43_if_limits_sta) },
 };
 
 /*
@@ -8271,6 +8512,13 @@ static int b43_setup_bands(struct b43_wldev *dev,
 	struct b43_phy *phy = &dev->phy;
 	struct ieee80211_supported_band *band_2g = &b43_band_2GHz;
 	bool limited_5g;
+
+	/*
+	 * The station's self row is the last MBSS row (B43_AMT_STA_SELF). The
+	 * APs beside it, capped at B43_STA_AP_MAX by the interface combination,
+	 * take the rows above it, so it must stay below the lowest of theirs.
+	 */
+	BUILD_BUG_ON(B43_AMT_STA_SELF >= B43_AMT_MBSS(B43_STA_AP_MAX - 1));
 
 	/* We don't support all 2 GHz channels on some devices */
 	if (phy->radio_ver == 0x2057 && phy->radio_rev == 9)
@@ -8464,8 +8712,13 @@ static int b43_setup_bands(struct b43_wldev *dev,
 	     dev->dev->core_rev == B43_MBSS_SHM_CORE_REV) ||
 	    (dev->phy.type == B43_PHYTYPE_N &&
 	     dev->dev->core_rev == B43_MBSS_SHM_CORE_REV_N)) {
-		hw->wiphy->iface_combinations = &b43_if_comb_ac;
-		hw->wiphy->n_iface_combinations = 1;
+		bool ac = dev->phy.type == B43_PHYTYPE_AC;
+
+		hw->wiphy->iface_combinations = ac ? b43_if_comb_ac :
+						     b43_if_comb_mbss;
+		hw->wiphy->n_iface_combinations =
+			ac ? ARRAY_SIZE(b43_if_comb_ac) :
+			     ARRAY_SIZE(b43_if_comb_mbss);
 	}
 
 	/*
@@ -8480,8 +8733,9 @@ static int b43_setup_bands(struct b43_wldev *dev,
 	 */
 	if (IS_ENABLED(CONFIG_B43_NEXT_DFS) && have_5ghz_phy &&
 	    dev->phy.type == B43_PHYTYPE_AC) {
-		hw->wiphy->iface_combinations = &b43_if_comb_dfs;
-		hw->wiphy->n_iface_combinations = 1;
+		hw->wiphy->iface_combinations = b43_if_comb_dfs;
+		hw->wiphy->n_iface_combinations = b43_amt_wide(dev) ?
+			ARRAY_SIZE(b43_if_comb_dfs) : 1;
 	}
 
 	return 0;
