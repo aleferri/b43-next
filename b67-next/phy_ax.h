@@ -26,6 +26,7 @@
 #define B67_PHY_AX_UNK_076			0x076
 #define B67_PHY_AX_CLASSCTL			0x140
 #define  B67_PHY_AX_CLASSCTL_OFF		0x0003	/* Clear: no CCK, no OFDM */
+#define  B67_PHY_AX_CLASSCTL_EN			0x0007	/* CCK, OFDM, WAITED */
 /* The RX cores' mask (phy/chains.md 8.3.1) */
 #define B67_PHY_AX_RXCORES			0x160
 #define  B67_PHY_AX_RXCORES_MASK		0x0007
@@ -38,6 +39,15 @@
 /* The TX cores' mask, inferred (phy/chains.md 4) */
 #define  B67_PHY_AX_TBL_GATE_TXCORES		0x1800
 #define B67_PHY_AX_CCA_OFF			0x339	/* 0: off, 0xffff: on */
+/* The carrier search of an RF core: CRS_EN set in all four when on */
+#define B67_PHY_AX_CRS_167C			0x167c
+#define B67_PHY_AX_CRS_167D			0x167d
+#define B67_PHY_AX_CRS_167E			0x167e
+#define B67_PHY_AX_CRS_167F			0x167f
+#define  B67_PHY_AX_CRS_EN			0x0010
+/* The clip detector of an RF core */
+#define B67_PHY_AX_CLIP				0x6d4
+#define  B67_PHY_AX_CLIP_DIS			0x4000
 #define B67_PHY_AX_RFSEQ_MODE			0x400
 #define  B67_PHY_AX_RFSEQ_MODE_CORES		0x0001	/* RF core override */
 #define  B67_PHY_AX_RFSEQ_MODE_TROVER		0x0002	/* Trigger override */
@@ -66,6 +76,27 @@
 #define  B67_PHY_AX_TPC_START_CHANNEL		0x1032	/* Of a channel set */
 #define B67_PHY_AX_TPC_TARGET			0x646	/* In 0.25 dBm */
 #define  B67_PHY_AX_TPC_TARGET_POWER		0x00ff
+#define B67_PHY_AX_TPC_CORE			0x678	/* Of an RF core */
+#define  B67_PHY_AX_TPC_CORE_OFF		0x0004
+/*
+ * The TSSI of an RF core, measured: with TSSI_395_MEAS and TSSI_393_MEAS set
+ * and TSSI_394 at 0x0110 + the core, after a pulse of TSSI_TRIG_GO it is in
+ * TSSI_VAL's bits 9:0
+ */
+#define B67_PHY_AX_TSSI_393			0x393
+#define  B67_PHY_AX_TSSI_393_MEAS		0x8000
+#define B67_PHY_AX_TSSI_394			0x394
+#define  B67_PHY_AX_TSSI_394_CORE0		0x0110
+#define B67_PHY_AX_TSSI_395			0x395
+#define  B67_PHY_AX_TSSI_395_MEAS		0x0004
+#define B67_PHY_AX_TSSI_TRIG			0x6b4	/* Of an RF core */
+#define  B67_PHY_AX_TSSI_TRIG_GO		0x0001
+#define B67_PHY_AX_TSSI_VAL			0x648	/* Of an RF core */
+/* The registers an RF core's idle TSSI goes to */
+#define B67_PHY_AX_IDLE_TSSI_A			0x645
+#define B67_PHY_AX_IDLE_TSSI_B			0x64c
+#define B67_PHY_AX_IDLE_TSSI_C			0x6b6
+#define  B67_PHY_AX_IDLE_TSSI_MASK		0x03ff
 /*
  * The own BSS colour, in bits 5:0; bit 14 is set from the reset on, its use is
  * not known. The reset has colour 6 (sta-mode.md 6.2 H1.1 [M]).
@@ -97,6 +128,30 @@
 #define B67_PHY_AX_SRG_COLORS			0x1336
 #define B67_PHY_AX_SRG_REGS			4
 
+/*
+ * Two Farrow resamplers, A and B, each RF core's: the ratio of the
+ * frequency to DIV, 26 bits, 15:0 in LO, 23:16 in HI and 25:24 in CTL (the
+ * captures write DIV of core 0 alone). Which is RX and which TX is not
+ * known.
+ */
+#define B67_PHY_AX_FARROW_A_CTL			0x199
+#define  B67_PHY_AX_FARROW_CTL_RATIO		0x0180
+#define  B67_PHY_AX_FARROW_CTL_BASE		0x0033	/* in every capture */
+#define B67_PHY_AX_FARROW_A_LO			0x19a
+#define B67_PHY_AX_FARROW_A_HI			0x19b
+#define B67_PHY_AX_FARROW_A_DIV			0x19c
+#define B67_PHY_AX_FARROW_B_CTL			0x1a0
+#define B67_PHY_AX_FARROW_B_LO			0x1a1
+#define B67_PHY_AX_FARROW_B_HI			0x1a2
+#define B67_PHY_AX_FARROW_B_DIV			0x1a3
+/* Two deltaphases, of 27 bits: 18:3 in LO, 2:0 and 26:19 in HI */
+#define B67_PHY_AX_DPHASE_A_HI			0x602
+#define  B67_PHY_AX_DPHASE_HI_LOW		0x0700
+#define  B67_PHY_AX_DPHASE_HI_HIGH		0x00ff
+#define B67_PHY_AX_DPHASE_A_LO			0x603
+#define B67_PHY_AX_DPHASE_B_HI			0x606
+#define B67_PHY_AX_DPHASE_B_LO			0x607
+
 /* In a register write: write the register of both RF cores. */
 #define B67_PHY_AX_BOTH_CORES			0x4000
 /* Per RF core register and radio register blocks */
@@ -106,23 +161,64 @@
 /* Of the RF cores in a mask, bit 0 of core 0: both */
 #define B67_PHY_AX_CORE_MASK			(BIT(B67_PHY_AX_CORES) - 1)
 
-#define B67_RADIO_AX_REV			0x000
-#define B67_RADIO_AX_ID				0x001
-#define B67_RADIO_AX_ID_20704			0x50e0
-/* The PLL, as far as the init shows it */
-#define B67_RADIO_AX_PLL_087A			0x087a
-#define  B67_RADIO_AX_PLL_087A_MASK		0x003f
-#define B67_RADIO_AX_PLL_087C			0x087c
-#define B67_RADIO_AX_PLL_0882			0x0882
-#define  B67_RADIO_AX_PLL_0882_MASK		0x001f
-#define B67_RADIO_AX_PLL_088A			0x088a
-#define  B67_RADIO_AX_PLL_088A_TUNED		0x0080	/* by A6, until power-off */
-
 /* Tables written by the up sequence itself */
 #define B67_PHY_AX_TAB_VASIP_CTL		0x29
 #define  B67_PHY_AX_VASIP_CTL_LOAD_END		0x038
 #define  B67_PHY_AX_VASIP_CTL_LOAD_START	0x039
 #define B67_PHY_AX_TAB_SMC			0x2f
+
+/* An estimator of the received signal, runs over a count of samples */
+#define B67_PHY_AX_IQEST_CMD			0x270
+#define  B67_PHY_AX_IQEST_CMD_START		0x0001	/* Until it has ended */
+#define B67_PHY_AX_IQEST_WAIT			0x271
+#define  B67_PHY_AX_IQEST_WAIT_VAL		0x0020
+#define B67_PHY_AX_IQEST_SAMPS			0x272
+/* Of core 0, the high halfword first: I and Q powers, their product */
+#define B67_PHY_AX_IQEST_II			0x6c2
+#define B67_PHY_AX_IQEST_QQ			0x6c4
+#define B67_PHY_AX_IQEST_IQ			0x6c0
+#define B67_PHY_AX_IQ_COMP			0x6a0	/* a, then b */
+#define B67_PHY_AX_IQ_COMP_MASK			0x03ff
+
+#define B67_PHY_AX_TXCAL_CMD			0x380
+#define  B67_PHY_AX_TXCAL_CMD_BUSY		0x8000	/* Set to start it */
+#define  B67_PHY_AX_TXCAL_CMD_CORE		0x1000
+#define B67_PHY_AX_TXCAL_CTL			0x382
+#define  B67_PHY_AX_TXCAL_CTL_TONE		0x8000
+/* The sample player: it plays table 0x0e */
+#define B67_PHY_AX_SAMP_CTL			0x460
+#define  B67_PHY_AX_SAMP_CTL_START		0x0001
+#define  B67_PHY_AX_SAMP_CTL_STOP		0x0002
+#define  B67_PHY_AX_SAMP_CTL_0200		0x0200
+#define B67_PHY_AX_SAMP_LOOPS			0x461
+#define B67_PHY_AX_SAMP_WAIT			0x462
+#define B67_PHY_AX_SAMP_LAST			0x463	/* Cells, less one */
+#define B67_PHY_AX_SAMP_STATUS			0x464
+#define  B67_PHY_AX_SAMP_PLAYING		0x0001
+#define  B67_PHY_AX_SAMP_TXCAL			0x0002	/* The TX cal's tone */
+
+#define B67_PHY_AX_TAB_RFSEQ			0x07
+#define  B67_PHY_AX_RFSEQ_TXGAIN		0x100	/* Core 0, +3, +6 */
+#define  B67_PHY_AX_RFSEQ_TXGAIN_HI		0x17e	/* Core 1's: + 0x10 */
+#define  B67_PHY_AX_RFSEQ_TXGAIN_HI_CORE	0x10
+#define B67_PHY_AX_TAB_SAMP			0x0e
+#define B67_PHY_AX_TAB_TXCAL			0x32
+#define  B67_PHY_AX_TXCAL_LADDER_LO		0x000
+#define  B67_PHY_AX_TXCAL_LADDER_IQ		0x020
+/* Where the commands begin, and where they leave their results */
+#define  B67_PHY_AX_TXCAL_START_IQ		0x040
+#define  B67_PHY_AX_TXCAL_START_LO		0x043
+#define  B67_PHY_AX_TXCAL_START_CORE		0x008
+#define  B67_PHY_AX_TXCAL_RES_IQ		0x080
+#define  B67_PHY_AX_TXCAL_RES_LO		0x083
+#define  B67_PHY_AX_TXCAL_RES_CORE		0x007
+/* Each of them twice, and for each RF core */
+#define  B67_PHY_AX_TXCAL_IQ			0x060
+#define  B67_PHY_AX_TXCAL_LO			0x062
+#define  B67_PHY_AX_TXCAL_COPY			0x010
+#define  B67_PHY_AX_TXCAL_CORE			0x004
+#define  B67_PHY_AX_TXCAL_BBMULT		0x063
+#define B67_PHY_AX_TAB_TXGAIN			0x70
 
 /* A chanspec, with the centre channel in its low byte */
 #define B67_CHANSPEC_CHAN		0x00FF
@@ -140,6 +236,13 @@
 static inline unsigned int b67_chanspec_bw(u16 chanspec)
 {
 	return FIELD_GET(B67_CHANSPEC_BW, chanspec) - B67_CHANSPEC_BW_20;
+}
+
+/* The bbmult cell of an RF core in table 0x32, or its copy */
+static inline u16 b67_phy_ax_txcal_bbmult(unsigned int core, bool copy)
+{
+	return B67_PHY_AX_TXCAL_BBMULT + core * B67_PHY_AX_TXCAL_CORE +
+	       (copy ? B67_PHY_AX_TXCAL_COPY : 0);
 }
 
 static inline bool b67_chanspec_2g(u16 chanspec)
@@ -181,6 +284,51 @@ static inline void b67_radio_ax_rewrite(struct b67_wl *wl, u16 reg)
 	b67_radio_rmw(wl, reg, 0, 0);
 }
 
+/*
+ * Software mirror of the gate bits that the PHY's sequences depend on, with
+ * the bit assignments of the AC-PHY's (b43-next/phy_ac.h). Each write of a
+ * tracked bit updates it in the same path: b67_phy_ax_classctl_write(),
+ * b67_phy_ax_carrier_regs(). B67_PHY_AX_REQUIRE_RET() checks it; a failed
+ * check sets STATE_FAULTED, which every guarded function then fails on until
+ * the next init. MAC_EN is read at check time from struct b67_wl's
+ * mac_enabled.
+ */
+#define B67_PHY_AX_STATE_MAC_EN		0x0001	/* MACCTL's ENABLED */
+#define B67_PHY_AX_STATE_RX_CCK		0x0002	/* CLASSCTL bit 0 */
+#define B67_PHY_AX_STATE_RX_OFDM	0x0004	/* CLASSCTL bit 1 */
+#define B67_PHY_AX_STATE_RX_WAITED	0x0008	/* CLASSCTL bit 2 */
+#define B67_PHY_AX_STATE_RX_ANY		(B67_PHY_AX_STATE_RX_CCK  | \
+					 B67_PHY_AX_STATE_RX_OFDM | \
+					 B67_PHY_AX_STATE_RX_WAITED)
+#define B67_PHY_AX_STATE_CLIP_C0_DIS	0x0010	/* P 0x06d4 bit 14 */
+#define B67_PHY_AX_STATE_CLIP_C1_DIS	0x0020	/* P 0x08d4 bit 14 */
+#define B67_PHY_AX_STATE_CLIP_ALL_DIS	(B67_PHY_AX_STATE_CLIP_C0_DIS | \
+					 B67_PHY_AX_STATE_CLIP_C1_DIS)
+#define B67_PHY_AX_STATE_FAULTED	0x8000
+/* The carrier search off (b67_phy_ax_carrier_regs()), and on */
+#define B67_PHY_AX_STATE_HELD		(B67_PHY_AX_STATE_RX_WAITED | \
+					 B67_PHY_AX_STATE_CLIP_ALL_DIS)
+#define B67_PHY_AX_STATE_HELD_FORBID	(B67_PHY_AX_STATE_RX_CCK | \
+					 B67_PHY_AX_STATE_RX_OFDM)
+#define B67_PHY_AX_STATE_RUN		(B67_PHY_AX_STATE_RX_WAITED | \
+					 B67_PHY_AX_STATE_RX_OFDM)
+
+#define b67_phy_ax_status(wl)						\
+	((wl)->ax.status | ((wl)->mac_enabled ? B67_PHY_AX_STATE_MAC_EN : 0))
+
+bool b67_phy_ax_require_failed(struct b67_wl *wl, u16 want, u16 forbid,
+			       const char *func);
+
+#define B67_PHY_AX_REQUIRE_RET(wl, want, forbid, ret) do {		\
+	if (b67_phy_ax_require_failed((wl), (want), (forbid), __func__)) \
+		return (ret);						\
+} while (0)
+
+/* Held, and none of the @forbid bits set either */
+#define B67_PHY_AX_REQUIRE_HELD_RET(wl, forbid, ret)			\
+	B67_PHY_AX_REQUIRE_RET(wl, B67_PHY_AX_STATE_HELD,		\
+			       B67_PHY_AX_STATE_HELD_FORBID | (forbid), ret)
+
 struct b67_phy_ax_cal;
 struct b67_phy_ax_chanspec;
 struct seq_file;
@@ -190,6 +338,8 @@ struct b67_phy_ax {
 	u8 phy_rev;
 	u16 radio_id;
 	u8 radio_rev;
+	/* B67_PHY_AX_STATE_*, but MAC_EN */
+	u16 status;
 	/* Nesting depth of the table gate */
 	unsigned int tbl_gate_depth;
 	/* Of an init or a switch, for the log */
@@ -272,15 +422,17 @@ void b67_phy_ax_defaults(struct b67_phy_ax *ax);
 void b67_phy_ax_switch_analog(struct b67_wl *wl, bool on);
 
 const struct b67_phy_ax_chanspec *b67_phy_ax_find(u16 chanspec);
-int b67_phy_ax_power_cck(u16 chanspec, int limit);
-int b67_phy_ax_power_mcs(u16 chanspec, unsigned int bw, unsigned int mcs,
-			 int limit, u8 cores);
+int b67_phy_ax_power_cck(const struct b67_wl *wl, u16 chanspec, int limit);
+int b67_phy_ax_power_mcs(const struct b67_wl *wl, u16 chanspec,
+			 unsigned int bw, unsigned int mcs, int limit, u8 cores);
 bool b67_phy_ax_power_changes(struct b67_wl *wl, u16 chanspec, int limit);
 int b67_phy_ax_power_set(struct b67_wl *wl, u16 chanspec, int limit);
 /* The level of the least TX power target, in dBm (mac/tx.md 11.1.3 rule 1) */
 #define B67_PHY_AX_POWER_FLOOR		10
-int b67_phy_ax_power_dbm(u16 chanspec, int limit, int *dbm);
-int b67_phy_ax_power_target(u16 chanspec, int limit, int *qdbm);
+int b67_phy_ax_power_dbm(const struct b67_wl *wl, u16 chanspec, int limit,
+			 int *dbm);
+int b67_phy_ax_power_target(const struct b67_wl *wl, u16 chanspec, int limit,
+			    int *qdbm);
 bool b67_phy_ax_power_staged(struct b67_wl *wl, u16 chanspec, int limit);
 int b67_phy_ax_power_cut(struct b67_wl *wl, u16 chanspec, int limit);
 bool b67_phy_ax_power_settled(struct b67_wl *wl, u16 *loop);
@@ -293,6 +445,7 @@ void b67_shm_txcores(struct b67_wl *wl);
 void b67_beacon_phyctl(struct b67_wl *wl, u16 phyctl, u16 subband);
 u32 b67_phy_ax_ioctl_bw(u16 chanspec);
 u16 b67_phy_ax_primary(u16 chanspec);
+void b67_phy_ax_classctl_write(struct b67_wl *wl, u16 val);
 void b67_phy_ax_carrier_regs(struct b67_wl *wl, bool on, unsigned int us5);
 int b67_phy_ax_init_chanspec(struct b67_wl *wl, u16 chanspec);
 int b67_phy_ax_umsched(struct b67_wl *wl, u16 chanspec, const u16 *list);
