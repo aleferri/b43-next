@@ -42,6 +42,7 @@
 #include <linux/slab.h>
 #include "b43.h"
 #include "phy_ac.h"
+#include "phy_ac_common.h"
 #include "phy_common.h"
 #include "tables_phy_ac.h"
 #include "radio_2069.h"
@@ -73,7 +74,7 @@ bool b43_phy_ac_require_failed(struct b43_wldev *dev, u16 want, u16 forbid,
  * IOCTL on the way in, cleared to CLOCK_EN before it on the way out (0x0006
  * and 0x0002 at the bus, 52 times each on the agcombo ch36 attach).
  */
-static void b43_phy_ac_force_clock(struct b43_wldev *dev, bool force)
+void b43_phy_ac_force_clock(struct b43_wldev *dev, bool force)
 {
 	if (force) {
 		b43_phy_force_clock(dev, true);
@@ -131,7 +132,7 @@ static void b43_phy_ac_op_free(struct b43_wldev *dev)
 			       ~phy_ac->chipctl_set);
 }
 
-static void b43_phy_ac_chipctl_set(struct b43_wldev *dev, u32 bits)
+void b43_phy_ac_chipctl_set(struct b43_wldev *dev, u32 bits)
 {
 	bcmn_cc_set32(&dev->dev->bdev->bus->drv_cc, BCMN_CC_CHIPCTL, bits);
 	dev->phy.ac->chipctl_set |= bits;
@@ -166,7 +167,6 @@ static unsigned int b43_phy_ac_op_get_default_chan(struct b43_wldev *dev)
 }
 
 static void b43_phy_ac_txpwrctrl_setup(struct b43_wldev *dev, u16 freq);
-static bool b43_phy_ac_txpwr_recalc(struct b43_wldev *dev);
 
 /*
  * The periodic work, split the way the b43 core splits it:
@@ -225,7 +225,7 @@ static void b43_phy_ac_op_adjust_txpower(struct b43_wldev *dev)
 /*
  * prepare_structs is called by the b43 core after allocate and before init.
  */
-static void b43_phy_ac_op_prepare_structs(struct b43_wldev *dev)
+void b43_phy_ac_op_prepare_structs(struct b43_wldev *dev)
 {
 	struct b43_phy_ac *phy_ac = dev->phy.ac;
 	bool attached;
@@ -253,22 +253,6 @@ static void b43_phy_ac_op_prepare_structs(struct b43_wldev *dev)
 	for (i = 0; i < ARRAY_SIZE(phy_ac->r0678_txcal); i++)
 		phy_ac->r0678_txcal[i] = phy_ac->r0678_rxgain[i] = 0x0008;
 }
-
-/*
- * The two AFE power banks. OFF is the 0x173e..0x1720 bank with 0x1721=0xffff,
- * 0x1725=0x1fff and 0x1720=0x03ff, every AFE block powered down: it closes
- * every `wl down` and opens the attach, twice. ON is the four-write bank
- * with 0x1721=0x5000 and 0x1720=0x0180: the front end powering up for the
- * channel switch.
- */
-enum b43_phy_ac_afe_mode {
-	B43_PHY_AC_AFE_ON,	/* front-end powered, ready for the switch */
-	B43_PHY_AC_AFE_OFF,	/* front-end powered down: attach and wl down */
-};
-
-static void b43_phy_ac_enable_afe(struct b43_wldev *dev,
-				  enum b43_phy_ac_afe_mode mode);
-static void b43_phy_ac_down(struct b43_wldev *dev);
 
 /* [capture-ref: router-data/d6220/cold-sweep.zip!cold01-ch36-bw20.txt;
  *   1252-1271]
@@ -357,7 +341,7 @@ static void b43_phy_ac_init_regs(struct b43_wldev *dev)
 }
 
 /* 5 GHz pa5ga subband group (0..3) for a channel freq, per subband5gver. */
-static unsigned int b43_phy_ac_pa5g_group(struct b43_wldev *dev, u16 freq)
+unsigned int b43_phy_ac_pa5g_group(struct b43_wldev *dev, u16 freq)
 {
 	switch (dev->dev->bus_sprom->subband5gver) {
 	case 4:
@@ -389,19 +373,15 @@ static unsigned int b43_phy_ac_pa5g_group(struct b43_wldev *dev, u16 freq)
 	}
 }
 
-static void b43_phy_ac_clip_det(struct b43_wldev *dev, bool enable);
 static void b43_phy_ac_cca_pulse(struct b43_wldev *dev);
 static void b43_phy_ac_rxgain_perchan_tail(struct b43_wldev *dev);
 static void b43_phy_ac_iq_acc_peek(struct b43_wldev *dev, unsigned int core,
 				   bool measurement);
 static void b43_phy_ac_loopback_gain_search(struct b43_wldev *dev);
-static void b43_phy_ac_pmu_req(struct b43_wldev *dev, bool on);
 static void b43_phy_ac_wd_stats_clear(struct b43_wldev *dev);
 static void b43_phy_ac_noise_sample_request(struct b43_wldev *dev);
-static void b43_phy_ac_radio_percore_setup_1(struct b43_wldev *dev);
 static void b43_phy_ac_tx_gain_bbmult_load(struct b43_wldev *dev);
 static bool b43_phy_ac_may_calibrate_tx(struct b43_wldev *dev);
-static void b43_phy_ac_radar_thresh(struct b43_wldev *dev);
 static void b43_phy_ac_radar_arm(struct b43_wldev *dev, bool on);
 static bool b43_phy_ac_calibrate(struct b43_wldev *dev);
 static void b43_phy_ac_loopback_radio_restore(struct b43_wldev *dev);
@@ -482,8 +462,8 @@ static void b43_radio_2069_afe_lpf_stage(struct b43_wldev *dev, u16 afe_728)
  * [capture-ref: router-data/d6220/hot-sweep.zip!segmenti/01-up-ch36-bw20.txt;
  *   694-797]
  */
-static void b43_radio_2069_channel_setup(struct b43_wldev *dev,
-					  const struct b43_phy_ac_channeltab_e_radio2069 *e)
+void b43_radio_2069_channel_setup(struct b43_wldev *dev,
+				  const struct b43_phy_ac_channeltab_e_radio2069 *e)
 {
 	B43_AC_FN();
 	if (!e)
@@ -693,7 +673,7 @@ static void b43_r2069_rccal_disarm_p2b(struct b43_wldev *dev)
  * [capture-ref: router-data/d6220/hot-sweep.zip!segmenti/01-up-ch36-bw20.txt;
  *   293-477]
  */
-static void b43_radio_2069_rccal(struct b43_wldev *dev)
+void b43_radio_2069_rccal(struct b43_wldev *dev)
 {
 	B43_AC_FN();
 	unsigned int pass;
@@ -770,7 +750,7 @@ static void b43_radio_2069_rccal(struct b43_wldev *dev)
  * [capture-ref: router-data/d6220/hot-sweep.zip!segmenti/01-up-ch36-bw20.txt;
  *   6907-6968]
  */
-static void b43_radio_2069_afecal(struct b43_wldev *dev)
+void b43_radio_2069_afecal(struct b43_wldev *dev)
 {
 	B43_AC_FN();
 	struct b43_phy_ac *ac = dev->phy.ac;
@@ -933,7 +913,7 @@ void b43_radio_2069_init(struct b43_wldev *dev)
  * [capture-ref: router-data/d6220/hot-sweep.zip!segmenti/01-up-ch36-bw20.txt;
  *   233-292]
  */
-static void b43_radio_2069_pwron(struct b43_wldev *dev)
+void b43_radio_2069_pwron(struct b43_wldev *dev)
 {
 	B43_AC_FN();
 	unsigned int polls;
@@ -1036,9 +1016,6 @@ static void b43_phy_ac_wd_flat_sweep(struct b43_wldev *dev)
 		b43_shm_read16(dev, B43_SHM_SHARED, off);
 }
 
-static void b43_phy_ac_wd_stats_poll_opt(struct b43_wldev *dev,
-					 bool head_sweep,
-					 unsigned int ctr32_passes);
 static void b43_phy_ac_txpwr_target_write(struct b43_wldev *dev);
 static void b43_phy_ac_farrow_setup(struct b43_wldev *dev,
 				    struct ieee80211_channel *channel);
@@ -1058,7 +1035,7 @@ static void b43_phy_ac_farrow_setup(struct b43_wldev *dev,
  *   11161-11164, 11911-11914, 11949-11952, 18024-18027, 18065-18068,
  *   22898-22901, 22912-22915, 25930-25933]
  */
-static void b43_phy_ac_adc_hold(struct b43_wldev *dev, bool hold)
+void b43_phy_ac_adc_hold(struct b43_wldev *dev, bool hold)
 {
 	B43_AC_FN();
 	u16 set = hold ? 0x0010 : 0x0000;
@@ -1183,7 +1160,7 @@ static unsigned int b43_phy_ac_ofdm_slot(unsigned int i)
  * [capture-ref: router-data/d6220/hot-sweep.zip!segmenti/01-up-ch36-bw20.txt;
  *   7882-7928]
  */
-static void b43_phy_ac_shm_readback_block(struct b43_wldev *dev)
+void b43_phy_ac_shm_readback_block(struct b43_wldev *dev)
 {
 	B43_AC_FN();
 
@@ -1287,7 +1264,7 @@ static u16 b43_phy_ac_cck_rate_po(struct b43_phy_ac *ac)
  * after the third sweep. Only the first is preceded by the three invariant
  * cells 0x0082/0x00ba/0x003c, which therefore belong to the call site.
  */
-static void b43_phy_ac_basic_rate_map(struct b43_wldev *dev)
+void b43_phy_ac_basic_rate_map(struct b43_wldev *dev)
 {
 	B43_AC_FN();
 	/* Index, among the eight OFDM rates, of each one's basic rate. */
@@ -1412,11 +1389,6 @@ static u16 b43_phy_ac_local_max(struct b43_phy_ac *ac,
 				    ac->cal_channel);
 }
 
-enum b43_phy_ac_chain_site {
-	B43_PHY_AC_CHAIN_SETUP,		/* channel setup (x2) and down */
-	B43_PHY_AC_CHAIN_TXPWR,		/* b43_phy_ac_txpwr_adjust() */
-};
-
 /* Chain count of the class whose per-chain offsets are @off, see above. */
 static unsigned int b43_phy_ac_chain_count(int board, int limit,
 					   const u8 *off, unsigned int chains)
@@ -1505,8 +1477,8 @@ static void b43_phy_ac_chain_pair(struct b43_wldev *dev,
  * write. CCK goes out on one chain on 2.4 GHz: the MacBookAir6,1's wl
  * writes 1 to the CCK cell there and 3 on 5 GHz, where nothing is CCK.
  */
-static void b43_phy_ac_chainmask_block(struct b43_wldev *dev,
-				       enum b43_phy_ac_chain_site site)
+void b43_phy_ac_chainmask_block(struct b43_wldev *dev,
+				enum b43_phy_ac_chain_site site)
 {
 	u16 *txcore = dev->phy.ac->txcore;
 	u16 mask = dev->phy.ac->thermal_throttled ?
@@ -1703,8 +1675,8 @@ static void b43_phy_ac_vht_rate_po(struct b43_wldev *dev)
  * [capture-ref: router-data/d6220/hot-sweep.zip!segmenti/01-up-ch36-bw20.txt;
  *   8703-8762, 9313-9372, 28607-28634]
  */
-static void b43_phy_ac_prb_rsp_rate_po(struct b43_wldev *dev,
-				       enum b43_phy_ac_chain_site site)
+void b43_phy_ac_prb_rsp_rate_po(struct b43_wldev *dev,
+				enum b43_phy_ac_chain_site site)
 {
 	B43_AC_FN();
 	struct b43_phy_ac *ac = dev->phy.ac;
@@ -1814,7 +1786,7 @@ static void b43_phy_ac_op_beacon_rate_set(struct b43_wldev *dev, bool cck)
 						B43_PHY_AC_CHAIN_TXPWR));
 }
 
-static void b43_phy_ac_shm_mac_config_block(struct b43_wldev *dev)
+void b43_phy_ac_shm_mac_config_block(struct b43_wldev *dev)
 {
 	B43_AC_FN();
 	b43_shm_mac_config_block(dev, dev->phy.ac->num_cores,
@@ -2426,7 +2398,7 @@ static u16 b43_phy_ac_reg_ceiling(struct b43_wldev *dev)
  *
  * Returns whether the target changed since the last computation.
  */
-static bool b43_phy_ac_txpwr_recalc(struct b43_wldev *dev)
+bool b43_phy_ac_txpwr_recalc(struct b43_wldev *dev)
 {
 	B43_AC_FN();
 	const struct ssbn_sprom *sprom = dev->dev->bus_sprom;
@@ -2862,7 +2834,7 @@ static void
  *   11165-11167, 11915-11917, 11953-11955, 18028-18030, 18069-18071,
  *   22902-22904, 22916-22918, 25934-25936]
  */
-static void b43_phy_ac_clip_det(struct b43_wldev *dev, bool enable)
+void b43_phy_ac_clip_det(struct b43_wldev *dev, bool enable)
 {
 	B43_AC_FN();
 	struct b43_phy_ac *phy_ac = dev->phy.ac;
@@ -2970,7 +2942,7 @@ static void b43_phy_ac_channel_switch_prep(struct b43_wldev *dev)
  * [capture-ref: router-data/d6220/hot-sweep.zip!segmenti/01-up-ch36-bw20.txt;
  *   2577-2616]
  */
-static void b43_phy_ac_rxcore_setstate(struct b43_wldev *dev, u8 coremask)
+void b43_phy_ac_rxcore_setstate(struct b43_wldev *dev, u8 coremask)
 {
 	/* Core 0's RX-gain override, saved across the bracket. */
 	u16 rxgain_ovr;
@@ -3049,7 +3021,6 @@ static void b43_phy_ac_rxcore_setstate(struct b43_wldev *dev, u8 coremask)
  * TODO: femctrl 2 sub 2 (femctrl2_sub2_c0 on core 0, femctrl2_sub2_c12 on
  * cores 1 and 2) needs a capture of a board with it.
  */
-#define B43_BFL3_FEMCTRL_SUB	0x00000007
 
 /*
  * What a board writes inside the table-write gate before its FEM table
@@ -3062,7 +3033,7 @@ struct b43_phy_ac_fem {
 	void (*setup)(struct b43_wldev *dev);
 };
 
-static void b43_phy_ac_fem_040a_set(struct b43_wldev *dev)
+void b43_phy_ac_fem_040a_set(struct b43_wldev *dev)
 {
 	b43_phy_set(dev, 0x040a, 0x0100);
 }
@@ -3259,11 +3230,11 @@ static void b43_phy_ac_set_regtbl_on_femctrl(struct b43_wldev *dev)
  * [capture-ref: router-data/d6220/hot-sweep.zip!segmenti/01-up-ch36-bw20.txt;
  *   1060-1527, 2940-2991]
  */
-static void b43_phy_ac_set_analog_tx_lpf_locked(struct b43_wldev *dev,
-						u16 stages,
-						int f0, int f6, int f3,
-						int f9, int f17,
-						u32 only_core)
+void b43_phy_ac_set_analog_tx_lpf_locked(struct b43_wldev *dev,
+					 u16 stages,
+					 int f0, int f6, int f3,
+					 int f9, int f17,
+					 u32 only_core)
 {
 	B43_AC_FN();
 	static const u16 lo_off[3] = { 0x142, 0x152, 0x162 };
@@ -3306,9 +3277,9 @@ static void b43_phy_ac_set_analog_tx_lpf_locked(struct b43_wldev *dev,
 	}
 }
 
-static void b43_phy_ac_set_analog_tx_lpf(struct b43_wldev *dev, u16 stages,
-					 int f0, int f6, int f3, int f9,
-					 int f17, u32 only_core)
+void b43_phy_ac_set_analog_tx_lpf(struct b43_wldev *dev, u16 stages,
+				  int f0, int f6, int f3, int f9,
+				  int f17, u32 only_core)
 {
 	u16 saved = b43_phy_ac_tbl_write_lock(dev);
 
@@ -3335,15 +3306,13 @@ static bool b43_phy_ac_rfseq_wait_done(struct b43_wldev *dev, u16 busy,
 
 static void b43_phy_ac_chan_tables(struct b43_wldev *dev);
 
-static void b43_phy_ac_rx_evm_shaping_override(struct b43_wldev *dev);
-
 /*
  * The width the PHY and the MAC run at. 20 MHz with HT and without it are
  * one configuration to both; mac80211 tells them apart for what the BSS
  * announces. The PHY code takes its width from here, so it never sees
  * NL80211_CHAN_WIDTH_20_NOHT.
  */
-static enum nl80211_chan_width
+enum nl80211_chan_width
 b43_phy_ac_width(const struct cfg80211_chan_def *chandef)
 {
 	return chandef->width == NL80211_CHAN_WIDTH_20_NOHT ?
@@ -3357,7 +3326,7 @@ b43_phy_ac_width(const struct cfg80211_chan_def *chandef)
  * sideband is the primary's distance from the lowest channel of the block,
  * in steps of four channels.
  */
-static u16 b43_phy_ac_chanspec(const struct cfg80211_chan_def *chandef)
+u16 b43_phy_ac_chanspec(const struct cfg80211_chan_def *chandef)
 {
 	const struct ieee80211_channel *chan = chandef->chan;
 	int prim = chan->hw_value;
@@ -3483,7 +3452,7 @@ static u16 b43_phy_ac_post_rfseq_misc_setup(struct b43_wldev *dev)
  * [capture-ref: router-data/d6220/hot-sweep.zip!segmenti/01-up-ch36-bw20.txt;
  *   2760-2827]
  */
-static void b43_phy_ac_radio_percore_setup_1(struct b43_wldev *dev)
+void b43_phy_ac_radio_percore_setup_1(struct b43_wldev *dev)
 {
 	B43_AC_FN();
 	unsigned int core;
@@ -3524,19 +3493,11 @@ static void b43_phy_ac_radio_percore_setup_1(struct b43_wldev *dev)
 }
 
 /*
- * Coefficient bank init, 48 ops. It is the same across channels within
- * 5 GHz at a given width (d6220 ch36/ch44) and across chips (agcombo and
- * d6220 ch36), and differs per width: one LUT per width, each constant over
- * every cold segment of that width. 2 GHz has none: no capture, and
- * switch_channel does not reach this on that band.
- * [capture-ref: router-data/d6220/cold-sweep.zip!cold01-ch36-bw20.txt;
- *   7220-7269]
- * [capture-ref: router-data/d6220/hot-sweep.zip!segmenti/01-up-ch36-bw20.txt;
- *   2890-2939]
+ * The first part of b43_phy_ac_coeff_bank_init(): the bandwidth selector, the
+ * LUT of the width at 0x0180-0x0194, and 0x01b5.
  */
-static void b43_phy_ac_coeff_bank_init(struct b43_wldev *dev)
+void b43_phy_ac_coeff_bank_lut(struct b43_wldev *dev)
 {
-	B43_AC_FN();
 	const enum b43_ppr_bw bw = b43_ppr_bw(dev->wl->hw->conf.chandef.width);
 	static const u16 lut_bw20[21] = {
 		/* 0x0180 */ 0x0015,  /* mask=0x001f, the rest 0x07ff */
@@ -3576,8 +3537,6 @@ static void b43_phy_ac_coeff_bank_init(struct b43_wldev *dev)
 		: (dev->phy.ac->cal_width == NL80211_CHAN_WIDTH_40) ? lut_bw40
 								    : lut_bw20;
 	unsigned int i;
-	unsigned int core;
-	unsigned int num_cores = dev->phy.ac->num_cores;
 
 	/*
 	 * Called from channel_setup(): channel_switch_prep() has frozen RX
@@ -3608,77 +3567,95 @@ static void b43_phy_ac_coeff_bank_init(struct b43_wldev *dev)
 		b43_phy_maskset(dev, (u16)(0x0180 + i),
 				(u16)~0x07ff, lut[i]);
 
-	/*
-	 * 3. Extra register setup. Three depend on the bandwidth (D6220 sweep,
-	 * 26 configurations over 52 segments):
-	 *
-	 *              20 MHz   40 MHz   80 MHz
-	 *   0x0250        25       50       50
-	 *   0x0262       200      400      400
-	 *   0x0263        25       50       50
-	 *
-	 * They saturate at 40 MHz. The DSL captures show a pure doubling to
-	 * 25/50/100 instead: the structure carries across boards, the values
-	 * are the d6220's.
-	 *
-	 * 0x0261 follows the same pattern, 0x14 at 20 MHz and 0x28 from 40 on;
-	 * 0x01b5 is 0x8b at 40 MHz and 0x97 at 20 and 80. 0x025b is written
-	 * only by the DSL.
-	 */
+	/* 3. 0x01b5 is 0x8b at 40 MHz and 0x97 at 20 and 80. */
 	b43_phy_maskset(dev, 0x01b5, (u16)~0x00ff,
 			bw == B43_PPR_BW_40 ? 0x008b : 0x0097);
-	/*
-	 * On 2.4 GHz wl 7.14 keeps the 20 MHz values at 40 MHz (RT-AC66U B1,
-	 * ch6/20 and ch6/40); the doubling is a 5 GHz one.
-	 */
-	{
-		bool wide = bw != B43_PPR_BW_20 &&
-			    b43_current_band(dev->wl) != NL80211_BAND_2GHZ;
+}
 
-		b43_phy_maskset(dev, 0x0250, (u16)~0x00ff, wide ? 50 : 25);
-		b43_phy_maskset(dev, 0x0261, (u16)~0x0fff,
-				wide ? 0x0028 : 0x0014);
-		b43_phy_maskset(dev, 0x0262, (u16)~0x0fff, wide ? 400 : 200);
-		b43_phy_maskset(dev, 0x0263, (u16)~0x0fff, wide ? 50 : 25);
-	}
-	/*
-	 * These two drop at 80 MHz only: 0x13 at 20 and 40 MHz, 0x09 at 80, in
-	 * the low byte of 0x0312 and the high byte of 0x0313.
-	 */
+/*
+ * Extra register setup. Three depend on the bandwidth (D6220 sweep,
+ * 26 configurations over 52 segments):
+ *
+ *              20 MHz   40 MHz   80 MHz
+ *   0x0250        25       50       50
+ *   0x0262       200      400      400
+ *   0x0263        25       50       50
+ *
+ * They saturate at 40 MHz. The DSL captures show a pure doubling to
+ * 25/50/100 instead: the structure carries across boards, the values
+ * are the d6220's.
+ *
+ * 0x0261 follows the same pattern, 0x14 at 20 MHz and 0x28 from 40 on.
+ * 0x025b is written only by the DSL.
+ *
+ * On 2.4 GHz wl 7.14 keeps the 20 MHz values at 40 MHz (RT-AC66U B1,
+ * ch6/20 and ch6/40); the doubling is a 5 GHz one.
+ */
+static void b43_phy_ac_coeff_bank_0250(struct b43_wldev *dev)
+{
+	const enum b43_ppr_bw bw = b43_ppr_bw(dev->wl->hw->conf.chandef.width);
+	bool wide = bw != B43_PPR_BW_20 &&
+		    b43_current_band(dev->wl) != NL80211_BAND_2GHZ;
+
+	b43_phy_maskset(dev, 0x0250, (u16)~0x00ff, wide ? 50 : 25);
+	b43_phy_maskset(dev, 0x0261, (u16)~0x0fff,
+			wide ? 0x0028 : 0x0014);
+	b43_phy_maskset(dev, 0x0262, (u16)~0x0fff, wide ? 400 : 200);
+	b43_phy_maskset(dev, 0x0263, (u16)~0x0fff, wide ? 50 : 25);
+}
+
+/*
+ * These two drop at 80 MHz only: 0x13 at 20 and 40 MHz, 0x09 at 80, in
+ * the low byte of 0x0312 and the high byte of 0x0313.
+ */
+void b43_phy_ac_coeff_bank_0312(struct b43_wldev *dev)
+{
+	const enum b43_ppr_bw bw = b43_ppr_bw(dev->wl->hw->conf.chandef.width);
+
 	b43_phy_maskset(dev, 0x0312, (u16)~0x00ff,
 			bw == B43_PPR_BW_80 ? 0x0009 : 0x0013);
 	b43_phy_maskset(dev, 0x0313, (u16)~0xff00,
 			bw == B43_PPR_BW_80 ? 0x0900 : 0x1300);
+}
 
-	/*
-	 * The 0x034d-0x0353 ladder (13 bits each) with 0x028d and 0x04d7/0x04db.
-	 * Unwritten they keep the power-on set (lo), or what wl left before a
-	 * warm reboot. Under wl 7.14 they read back lo at
-	 * 5 GHz 20 and 80 MHz and hi at 5 GHz 40 MHz (RT-AC66U B1). On 2.4 GHz
-	 * they read back lo at ch1/20 and hi at ch6/20, ch11/20 and ch6/40, so
-	 * band and width do not decide the set there. No write of them by wl
-	 * is in any capture (the cold 2g6/20, 2g6/40 and 5g36/80 traces of the
-	 * RT-AC66U B1 and the R7000), so what sets them is not known. On that
-	 * board b43 needs hi at 5 GHz 80 MHz: with lo the AP's 80 MHz downlink
-	 * drops to 3-30 Mbit/s or stops, with hi it carries 153-160 Mbit/s.
-	 * Elsewhere lo.
-	 */
-	{
-		static const u16 lo[7] = { 0x012c, 0x0145, 0x015e, 0x0177,
-					   0x0320, 0x0384, 0x03b6 };
-		static const u16 hi[7] = { 0x001e, 0x0055, 0x0080, 0x00aa,
-					   0x02bc, 0x0320, 0x0384 };
-		bool use_hi = bw == B43_PPR_BW_80 &&
-			      b43_current_band(dev->wl) == NL80211_BAND_5GHZ;
-		const u16 *ladder = use_hi ? hi : lo;
-		unsigned int i;
+/*
+ * The 0x034d-0x0353 ladder (13 bits each) with 0x028d and 0x04d7/0x04db.
+ * Unwritten they keep the power-on set (lo), or what wl left before a
+ * warm reboot. Under wl 7.14 they read back lo at
+ * 5 GHz 20 and 80 MHz and hi at 5 GHz 40 MHz (RT-AC66U B1). On 2.4 GHz
+ * they read back lo at ch1/20 and hi at ch6/20, ch11/20 and ch6/40, so
+ * band and width do not decide the set there. No write of them by wl
+ * is in any capture (the cold 2g6/20, 2g6/40 and 5g36/80 traces of the
+ * RT-AC66U B1 and the R7000), so what sets them is not known. On that
+ * board b43 needs hi at 5 GHz 80 MHz: with lo the AP's 80 MHz downlink
+ * drops to 3-30 Mbit/s or stops, with hi it carries 153-160 Mbit/s.
+ * Elsewhere lo.
+ */
+static void b43_phy_ac_coeff_bank_034d(struct b43_wldev *dev)
+{
+	const enum b43_ppr_bw bw = b43_ppr_bw(dev->wl->hw->conf.chandef.width);
+	static const u16 lo[7] = { 0x012c, 0x0145, 0x015e, 0x0177,
+				   0x0320, 0x0384, 0x03b6 };
+	static const u16 hi[7] = { 0x001e, 0x0055, 0x0080, 0x00aa,
+				   0x02bc, 0x0320, 0x0384 };
+	bool use_hi = bw == B43_PPR_BW_80 &&
+		      b43_current_band(dev->wl) == NL80211_BAND_5GHZ;
+	const u16 *ladder = use_hi ? hi : lo;
+	unsigned int i;
 
-		for (i = 0; i < ARRAY_SIZE(lo); i++)
-			b43_phy_maskset(dev, 0x034d + i, (u16)~0x1fff, ladder[i]);
-		b43_phy_write(dev, 0x028d, use_hi ? 0x090d : 0x0d11);
-		b43_phy_write(dev, 0x04d7, use_hi ? 0x2055 : 0x206a);
-		b43_phy_write(dev, 0x04db, use_hi ? 0x2055 : 0x206a);
-	}
+	for (i = 0; i < ARRAY_SIZE(lo); i++)
+		b43_phy_maskset(dev, 0x034d + i, (u16)~0x1fff, ladder[i]);
+	b43_phy_write(dev, 0x028d, use_hi ? 0x090d : 0x0d11);
+	b43_phy_write(dev, 0x04d7, use_hi ? 0x2055 : 0x206a);
+	b43_phy_write(dev, 0x04db, use_hi ? 0x2055 : 0x206a);
+}
+
+/* The per-core part of the coefficient bank. */
+void b43_phy_ac_coeff_bank_cores(struct b43_wldev *dev)
+{
+	const enum b43_ppr_bw bw = b43_ppr_bw(dev->wl->hw->conf.chandef.width);
+	unsigned int num_cores = dev->phy.ac->num_cores;
+	unsigned int core;
 
 	/* 4. Per-core LUT 0x06ed/0x06ef, every silicon core. */
 	for (core = 0; core < num_cores; core++) {
@@ -3714,6 +3691,28 @@ static void b43_phy_ac_coeff_bank_init(struct b43_wldev *dev)
 		b43_phy_maskset(dev, 0x06ef + stride, (u16)~0x00ff,
 				(u16)(15 << bw));
 	}
+}
+
+/*
+ * Coefficient bank init, 48 ops. It is the same across channels within
+ * 5 GHz at a given width (d6220 ch36/ch44) and across chips (agcombo and
+ * d6220 ch36), and differs per width: one LUT per width, each constant over
+ * every cold segment of that width. 2 GHz has none: no capture, and
+ * switch_channel does not reach this on that band.
+ * [capture-ref: router-data/d6220/cold-sweep.zip!cold01-ch36-bw20.txt;
+ *   7220-7269]
+ * [capture-ref: router-data/d6220/hot-sweep.zip!segmenti/01-up-ch36-bw20.txt;
+ *   2890-2939]
+ */
+static void b43_phy_ac_coeff_bank_init(struct b43_wldev *dev)
+{
+	B43_AC_FN();
+
+	b43_phy_ac_coeff_bank_lut(dev);
+	b43_phy_ac_coeff_bank_0250(dev);
+	b43_phy_ac_coeff_bank_0312(dev);
+	b43_phy_ac_coeff_bank_034d(dev);
+	b43_phy_ac_coeff_bank_cores(dev);
 }
 
 /*
@@ -3758,7 +3757,7 @@ static void b43_phy_ac_set_pdet_on_reset(struct b43_wldev *dev, bool full)
  * The low word of the RX-LPF cell in table 7, by operating width (20, 40,
  * 80 MHz) and core.
  */
-static const u16 b43_phy_ac_rxlpf_lo_cell[3][3] = {
+const u16 b43_phy_ac_rxlpf_lo_cell[3][3] = {
 	{ 0x140, 0x150, 0x160 },
 	{ 0x141, 0x151, 0x161 },
 	{ 0x441, 0x443, 0x445 },
@@ -4013,8 +4012,6 @@ static void b43_phy_ac_set_reg_on_reset(struct b43_wldev *dev)
  * [capture-ref: router-data/r7000/mmio-cold-5g36-80.zip; records
  *   #9108-#9124]
  */
-#define B43_BFL3_AVVIM	0x40000000
-
 static const u8 b43_phy_ac_avvmid_set[24][5][2][3] = {
 	/*  0 */ {
 		{ { 2, 1, 2 }, { 107, 150, 110 } },
@@ -4186,8 +4183,8 @@ static const u8 b43_phy_ac_avvmid_set[24][5][2][3] = {
 	},
 };
 
-static u16 b43_phy_ac_avvmid_cell(struct b43_wldev *dev, unsigned int core,
-				  bool band2g, unsigned int grp)
+u16 b43_phy_ac_avvmid_cell(struct b43_wldev *dev, unsigned int core,
+			   bool band2g, unsigned int grp)
 {
 	const struct ssbn_sprom *sprom = dev->dev->bus_sprom;
 	unsigned int band = band2g ? 0 : 1 + grp;
@@ -4661,7 +4658,7 @@ static void b43_phy_ac_chan_tables(struct b43_wldev *dev)
  * [capture-ref: router-data/d6220/hot-sweep.zip!segmenti/01-up-ch36-bw20.txt;
  *   2993-3008]
  */
-static void b43_phy_ac_rx_evm_shaping_override(struct b43_wldev *dev)
+void b43_phy_ac_rx_evm_shaping_override(struct b43_wldev *dev)
 {
 	B43_AC_FN();
 	static const u16 narrow_lo[3] = { 0x0008, 0x0006, 0x0004 };
@@ -4691,7 +4688,7 @@ static void b43_phy_ac_rx_evm_shaping_override(struct b43_wldev *dev)
  * [capture-ref: router-data/r7000/mmio-rxgains5g-subbands.zip; s5-b to
  *   s5-h, README.txt]
  */
-static const struct ssbn_sprom_rxgains *
+const struct ssbn_sprom_rxgains *
 b43_phy_ac_rxgains(struct b43_wldev *dev, unsigned int core)
 {
 	const struct ssbn_sprom *sprom = dev->dev->bus_sprom;
@@ -4898,7 +4895,7 @@ static const struct b43_phy_ac_agc_ee b43_phy_ac_agc_ee_2g[] = {
 	{ 3, 7, 1, 0x6 }, { 0, 15, 1, 0x6 }, { 4, 7, 1, 0x9 },
 };
 
-static u16 b43_phy_ac_agc_ee(struct b43_wldev *dev, unsigned int core)
+u16 b43_phy_ac_agc_ee(struct b43_wldev *dev, unsigned int core)
 {
 	const struct ssbn_sprom_rxgains *rx = &dev->dev->bus_sprom->rxgains_2g;
 	unsigned int i;
@@ -4918,6 +4915,24 @@ static u16 b43_phy_ac_agc_ee(struct b43_wldev *dev, unsigned int core)
 	       0x8;
 }
 
+/* The settings of b43_phy_ac_agc_settings() as register values. */
+void b43_phy_ac_agc_regs_get(struct b43_wldev *dev, unsigned int core,
+			     struct b43_phy_ac_agc_regs *r)
+{
+	struct b43_phy_ac_gain g[5];
+	const struct b43_phy_ac_agc_band *b = b43_phy_ac_agc_settings(dev, core, g);
+	unsigned int i;
+
+	for (i = 0; i < 5; i++) {
+		r->w[2 * i] = 0x0100 | g[i].lna2 << 4 | g[i].lna1 << 1;
+		r->w[2 * i + 1] = g[i].biq1 << 8 | g[i].biq0 << 4 |
+				  (i < 2 ? 0x4 : 0x8);
+	}
+	r->tbl = g[0].biq1 << 13 | g[0].biq0 << 10 | 2 << 6 |
+		 g[0].lna2 << 3 | g[0].lna1;
+	r->move = b->move;
+}
+
 /*
  * Per-core body of the post-noise-shaping block, at a 0x200 stride: peek
  * 0x06dc, write 0x06dc/0x06dd, write table 0x07 at 0xf9 + core, unlock the
@@ -4928,31 +4943,19 @@ static u16 b43_phy_ac_agc_ee(struct b43_wldev *dev, unsigned int core)
  * [capture-ref: router-data/d6220/hot-sweep.zip!segmenti/01-up-ch36-bw20.txt;
  *   6730-6771, 6783-6824, 6836-6877]
  */
-static void
-b43_phy_ac_post_noise_shaping_rx_regprog_core(struct b43_wldev *dev,
-					      unsigned int core)
+void b43_phy_ac_agc_regs_write(struct b43_wldev *dev, unsigned int core,
+			       const struct b43_phy_ac_agc_regs *r)
 {
 	B43_AC_FN();
-	struct b43_phy_ac_gain g[5];
-	const struct b43_phy_ac_agc_band *b = b43_phy_ac_agc_settings(dev, core, g);
 	u16 stride = (u16)(core * 0x200);
 	u16 tbl_off = (u16)(0x00f9 + core);
-	u16 tbl_val = g[0].biq1 << 13 | g[0].biq0 << 10 | 2 << 6 |
-		      g[0].lna2 << 3 | g[0].lna1;
-	u16 w[10];
-	unsigned int i;
-
-	for (i = 0; i < 5; i++) {
-		w[2 * i] = 0x0100 | g[i].lna2 << 4 | g[i].lna1 << 1;
-		w[2 * i + 1] = g[i].biq1 << 8 | g[i].biq0 << 4 |
-			       (i < 2 ? 0x4 : 0x8);
-	}
+	const u16 *w = r->w;
 
 	b43_phy_read_log(dev, 0x06dc + stride);
 	b43_phy_write(dev, 0x06dc + stride, w[0]);
 	b43_phy_write(dev, 0x06dd + stride, w[1]);
 
-	b43_actab_write_bulk_scoped(dev, B43_ACTAB_RFSEQ, tbl_off, 16, 1, &tbl_val);
+	b43_actab_write_bulk_scoped(dev, B43_ACTAB_RFSEQ, tbl_off, 16, 1, &r->tbl);
 
 	/* Five groups: clear bit 1 of 0x06e3, then two writes. */
 	b43_phy_maskset(dev, 0x06e3 + stride, (u16)~0x0002, 0x0000);
@@ -4979,15 +4982,25 @@ b43_phy_ac_post_noise_shaping_rx_regprog_core(struct b43_wldev *dev,
 	b43_phy_read_log(dev, 0x06dd + stride);
 	b43_phy_read_log(dev, 0x06dd + stride);
 
-	if (b->move && g[0].biq0) {
+	if (r->move && (w[1] & 0x00f0)) {
 		b43_phy_maskset(dev, 0x06dd + stride, (u16)~0x00f0,
-				(g[0].biq0 - 1) << 4);
+				(w[1] & 0x00f0) - 0x0010);
 		b43_phy_maskset(dev, 0x06dd + stride, (u16)~0x0f00,
-				(g[0].biq1 + 1) << 8);
+				(w[1] & 0x0f00) + 0x0100);
 	}
 
 	b43_phy_maskset(dev, 0x06ee + stride, (u16)~0x0003,
 			b43_phy_ac_agc_ee(dev, core) & 0x0003);
+}
+
+static void
+b43_phy_ac_post_noise_shaping_rx_regprog_core(struct b43_wldev *dev,
+					      unsigned int core)
+{
+	struct b43_phy_ac_agc_regs r;
+
+	b43_phy_ac_agc_regs_get(dev, core, &r);
+	b43_phy_ac_agc_regs_write(dev, core, &r);
 }
 
 /*
@@ -5046,7 +5059,7 @@ b43_phy_ac_post_noise_shaping_core_transition(struct b43_wldev *dev,
  * [capture-ref: router-data/d6220/hot-sweep.zip!segmenti/01-up-ch36-bw20.txt;
  *   6728-6888]
  */
-static void b43_phy_ac_post_noise_shaping_rx_regprog(struct b43_wldev *dev)
+void b43_phy_ac_post_noise_shaping_rx_regprog(struct b43_wldev *dev)
 {
 	B43_AC_FN();
 	unsigned int core;
@@ -5158,10 +5171,10 @@ static void b43_phy_ac_rx_gain_regs_program(struct b43_wldev *dev,
 
 
 /* Per-core ADC registers, used by both phases of the setup. */
-static const u16 b43_phy_ac_adc_hi[8] = { 0x33a, 0x33b, 0x33e, 0x33f,
-					  0x342, 0x343, 0x346, 0x347 }; /* = 0x03ac */
-static const u16 b43_phy_ac_adc_lo[8] = { 0x33c, 0x33d, 0x340, 0x341,
-					  0x344, 0x345, 0x348, 0x349 }; /* = 0x032c */
+const u16 b43_phy_ac_adc_hi[8] = { 0x33a, 0x33b, 0x33e, 0x33f,
+				   0x342, 0x343, 0x346, 0x347 }; /* = 0x03ac */
+const u16 b43_phy_ac_adc_lo[8] = { 0x33c, 0x33d, 0x340, 0x341,
+				   0x344, 0x345, 0x348, 0x349 }; /* = 0x032c */
 
 /*
  * One cell of the gain curve, table 0x0020.
@@ -5419,7 +5432,7 @@ static void b43_phy_ac_txpwrctrl_enable(struct b43_wldev *dev)
  * threshold in chanspec_tail() (0x31 at 20 MHz on 5 GHz, 0x36 at 40 and 80)
  * and 0x34 in block E of cal_restore().
  */
-static const u16 b43_phy_ac_crs_regs[8] = {
+const u16 b43_phy_ac_crs_regs[8] = {
 	0x0324, 0x0330,
 	0x0321, 0x032d,
 	0x032a, 0x0336,
@@ -5457,7 +5470,7 @@ static void b43_phy_ac_crs_regs_write(struct b43_wldev *dev, u16 val)
  * docs/crs-min-power.md. The agcombo uses the same: on both its sweeps every
  * threshold and every 0x0910 bank value is an entry of these rows.
  */
-static const u8 b43_phy_ac_crs_ladder[3][15] = {
+const u8 b43_phy_ac_crs_ladder[3][15] = {
 	/* BW20 */ { 45, 48, 51, 53, 54, 57, 60, 63, 66, 68, 70, 72, 75, 78, 80 },
 	/* BW40 */ { 44, 46, 48, 50, 52, 54, 56, 58, 60, 63, 66, 69, 71, 74, 76 },
 	/* BW80 */ { 41, 44, 46, 48, 50, 52, 55, 57, 60, 63, 65, 68, 70, 72, 74 },
@@ -5530,7 +5543,7 @@ static void b43_phy_ac_crs_note_noise(struct b43_wldev *dev, const u16 *sample)
  * on the hot sweep the first block of an `up` fits neither emptied rings
  * nor rings carried over from the previous segment.
  */
-static void b43_phy_ac_crs_note_channel(struct b43_wldev *dev)
+void b43_phy_ac_crs_note_channel(struct b43_wldev *dev)
 {
 	struct b43_phy_ac *ac = dev->phy.ac;
 	u8 sb = (u8)b43_phy_ac_pa5g_group(dev, ac->cal_freq);
@@ -5546,8 +5559,8 @@ static void b43_phy_ac_crs_note_channel(struct b43_wldev *dev)
  * Ladder index in force for @core: the ceiling of the mean of its ring. An
  * empty ring gives the floor.
  */
-static unsigned int b43_phy_ac_crs_index(struct b43_wldev *dev,
-					 unsigned int core)
+unsigned int b43_phy_ac_crs_index(struct b43_wldev *dev,
+				  unsigned int core)
 {
 	struct b43_phy_ac *ac = dev->phy.ac;
 	unsigned int i, sum = 0;
@@ -5565,7 +5578,7 @@ static unsigned int b43_phy_ac_crs_index(struct b43_wldev *dev,
  * Record what a CRS write left on the hardware: chain 0 at @idx0, the common
  * threshold, and every other chain at the index its bank was taken from.
  */
-static void b43_phy_ac_crs_note_prog(struct b43_wldev *dev, unsigned int idx0)
+void b43_phy_ac_crs_note_prog(struct b43_wldev *dev, unsigned int idx0)
 {
 	struct b43_phy_ac *ac = dev->phy.ac;
 	unsigned int core;
@@ -5629,7 +5642,7 @@ static u8 b43_phy_ac_crs_min_pwr(struct b43_wldev *dev, unsigned int idx,
  * [capture-ref: router-data/d6220/cold-sweep.zip!cold01-ch36-bw20.txt;
  *   7509-7516, 30910-30917]
  */
-static void b43_phy_ac_prog_bank_0910(struct b43_wldev *dev)
+void b43_phy_ac_prog_bank_0910(struct b43_wldev *dev)
 {
 	const u8 *row =
 		b43_phy_ac_crs_ladder[b43_ppr_bw(dev->phy.ac->cal_width)];
@@ -6474,7 +6487,7 @@ static void b43_phy_ac_op_channel_calibrate(struct b43_wldev *dev,
  * present but unconnected, 0x7 on the 4360. Per-core loops follow one or
  * the other as the stock driver does.
  */
-static void b43_phy_ac_probe_cores(struct b43_wldev *dev)
+void b43_phy_ac_probe_cores(struct b43_wldev *dev)
 {
 	B43_AC_FN();
 	struct b43_phy_ac *ac = dev->phy.ac;
@@ -6533,7 +6546,7 @@ static void b43_phy_ac_pre_init_frontend(struct b43_wldev *dev)
  * in the analog-on preamble, and again after the two MHF sets further on.
  * What the bits mean is unknown; this is transcribed.
  */
-static void b43_phy_ac_mhf_bringup_clears(struct b43_wldev *dev)
+void b43_phy_ac_mhf_bringup_clears(struct b43_wldev *dev)
 {
 	b43_mhf_maskset(dev, 0, (u16)~0x0010, 0);
 	b43_mhf_maskset(dev, 1, (u16)~0x0100, 0);
@@ -6653,8 +6666,8 @@ static int b43_phy_ac_op_init(struct b43_wldev *dev)
  * [capture-ref: router-data/d6220/hot-sweep.zip!segmenti/01-up-ch36-bw20.txt;
  *   628-631, 29073-29080]
  */
-static void b43_phy_ac_enable_afe(struct b43_wldev *dev,
-				  enum b43_phy_ac_afe_mode mode)
+void b43_phy_ac_enable_afe(struct b43_wldev *dev,
+			   enum b43_phy_ac_afe_mode mode)
 {
 	B43_AC_FN();
 	switch (mode) {
@@ -6688,9 +6701,9 @@ static void b43_phy_ac_enable_afe(struct b43_wldev *dev,
  * saved, the bss-up step at the end of b43_phy_ac_cal_restore() writes
  * 0x0000 and 0x0001 (26 cold and 51 of 52 warm segments).
  */
-static void b43_phy_ac_afe_arm(struct b43_wldev *dev,
-			       enum b43_phy_ac_afe_mode mode,
-			       u16 v417, u16 v416)
+void b43_phy_ac_afe_arm(struct b43_wldev *dev,
+			enum b43_phy_ac_afe_mode mode,
+			u16 v417, u16 v416)
 {
 	b43_phy_ac_enable_afe(dev, mode);
 	b43_phy_maskset(dev, B43_PHY_AC_RFCTL_CMD, (u16)~0x0002, 0);
@@ -6706,7 +6719,7 @@ static void b43_phy_ac_afe_arm(struct b43_wldev *dev,
  * the 4352 and the 4360 alike. 6.30.102 never writes it. The bit cannot be
  * read back, so its state is tracked.
  */
-static void b43_phy_ac_pmu_req(struct b43_wldev *dev, bool on)
+void b43_phy_ac_pmu_req(struct b43_wldev *dev, bool on)
 {
 	struct bcmn_drv_cc *cc = &dev->dev->bdev->bus->drv_cc;
 
@@ -6734,7 +6747,7 @@ static void b43_phy_ac_pmu_req(struct b43_wldev *dev, bool on)
  * b43_phy_init() entry, warm the b43_chip_init() one, the same position in
  * the op stream.
  */
-static bool b43_phy_ac_cold_preamble_due(struct b43_wldev *dev)
+bool b43_phy_ac_cold_preamble_due(struct b43_wldev *dev)
 {
 	if (!dev->phy.do_full_init)
 		return false;
@@ -6750,7 +6763,7 @@ static bool b43_phy_ac_cold_preamble_due(struct b43_wldev *dev)
  * up until b43_phy_ac_cold_mac_preamble() in the first bring-up; three host
  * flags reach the shadow only.
  */
-static void b43_phy_ac_attach_mac_preamble(struct b43_wldev *dev)
+void b43_phy_ac_attach_mac_preamble(struct b43_wldev *dev)
 {
 	B43_AC_FN();
 
@@ -6769,7 +6782,7 @@ static void b43_phy_ac_attach_mac_preamble(struct b43_wldev *dev)
  * clear and GPIO setup of b43_gpio_init(). Those stay out of the PHY: this
  * runs after the ucode is up, and a PSM_JMP0 would restart it.
  */
-static void b43_phy_ac_cold_mac_preamble(struct b43_wldev *dev)
+void b43_phy_ac_cold_mac_preamble(struct b43_wldev *dev)
 {
 	B43_AC_FN();
 
@@ -9448,9 +9461,9 @@ static bool b43_phy_ac_wd_sample_phase_opt(struct b43_wldev *dev, bool peek,
  *   28023-28165, 28218-28306, 28308-28366, 28419-28567, 28587-28591,
  *   29136-29140]
  */
-static void b43_phy_ac_wd_stats_poll_opt(struct b43_wldev *dev,
-					 bool head_sweep,
-					 unsigned int ctr32_passes)
+void b43_phy_ac_wd_stats_poll_opt(struct b43_wldev *dev,
+				  bool head_sweep,
+				  unsigned int ctr32_passes)
 {
 	B43_AC_FN();
 	static const u16 ctr32[6] = {
@@ -10016,7 +10029,7 @@ static bool b43_phy_ac_calibrate(struct b43_wldev *dev)
  * 13:8 from 0x04 to 0x15 change neither FIFO's sensitivity to known pulses
  * on the RT-AC66U B1.
  */
-static void b43_phy_ac_radar_thresh(struct b43_wldev *dev)
+void b43_phy_ac_radar_thresh(struct b43_wldev *dev)
 {
 	b43_phy_maskset(dev, 0x02e4, (u16)~0x3f00, 0x0f00);
 }
@@ -10399,7 +10412,7 @@ static void b43_phy_ac_post_bringup_tail(struct b43_wldev *dev)
  * [capture-ref: router-data/d6220/hot-sweep.zip!segmenti/01-up-ch36-bw20.txt;
  *   28595-29084]
  */
-static void b43_phy_ac_down(struct b43_wldev *dev)
+void b43_phy_ac_down(struct b43_wldev *dev)
 {
 	B43_AC_FN();
 	u16 (*lo_dac)[4] = dev->phy.ac->lo_dac;
@@ -10516,7 +10529,7 @@ static void b43_phy_ac_down(struct b43_wldev *dev)
  * primary in the lower / upper 40, 0x0002 / 0x0001 at 40 MHz with it in the
  * lower / upper 20, and nothing at 20 MHz, where this returns 0.
  */
-static u16 b43_phy_ac_seccrs_mask(u16 chanspec)
+u16 b43_phy_ac_seccrs_mask(u16 chanspec)
 {
 	unsigned int sb = b43_phy_ac_chanspec_sb(chanspec), half;
 
@@ -11140,25 +11153,17 @@ const struct b43_phy_operations b43_phyops_ac = {
  * archer-t5e, both 20 MHz scans.
  */
 
-struct b43_phy_ac_farrow_mode {
-	u16 div;		/* D in the ratio */
-	u16 mul;		/* M in the ratio and the deltaphase */
-	u64 dphase_num;		/* K in the deltaphase */
-	u16 mu;			/* 0x0199 / 0x01a0, bits 6:0 */
-	u16 cfg;		/* 0x019c / 0x01a3 */
-};
-
-static const struct b43_phy_ac_farrow_mode b43_phy_ac_farrow_mode_20_40 = {
+const struct b43_phy_ac_farrow_mode b43_phy_ac_farrow_mode_20_40 = {
 	.div = 60, .mul = 1, .dphase_num = 0x780000000ull, .mu = 0x0027,
 	.cfg = 0x0f00,
 };
 
-static const struct b43_phy_ac_farrow_mode b43_phy_ac_farrow_mode_80 = {
+const struct b43_phy_ac_farrow_mode b43_phy_ac_farrow_mode_80 = {
 	.div = 45, .mul = 1, .dphase_num = 0xb40000000ull, .mu = 0x0004,
 	.cfg = 0x0b40,
 };
 
-static const struct b43_phy_ac_farrow_mode b43_phy_ac_farrow_mode_2g_20 = {
+const struct b43_phy_ac_farrow_mode b43_phy_ac_farrow_mode_2g_20 = {
 	.div = 80, .mul = 3, .dphase_num = 0xa00000000ull, .mu = 0x0027,
 	.cfg = 0x1400,
 };
