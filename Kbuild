@@ -122,9 +122,8 @@ endif
 ifeq ($(B43_NEXT_CSA),y)
 b43n-opts += CSA
 endif
-# The PCI ID of the BCM43602, which brcmfmac also has. Off until the driver
-# supports each front end of the chip: it refuses the others only after
-# bcma-next has the card.
+# The PCI ID of the BCM43602 in the MacBook Pro (Early 2015). Off by default:
+# brcmfmac has the same ID and drives the chip on 5 GHz too.
 ifeq ($(B43_NEXT_BCM43602),y)
 bcmn-opts += BCM43602
 endif
