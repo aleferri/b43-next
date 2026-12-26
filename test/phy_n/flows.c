@@ -2,7 +2,8 @@
 /*
  * Driver side of the N-PHY harness, built against the kernel headers like
  * the driver. It compiles phy_n.c into this file to reach its static
- * functions, puts a BCM43217 (N-PHY rev 17, radio 2057 rev 14) on a bus
+ * functions, puts a BCM43217 (N-PHY rev 17, radio 2057 rev 14) by default
+ * (N_CHIP, N_PHYREV, N_RADIOREV for another) on a bus
  * whose accesses go to trace.cpp, and runs one flow. Nothing of b43 is
  * modified.
  */
@@ -54,7 +55,7 @@ static void agent_write32(struct bcmn_device *c, u16 offset, u32 value)
 	n_wrap_write32(offset, value);
 }
 
-/* The SROM rev 8 values b43's N-PHY reads, from the board's nvram */
+/* The SROM rev 8 values b43's N-PHY reads, from the board's nvram, both bands */
 static void fill_sprom(void)
 {
 	long bf = n_nvram("boardflags", 0), bf2 = n_nvram("boardflags2", 0);
@@ -73,15 +74,30 @@ static void fill_sprom(void)
 	sprom.fem.ghz2.tr_iso = n_nvram("triso2g", 0);
 	sprom.fem.ghz2.antswlut = n_nvram("antswctl2g", 0);
 	sprom.elna2g = n_nvram("elna2g", 0);
+	sprom.fem.ghz5.tssipos = n_nvram("tssipos5g", 0);
+	sprom.fem.ghz5.extpa_gain = n_nvram("extpagain5g", 0);
+	sprom.fem.ghz5.pdet_range = n_nvram("pdetrange5g", 0);
+	sprom.fem.ghz5.tr_iso = n_nvram("triso5g", 0);
+	sprom.fem.ghz5.antswlut = n_nvram("antswctl5g", 0);
+	sprom.elna5g = n_nvram("elna5g", 0);
 	sprom.antenna_gain.a0 = n_nvram("ag0", 0);
 	sprom.antenna_gain.a1 = n_nvram("ag1", 0);
 	sprom.cck2gpo = n_nvram("cck2gpo", 0);
 	sprom.ofdm2gpo = n_nvram("ofdm2gpo", 0);
+	sprom.ofdm5glpo = n_nvram("ofdm5glpo", 0);
+	sprom.ofdm5gpo = n_nvram("ofdm5gpo", 0);
+	sprom.ofdm5ghpo = n_nvram("ofdm5ghpo", 0);
 	for (k = 0; k < 8; k++) {
 		char v[16];
 
 		snprintf(v, sizeof(v), "mcs2gpo%d", k);
 		sprom.mcs2gpo[k] = n_nvram(v, 0);
+		snprintf(v, sizeof(v), "mcs5glpo%d", k);
+		sprom.mcs5glpo[k] = n_nvram(v, 0);
+		snprintf(v, sizeof(v), "mcs5gpo%d", k);
+		sprom.mcs5gpo[k] = n_nvram(v, 0);
+		snprintf(v, sizeof(v), "mcs5ghpo%d", k);
+		sprom.mcs5ghpo[k] = n_nvram(v, 0);
 	}
 	for (c = 0; c < 2; c++) {
 		char v[16];
@@ -94,6 +110,22 @@ static void fill_sprom(void)
 		sprom.core_pwr_info[c].maxpwr_2g = n_nvram(v, 0);
 		snprintf(v, sizeof(v), "itt2ga%d", c);
 		sprom.core_pwr_info[c].itssi_2g = n_nvram(v, 0);
+		for (k = 0; k < 3; k++) {
+			snprintf(v, sizeof(v), "pa5glw%da%d", k, c);
+			sprom.core_pwr_info[c].pa_5gl[k] = (s16)n_nvram(v, 0);
+			snprintf(v, sizeof(v), "pa5gw%da%d", k, c);
+			sprom.core_pwr_info[c].pa_5g[k] = (s16)n_nvram(v, 0);
+			snprintf(v, sizeof(v), "pa5ghw%da%d", k, c);
+			sprom.core_pwr_info[c].pa_5gh[k] = (s16)n_nvram(v, 0);
+		}
+		snprintf(v, sizeof(v), "maxp5gla%d", c);
+		sprom.core_pwr_info[c].maxpwr_5gl = n_nvram(v, 0);
+		snprintf(v, sizeof(v), "maxp5ga%d", c);
+		sprom.core_pwr_info[c].maxpwr_5g = n_nvram(v, 0);
+		snprintf(v, sizeof(v), "maxp5gha%d", c);
+		sprom.core_pwr_info[c].maxpwr_5gh = n_nvram(v, 0);
+		snprintf(v, sizeof(v), "itt5ga%d", c);
+		sprom.core_pwr_info[c].itssi_5g = n_nvram(v, 0);
 	}
 }
 
@@ -148,10 +180,17 @@ void b43info(struct b43_wl *w, const char *fmt, ...)
 	n_report(line);
 }
 
+static void set_channel(int ch)
+{
+	chan.hw_value = ch;
+	chan.band = ch > 14 ? NL80211_BAND_5GHZ : NL80211_BAND_2GHZ;
+	chan.center_freq = chan.band == NL80211_BAND_5GHZ ?
+			   5000 + 5 * ch : 2407 + 5 * ch;
+}
+
 static struct b43_wldev *setup(void)
 {
-	chan.hw_value = n_env("N_CHANNEL", 6);
-	chan.center_freq = 2407 + 5 * chan.hw_value;
+	set_channel(n_env("N_CHANNEL", 6));
 	/* The regulatory limit: the US one at 2.4 GHz, 30 dBm, by default */
 	chan.max_power = n_env("N_MAXPWR", 30);
 	hw.conf.chandef.chan = &chan;
@@ -184,7 +223,7 @@ static struct b43_wldev *setup(void)
 	busdev.read32 = bus_read32;
 	busdev.write32 = bus_write32;
 	busdev.flush_writes = false;
-	busdev.chip_id = 43217;
+	busdev.chip_id = n_env("N_CHIP", 43217);
 	busdev.chip_rev = 0;
 	busdev.chip_pkg = 8;
 	busdev.core_rev = 30;
@@ -197,9 +236,9 @@ static struct b43_wldev *setup(void)
 	wldev.phy.ops = &b43_phyops_n;
 	wldev.phy.n = &phy_n;
 	wldev.phy.type = B43_PHYTYPE_N;
-	wldev.phy.rev = 17;
+	wldev.phy.rev = n_env("N_PHYREV", 17);
 	wldev.phy.radio_ver = 0x2057;
-	wldev.phy.radio_rev = 14;
+	wldev.phy.radio_rev = n_env("N_RADIOREV", 14);
 	wldev.phy.channel = chan.hw_value;
 	wldev.phy.chandef = &hw.conf.chandef;
 	/* b43's hwpctl module parameter, off by default; wl runs it on */
@@ -243,6 +282,64 @@ int n_run_flow(const char *name)
 		/* mac80211's first config sets the power: the check */
 		b43_phy_txpower_check(dev, B43_TXPWR_IGNORE_TIME |
 				      B43_TXPWR_IGNORE_TSSI);
+	} else if (!strcmp(name, "bw40")) {
+		u32 flags;
+
+		/*
+		 * full at 20 MHz, then op_config's switch to 40 MHz on
+		 * N_CHANNEL2 (default N_CHANNEL): b43_switch_bandwidth(), the
+		 * retune and the channel calibration
+		 */
+		dev->phy.chandef = NULL;
+		dev->phy.do_full_init = true;
+		dev->phy.ops->switch_analog(dev, true);
+		dev->phy.ops->switch_analog(dev, true);
+		b43_phy_init(dev);
+		b43_phy_txpower_check(dev, B43_TXPWR_IGNORE_TIME |
+				      B43_TXPWR_IGNORE_TSSI);
+
+		set_channel(n_env("N_CHANNEL2", chan.hw_value));
+		hw.conf.chandef.width = NL80211_CHAN_WIDTH_40;
+		hw.conf.chandef.center_freq1 = chan.center_freq +
+					       10 * n_env("N_SB", 1);
+		dev->phy.channel = chan.hw_value;
+		n_core("b43_edcrs_set");
+		b43_phy_bw_clk_set(dev, B43_BCMA_IOCTL_PHY_BW_40MHZ);
+		flags = bcmn_aread32(dev->dev->bdev, BCMN_IOCTL);
+		flags |= B43_BCMA_IOCTL_PHY_RESET | dev->phy.bw_clkbits;
+		bcmn_awrite32(dev->dev->bdev, BCMN_IOCTL, flags);
+		b43_phy_take_out_of_reset(dev);
+		b43_phy_init(dev);
+		b43_switch_channel(dev, dev->phy.channel);
+		dev->phy.ops->channel_calibrate(dev, false);
+	} else if (!strcmp(name, "switch")) {
+		/* A channel switch on a PHY already up, as mac80211's config */
+		b43_nphy_op_switch_channel(dev, chan.hw_value);
+	} else if (!strcmp(name, "aci")) {
+		dev->phy.radio_on = true;
+		b43_nphy_aci_tick(dev);
+		b43_nphy_aci_tick(dev);
+	} else if (!strcmp(name, "aci-on")) {
+		b43_nphy_aci_mitigate(dev, true);
+	} else if (!strcmp(name, "radar")) {
+		b43_nphy_radar_arm(dev, true);
+		b43_nphy_radar_poll(dev);
+	} else if (!strcmp(name, "noise-crs")) {
+		dev->phy.radio_on = true;
+		b43_nphy_noise_adapt(dev);
+	} else if (!strcmp(name, "perical")) {
+		/*
+		 * Every phase of the multi-phase periodic calibration, on a
+		 * PHY already up
+		 */
+		struct b43_phy_n *nphy = dev->phy.n;
+
+		nphy->txpwrctrl = true;
+		nphy->use_int_tx_iq_lo_cal = true;
+		dev->phy.radio_on = true;
+		nphy->mphase_cal_phase_id = 1;
+		while (nphy->mphase_cal_phase_id)
+			b43_nphy_perical_run(dev);
 	} else if (!strcmp(name, "noise")) {
 		/*
 		 * A link quality round of the core
@@ -324,6 +421,31 @@ void ieee80211_queue_work(struct ieee80211_hw *h, struct work_struct *w)
 	n_core("ieee80211_queue_work");
 }
 
+/* The channels next to the operating one, for the interference scan */
+struct ieee80211_channel *ieee80211_get_channel_khz(struct wiphy *wiphy, u32 freq)
+{
+	static struct ieee80211_channel c[13];
+	int i = (KHZ_TO_MHZ(freq) - 2412) / 5;
+
+	if (freq < MHZ_TO_KHZ(2412) || i >= ARRAY_SIZE(c))
+		return NULL;
+	c[i].band = NL80211_BAND_2GHZ;
+	c[i].center_freq = 2412 + 5 * i;
+	c[i].hw_value = i + 1;
+	return &c[i];
+}
+
+void cfg80211_chandef_create(struct cfg80211_chan_def *chandef,
+			     struct ieee80211_channel *c,
+			     enum nl80211_channel_type type)
+{
+	*chandef = (struct cfg80211_chan_def) {
+		.chan = c,
+		.width = NL80211_CHAN_WIDTH_20,
+		.center_freq1 = c->center_freq,
+	};
+}
+
 /*
  * The periodic calibration's delayed work (b43_nphy_perical()): queued and
  * cancelled as calls of the core, never run. read_poll_timeout() in the PAPD
@@ -349,7 +471,8 @@ void delayed_work_timer_fn(struct timer_list *t) { UNREACHED("delayed_work_timer
 void timer_init_key(struct timer_list *timer,
 		    void (*func)(struct timer_list *), unsigned int flags,
 		    const char *name, struct lock_class_key *key) { }
-ktime_t ktime_get(void) { return 0; }
+static ktime_t n_now;
+ktime_t ktime_get(void) { return n_now; }
 int __cond_resched(void) { return 0; }
 long __static_call_return0(void) { return 0; }
 DEFINE_STATIC_CALL_RET0(might_resched, __cond_resched);
@@ -416,6 +539,8 @@ void b43_shm_write32(struct b43_wldev *dev, u16 routing, u16 offset, u32 value)
 void b43_generate_noise_sample(struct b43_wldev *dev)
 {
 	n_core("b43_generate_noise_sample");
+	/* wl's rate: 48 samples in 8 ms */
+	n_now += 8 * NSEC_PER_MSEC / 48;
 }
 /* bcma-next's PMU chip control access, as driver_chipcommon_pmu.c makes it */
 void bcmn_chipco_chipctl_maskset(struct bcmn_drv_cc *cc, u32 offset, u32 mask,
@@ -454,6 +579,13 @@ void b43_hf_write(struct b43_wldev *dev, u64 value)
 {
 	n_core("b43_hf_write");
 }
+void b43_mhf_maskset(struct b43_wldev *dev, unsigned int slot, u16 mask,
+		     u16 set)
+{
+	n_core("b43_mhf_maskset");
+}
+void ieee80211_radar_detected(struct ieee80211_hw *hw,
+			      struct ieee80211_chanctx_conf *chanctx_conf) { }
 /* ChipCommon's GPIO control, through bcma: outside the 802.11 core */
 u32 bcmn_chipco_gpio_control(struct bcmn_drv_cc *cc, u32 mask, u32 value)
 {

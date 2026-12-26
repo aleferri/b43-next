@@ -34,13 +34,13 @@ register as one, on both sides, as the AC captures carry them. The second row co
 the core's MMIO, shared memory and wrapper accesses are outside a harness
 that compiles no core, and its calls into the core are counted on stderr.
 
-On 2026-11-13, `--min-block 8 --gap-tol 2`:
+On 2026-12-25, `--min-block 8 --gap-tol 2`:
 
 | capture | PHY+radio, 30 dBm | PHY+radio, `N_MAXPWR=20` |
 |---|---|---|
-| cold-2g1-20 | 22806/27646 = 82.49% | 21485/28967 = 74.17% |
-| cold-2g6-20 | 22808/27646 = 82.50% | 21487/28967 = 74.18% |
-| cold-2g11-20 | 22811/27651 = 82.50% | 21490/28972 = 74.18% |
+| cold-2g1-20 | 22928/27566 = 83.17% | 21584/28910 = 74.66% |
+| cold-2g6-20 | 22930/27566 = 83.18% | 21586/28910 = 74.67% |
+| cold-2g11-20 | 22933/27571 = 83.18% | 21589/28915 = 74.66% |
 
 At 30 dBm the adjusted power table b43 writes (tables 26/27 at 64-147)
 is wl's, and wl rewrites the same table many times, in steps b43 does not
@@ -87,6 +87,12 @@ Every run prints, on stderr:
 ## Flows
 
 - `full`: above.
+- `bw40`: `full` at 20 MHz, then what `b43_op_config()` does on a switch to
+  40 MHz: `b43_switch_bandwidth()` (its EDCRS is the core's, a call on
+  stderr), the retune and `channel_calibrate`, on `N_CHANNEL2` (default
+  `N_CHANNEL`) with `N_SB`. Reads past the window come from b43's own
+  writes, which its calibrations do not survive: give it the `up` window of
+  `cold-2g6-20` followed by that of `cold-2g6l-40`, renumbered, as one OPS.
 - `noise`: a link quality round of the core over the noise samples of the
   window, as `b43_calculate_link_quality()` starts it: the PHY's
   `noise_sample_done()` once per sample, until the round has its eight or
@@ -95,6 +101,16 @@ Every run prints, on stderr:
   call. The result goes to stderr. `gates.sh` runs it from `bss-up` to
   `done`, where wl samples once a second, and checks that its reads are
   wl's; on 2026-11-17 they are on all six captures, at -83 to -88 dBm.
+- `perical`: every phase of the periodic calibration, `b43_nphy_perical_run()`,
+  on a PHY already up. Give it the window of one of wl's runs, from its TX
+  power control off to its VCO calibration. b43 stops between the phases and
+  wl does not, so compare the last value of each register and table cell.
+- `aci`: the BCM43228's interference scan, two ticks of
+  `b43_nphy_aci_tick()` on `N_CHANNEL`; `aci-on` turns the mitigation on.
+- `radar`: the radar detector armed and polled once.
+- `noise-crs`: `b43_nphy_noise_adapt()` over the noise samples of the window,
+  with `N_CHANNEL=36 N_BW=40`; the core's calls carry the time, 48 samples
+  in 8 ms.
 - `N_PERICAL=0` (any flow) overrides `nphy->perical`, which
   `b43_nphy_op_prepare_structs()` sets to 2: with 2, `b43_phy_initn()` runs
   neither the TX I/Q-LO nor the RX I/Q calibration. An experiment, not
@@ -132,9 +148,30 @@ hardware. Three keys are not b43's in the harness:
   back for its "recover state" step, and gets wl's read there, so the
   mirror ends at 0.
 
+## A channel switch on another board
+
+Flow `switch` runs only the PHY's `switch_channel`, as mac80211's config
+does on a PHY already up. On the HP BCM43228's mmiotrace (N-PHY rev 16,
+radio 2057 rev 9; `N_CHIP=43228 N_PHYREV=16 N_RADIOREV=9`, the nvram that
+`../sprom/decode_r8` makes of its SROM), against wl's scan step from
+channel 36 to 40, from wl's write of the channel to SHM 0x00a0 to the next
+one, on 2026-12-19:
+
+| window | PHY+radio |
+|---|---|
+| 5 GHz, 36 to 40 | 82/741 = 11.07% `[block>=8 tol=2]` |
+
+b43's operations start as wl's, in its order; the 20 with another value
+are the band init's tail, which b43 writes on every switch and wl at band
+inits only. The 606 operations wl has more are its TX power control on the
+new channel, which b43 runs from `channel_calibrate` and the power check,
+outside this flow.
+
 ## Environment
 
-`N_NVRAM` (the board's nvram file), `N_CHANNEL` (1-14, default 6),
+`N_NVRAM` (the board's nvram file), `N_CHANNEL` (default 6; above 14 a
+5 GHz channel), `N_CHIP`, `N_PHYREV`, `N_RADIOREV` (default the BCM43217's
+43217, 17 and 14),
 `N_PERICAL`, `N_MAXPWR` (the channel's regulatory limit, 30 dBm), `N_HWPCTL`
 (the hwpctl module parameter), `N_NOISE_TURNS` (flow `noise`), `N_CALSTAT=1`
 (above), `N_DEBUG=1` (each

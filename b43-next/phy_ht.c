@@ -2134,6 +2134,11 @@ static int b43_phy_ht_op_switch_channel(struct b43_wldev *dev,
 	return 0;
 }
 
+static bool b43_phy_ht_op_radio_tunes(struct b43_wldev *dev, u16 freq)
+{
+	return b43_phy_ht_get_channeltab_e_r2059(dev, freq);
+}
+
 static unsigned int b43_phy_ht_op_get_default_chan(struct b43_wldev *dev)
 {
 	if (b43_current_band(dev->wl) == NL80211_BAND_2GHZ)
@@ -3162,6 +3167,7 @@ const struct b43_phy_operations b43_phyops_ht = {
 	.software_rfkill	= b43_phy_ht_op_software_rfkill,
 	.switch_analog		= b43_phy_ht_op_switch_analog,
 	.switch_channel		= b43_phy_ht_op_switch_channel,
+	.radio_tunes		= b43_phy_ht_op_radio_tunes,
 	.get_default_chan	= b43_phy_ht_op_get_default_chan,
 	.recalc_txpower		= b43_phy_ht_op_recalc_txpower,
 	.adjust_txpower		= b43_phy_ht_op_adjust_txpower,

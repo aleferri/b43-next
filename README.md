@@ -20,7 +20,7 @@ integrated WLAN.
 |---|---|---|
 | G | TBT | legacy rates, as upstream |
 | LP | yes | legacy rates on 2.4 GHz, about 19 Mbit/s both ways on the BCM4312 |
-| N | yes | HT, A-MPDUs and A-MSDUs both ways on the BCM43227, BCM43217 and BCM4716/4718; legacy rates on the others, as upstream |
+| N | yes | HT, A-MPDUs and A-MSDUs both ways on the BCM43227, BCM43217 and BCM4716/4718; HT on both bands on the BCM43228 (TBT), radar channels with `B43_NEXT_DFS=y`; legacy rates on the others, as upstream |
 | HT | yes | HT at 20 and 40 MHz on both bands, A-MPDUs both ways, RX A-MSDUs |
 | LCN | yes | HT20, A-MPDUs both ways, RX A-MSDUs |
 | LCN40 | yes | 2.4 GHz, HT at 20 and 40 MHz (40 MHz TBT), A-MPDUs and A-MSDUs both ways |
@@ -57,8 +57,9 @@ messages, and `B43_NEXT_CALSTAT=y` on top of it the calibration statistics:
 `cal/<calibration>/<entry>` holds what each calibration sampled, evaluated,
 computed and read back, its last value or a ring of the last ones, and
 `cal/all` every entry in the order it was reported. `B43_NEXT_DFS=y`, on a kernel with
-CFG80211_CERTIFICATION_ONUS, lets an AP on the AC-PHY run on radar
-channels (tested on the RT-AC66U B1 only, not a certified detector).
+CFG80211_CERTIFICATION_ONUS, lets an AP on the AC-PHY and on the BCM43228
+run on radar channels (tested on the RT-AC66U B1 only, not a certified
+detector).
 `B43_NEXT_CSA=y` lets an AP switch channels with channel switch
 announcements (hostapd's `chan_switch`).
 `B43_NEXT_KERNEL_BUS=y` builds the driver alone, on the kernel's bcma and

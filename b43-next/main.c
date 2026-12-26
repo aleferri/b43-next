@@ -51,11 +51,10 @@
 #include "sysfs.h"
 #include "rates.h"
 #include "xmit.h"
-#include "radar_ac.h"
+#include "radar.h"
 #include "beacon.h"
 #include "lo.h"
 #include "sdio.h"
-#include "radio_2059.h"
 #include <linux/mmc/sdio_func.h>
 #ifdef CONFIG_B43_NEXT_PHY_AX
 #include "../b67-next/driver.h"
@@ -329,9 +328,23 @@ static struct ieee80211_channel b43_5ghz_nphy_chantable[] = {
 	CHAN5G(182, 0),
 };
 
-static struct ieee80211_channel b43_5ghz_nphy_chantable_limited[] = {
-	CHAN5G(36, 0),		CHAN5G(40, 0),
-	CHAN5G(44, 0),		CHAN5G(48, 0),
+/*
+ * Radio 2057 rev 9's: the channels radio_2057.c has tuning values for. 34 to
+ * 46 are Japan's (b43_restrict_5ghz()).
+ */
+static struct ieee80211_channel b43_5ghz_nphy_chantable_r2057_rev9[] = {
+	CHAN5G(34, 0),		CHAN5G(36, 0),
+	CHAN5G(38, 0),		CHAN5G(40, 0),
+	CHAN5G(42, 0),		CHAN5G(44, 0),
+	CHAN5G(46, 0),		CHAN5G(48, 0),
+	CHAN5G(52, 0),		CHAN5G(56, 0),
+	CHAN5G(60, 0),		CHAN5G(64, 0),
+	CHAN5G(100, 0),		CHAN5G(104, 0),
+	CHAN5G(108, 0),		CHAN5G(112, 0),
+	CHAN5G(116, 0),		CHAN5G(120, 0),
+	CHAN5G(124, 0),		CHAN5G(128, 0),
+	CHAN5G(132, 0),		CHAN5G(136, 0),
+	CHAN5G(140, 0),		CHAN5G(144, 0),
 	CHAN5G(149, 0),		CHAN5G(153, 0),
 	CHAN5G(157, 0),		CHAN5G(161, 0),
 	CHAN5G(165, 0),
@@ -402,10 +415,10 @@ static struct ieee80211_supported_band b43_band_5GHz_nphy = {
 	.n_bitrates	= b43_a_ratetable_size,
 };
 
-static struct ieee80211_supported_band b43_band_5GHz_nphy_limited = {
+static struct ieee80211_supported_band b43_band_5GHz_nphy_r2057_rev9 = {
 	.band		= NL80211_BAND_5GHZ,
-	.channels	= b43_5ghz_nphy_chantable_limited,
-	.n_channels	= ARRAY_SIZE(b43_5ghz_nphy_chantable_limited),
+	.channels	= b43_5ghz_nphy_chantable_r2057_rev9,
+	.n_channels	= ARRAY_SIZE(b43_5ghz_nphy_chantable_r2057_rev9),
 	.bitrates	= b43_a_ratetable,
 	.n_bitrates	= b43_a_ratetable_size,
 };
@@ -1313,6 +1326,21 @@ static void b43_short_slot_timing_enable(struct b43_wldev *dev)
 static void b43_short_slot_timing_disable(struct b43_wldev *dev)
 {
 	b43_set_slot_time(dev, 20);
+}
+
+/*
+ * The band's initvals set the long slot on both bands, and mac80211 reports
+ * the slot of the BSS only when it changes.
+ */
+static void b43_restore_slot_time(struct b43_wldev *dev)
+{
+	struct ieee80211_vif *vif = dev->wl->vif;
+
+	if (b43_current_band(dev->wl) == NL80211_BAND_5GHZ ||
+	    (vif && vif->bss_conf.use_short_slot))
+		b43_short_slot_timing_enable(dev);
+	else
+		b43_short_slot_timing_disable(dev);
 }
 
 /* DummyTransmission function, as documented on
@@ -2730,6 +2758,26 @@ static void b43_ac_report_phy_txerr(struct b43_wldev *dev)
 	b43_shm_write16(dev, B43_SHM_SHARED, base, 0);
 }
 
+/* The PHY control words and the PLCP of the frame being sent */
+static const u16 b43_txerr_regs[] = {
+	B43_MMIO_TXE0_PHYCTL, B43_MMIO_TXE0_PHYCTL1,
+	B43_MMIO_TXE0_MMPLCP0, B43_MMIO_TXE0_MMPLCP1,
+};
+
+/*
+ * The PHY's TX error register and the frame, which the hard IRQ handler took:
+ * only the AC's microcode saves them.
+ */
+static void b43_report_phy_txerr(struct b43_wldev *dev)
+{
+	const u16 *f = dev->txerr_frame;
+
+	b43err(dev->wl, "PHY transmission error 0x%04x, phyctl %04x %04x, plcp %04x %04x\n",
+	       dev->phy.type == B43_PHYTYPE_N ?
+			b43_phy_read(dev, B43_NPHY_TXERR) : 0,
+	       f[0], f[1], f[2], f[3]);
+}
+
 static void b43_do_interrupt_thread(struct b43_wldev *dev)
 {
 	u32 reason;
@@ -2769,7 +2817,7 @@ static void b43_do_interrupt_thread(struct b43_wldev *dev)
 		b43_ac_report_phy_txerr(dev);
 	if (unlikely(reason & B43_IRQ_PHY_TXERR) &&
 	    dev->phy.type != B43_PHYTYPE_AC) {
-		b43err(dev->wl, "PHY transmission error\n");
+		b43_report_phy_txerr(dev);
 		rmb();
 		if (unlikely(atomic_dec_and_test(&dev->phy.txerr_cnt))) {
 			atomic_set(&dev->phy.txerr_cnt,
@@ -2981,6 +3029,11 @@ static irqreturn_t b43_do_interrupt(struct b43_wldev *dev)
 	dma_reason[5] = b43_read32(dev, B43_MMIO_DMA5_REASON)
 	    & 0x0000DC00;
 */
+
+	if (unlikely(reason & B43_IRQ_PHY_TXERR) &&
+	    dev->phy.type != B43_PHYTYPE_AC)
+		for (i = 0; i < ARRAY_SIZE(b43_txerr_regs); i++)
+			dev->txerr_frame[i] = b43_read16(dev, b43_txerr_regs[i]);
 
 	/* ACK the interrupt. */
 	b43_write32(dev, B43_MMIO_GEN_IRQ_REASON, reason);
@@ -3623,7 +3676,8 @@ static void b43_set_phytxctl_defaults(struct b43_wldev *dev)
 /*
  * brcms_upd_ofdm_pctl1_table(): PHY control word 1 of the OFDM rate blocks,
  * which the microcode sends its ACKs, CTSs and Block Acks with, rewritten
- * with the STF mode. wl writes SISO on every chip captured. The initvals
+ * with the STF mode. wl writes SISO on every chip captured but the BCM43228
+ * (N-PHY rev 16), which takes CDD on every 5 GHz channel. The initvals
  * already hold it on the LCN-, LCN40- and HT-PHY; the BCM43217's hold CDD
  * (0x000a, 0x020a, ... 0x1a0a), with which the microcode sends on both
  * cores, at 40 MHz as a CDD duplicate. The AC-PHY's word has another
@@ -3644,7 +3698,7 @@ void b43_ofdm_pctl1_update(struct b43_wldev *dev)
 
 		if (dev->phy.type != B43_PHYTYPE_AC)
 			val = (val & ~B43_TXH_PHY1_MODE) |
-			      B43_TXH_PHY1_MODE_SISO;
+			      b43_ofdm_phy1_mode(dev);
 		b43_shm_write16(dev, B43_SHM_SHARED, cell, val);
 	}
 }
@@ -5468,11 +5522,29 @@ static int b43_ac_switch_band(struct b43_wldev *dev, bool gmode)
 	return 0;
 }
 
+/*
+ * Whether the PHY's last init set it up for the width of phy->chandef: the
+ * width clock it reset the PHY with (b43_phy_bw_reset()), and on the
+ * HT-PHY the AFE, LNA and table words that only the init writes.
+ */
+static bool b43_phy_width_set(struct b43_wldev *dev)
+{
+#ifdef CONFIG_B43_NEXT_BCMA
+	u32 bits = b43_is_40mhz(dev) ? B43_BCMA_IOCTL_PHY_BW_40MHZ :
+				       B43_BCMA_IOCTL_PHY_BW_20MHZ;
+
+	return (dev->phy.bw_clkbits ?: B43_BCMA_IOCTL_PHY_BW_20MHZ) == bits;
+#else
+	return true;
+#endif
+}
+
 /* Expects wl->mutex locked */
 static int b43_switch_band(struct b43_wldev *dev,
 			   struct ieee80211_channel *chan)
 {
 	struct b43_phy *phy = &dev->phy;
+	bool new_width = phy->type == B43_PHYTYPE_N && !b43_phy_width_set(dev);
 	bool gmode;
 	u32 tmp;
 
@@ -5507,8 +5579,18 @@ static int b43_switch_band(struct b43_wldev *dev,
 	if (!(phy->type == B43_PHYTYPE_N && phy->rev >= 3))
 		b43_software_rfkill(dev, true);
 
+	/*
+	 * The init below is for the new width too: with the old one's clock its
+	 * RSSI calibration would be wrong, and kept as the new width's.
+	 */
+	if (new_width)
+		b43_edcrs_set(dev);
 	phy->gmode = gmode;
 	b43_phy_put_into_reset(dev);
+	if (new_width)
+		b43_phy_bw_clk_set(dev, b43_is_40mhz(dev) ?
+				   B43_BCMA_IOCTL_PHY_BW_40MHZ :
+				   B43_BCMA_IOCTL_PHY_BW_20MHZ);
 	switch (dev->dev->bus_type) {
 #ifdef CONFIG_B43_NEXT_BCMA
 	case B43_BUS_BCMA:
@@ -5546,6 +5628,9 @@ static int b43_switch_band(struct b43_wldev *dev,
 	if (phy->type == B43_PHYTYPE_HT)
 		phy->do_full_init = true;
 	b43_phy_init(dev);
+	b43_restore_slot_time(dev);
+	if (phy->type == B43_PHYTYPE_N)
+		b43_ofdm_pctl1_update(dev);
 
 	return 0;
 }
@@ -5554,23 +5639,6 @@ static void b43_set_beacon_listen_interval(struct b43_wldev *dev, u16 interval)
 {
 	interval = min_t(u16, interval, (u16)0xFF);
 	b43_shm_write16(dev, B43_SHM_SHARED, B43_SHM_SH_BCN_LI, interval);
-}
-
-/*
- * Whether the PHY's last init set it up for the width of phy->chandef: the
- * width clock it reset the PHY with (b43_phy_bw_reset()), and on the
- * HT-PHY the AFE, LNA and table words that only the init writes.
- */
-static bool b43_phy_width_set(struct b43_wldev *dev)
-{
-#ifdef CONFIG_B43_NEXT_BCMA
-	u32 bits = b43_is_40mhz(dev) ? B43_BCMA_IOCTL_PHY_BW_40MHZ :
-				       B43_BCMA_IOCTL_PHY_BW_20MHZ;
-
-	return (dev->phy.bw_clkbits ?: B43_BCMA_IOCTL_PHY_BW_20MHZ) == bits;
-#else
-	return true;
-#endif
 }
 
 /* Expects wl->mutex locked. Change the N-PHY or LCN40-PHY bandwidth with a
@@ -5689,6 +5757,19 @@ static void b43_set_retry_limits(struct b43_wldev *dev,
 }
 
 /*
+ * The PHYs whose radar detector b43 drives. They hold their transmitting
+ * calibrations back while dev->cac_pending, and poll while dev->radar_arm.
+ */
+static bool b43_phy_detects_radar(struct b43_wldev *dev)
+{
+	const struct b43_phy *phy = &dev->phy;
+
+	return phy->type == B43_PHYTYPE_AC ||
+	       (phy->type == B43_PHYTYPE_N && phy->radio_ver == 0x2057 &&
+		phy->radio_rev == 9);
+}
+
+/*
  * mac80211 runs the channel availability check, and the driver learns that it
  * is over when beaconing is enabled: after the check mac80211 releases the
  * channel, and start_ap tunes it again before it enables the beacon. So an AP
@@ -5702,8 +5783,8 @@ static void b43_set_retry_limits(struct b43_wldev *dev,
  * check read it 0, so the gate never closed: MACCTL kept B43_MACCTL_AP and
  * the transmitting calibrations ran on the radar channel.
  */
-static bool b43_ac_cac_needed(struct b43_wl *wl,
-			      const struct ieee80211_conf *conf)
+static bool b43_cac_needed(struct b43_wl *wl,
+			   const struct ieee80211_conf *conf)
 {
 	return (conf->chandef.chan->flags & IEEE80211_CHAN_RADAR) &&
 	       b43_is_mode(wl, NL80211_IFTYPE_AP) &&
@@ -5711,35 +5792,19 @@ static bool b43_ac_cac_needed(struct b43_wl *wl,
 }
 
 /*
- * Whether the radio is tuned to the AP's own channel and not to one of a
- * software scan's. b43 has no hw_scan, and mac80211 lets an AP on a channel
- * with the radar duty scan: each scan channel is a config call with that
- * channel, the DFS ones (ch 56-64, 100-140 seen from ch 52) included. Armed
- * there, the detector took in the scan channel's pulses (its FIFOs fill
- * during the dwell), and a match would have been reported as a radar on the
- * AP's channel. The tune back to the AP's channel at the end of the scan is a
- * config call too, and arms it again.
- *
- * The AP's channel is already in bss_conf.chanreq when the availability check
- * tunes it: mac80211 updates the link's chanreq before it assigns the channel
- * context (_ieee80211_link_use_channel()).
- */
-static bool b43_ac_on_ap_channel(struct b43_wl *wl,
-				 const struct ieee80211_conf *conf)
-{
-	return wl->vif &&
-	       wl->vif->bss_conf.chanreq.oper.chan == conf->chandef.chan;
-}
-
-/*
  * Whether the AP on this channel detects radars: built with CONFIG_B43_NEXT_DFS,
- * an AP, on its own channel (b43_ac_on_ap_channel()) with the radar duty, at
- * 20, 40 or 80 MHz, the widths the detector setup is traced at
- * (b43_phy_ac_radar_arm()) and the ones b43_if_comb_dfs lets cfg80211 check
- * radars on.
+ * an AP, on its own channel with the radar duty, at 20, 40 or 80 MHz, the
+ * widths the detector setup is traced at (b43_phy_ac_radar_arm()) and the ones
+ * b43_if_comb_dfs lets cfg80211 check radars on.
+ *
+ * Not on a scan's channels, which mac80211 marks as off channel: armed there,
+ * the detector takes in the scan channel's pulses, and a match would be
+ * reported on the AP's channel. Not by bss_conf.chanreq: mac80211 tunes the
+ * channel of the availability check before it updates that
+ * (_ieee80211_link_use_channel()).
  */
-static bool b43_ac_radar_arm_wanted(struct b43_wl *wl,
-				    const struct ieee80211_conf *conf)
+static bool b43_radar_arm_wanted(struct b43_wl *wl,
+				 const struct ieee80211_conf *conf)
 {
 	switch (conf->chandef.width) {
 	case NL80211_CHAN_WIDTH_20_NOHT:
@@ -5753,7 +5818,7 @@ static bool b43_ac_radar_arm_wanted(struct b43_wl *wl,
 	return IS_ENABLED(CONFIG_B43_NEXT_DFS) &&
 	       (conf->chandef.chan->flags & IEEE80211_CHAN_RADAR) &&
 	       b43_is_mode(wl, NL80211_IFTYPE_AP) &&
-	       b43_ac_on_ap_channel(wl, conf);
+	       !(conf->flags & IEEE80211_CONF_OFFCHANNEL);
 }
 
 /*
@@ -5851,7 +5916,7 @@ static void b43_scan_retune(struct b43_wldev *dev)
  *  - MACCONTROL does not carry B43_MACCTL_AP. b43_adjust_opmode() keeps
  *    it clear while the check is pending, the opening sets it.
  */
-static void b43_ac_cac_match_gate(struct b43_wldev *dev, bool open)
+static void b43_cac_match_gate(struct b43_wldev *dev, bool open)
 {
 	struct b43_dmaring *fifo[] = {
 		dev->dma.tx_ring_AC_BE, dev->dma.tx_ring_AC_VO,
@@ -5894,6 +5959,26 @@ static void b43_ac_cac_match_gate(struct b43_wldev *dev, bool open)
 		b43_macctl_maskset(dev, ~B43_MACCTL_AP, 0);
 }
 
+/*
+ * Settled before the band, width and channel switches, which read it. A
+ * retune starts from the new channel's own state; on the same channel only
+ * beaconing ends the check, in b43_op_bss_info_changed(), and the release in
+ * between leaves it as it is, and the detector too. A release to another
+ * channel disarms it, and start_ap's retune arms it again.
+ */
+static void b43_radar_state_update(struct b43_wldev *dev,
+				   const struct ieee80211_conf *conf)
+{
+	bool cac = b43_cac_needed(dev->wl, conf);
+	bool tracks = b43_phy_recycles(dev) || b43_phy_init_tunes(dev);
+	bool retune = !tracks || b43_retune_needed(dev, &conf->chandef);
+
+	if (cac || retune)
+		dev->cac_pending = cac;
+	if (retune)
+		dev->radar_arm = b43_radar_arm_wanted(dev->wl, conf);
+}
+
 static int b43_op_config(struct ieee80211_hw *hw, int radio_idx, u32 changed)
 {
 	struct b43_wl *wl = hw_to_b43_wl(hw);
@@ -5922,6 +6007,9 @@ static int b43_op_config(struct ieee80211_hw *hw, int radio_idx, u32 changed)
 		phy->chandef = &conf->chandef;
 		phy->channel = conf->chandef.chan->hw_value;
 
+		if (b43_phy_detects_radar(dev))
+			b43_radar_state_update(dev, conf);
+
 		/* Switch the band (if necessary). */
 		err = b43_switch_band(dev, conf->chandef.chan);
 		if (err)
@@ -5930,30 +6018,8 @@ static int b43_op_config(struct ieee80211_hw *hw, int radio_idx, u32 changed)
 		if (err)
 			goto out_mac_enable;
 
-		/*
-		 * The check state is settled before the switch, which reads
-		 * it. A retune starts from the new channel's own state; on the
-		 * same channel only beaconing ends the check, in
-		 * b43_op_bss_info_changed(), and the release in between leaves
-		 * it as it is.
-		 */
 		if (tracks)
 			retune = b43_retune_needed(dev, &conf->chandef);
-		if (ac) {
-			bool cac = b43_ac_cac_needed(wl, conf);
-
-			if (cac || retune)
-				dev->cac_pending = cac;
-			/*
-			 * With the tune only: a release on the same primary is
-			 * no retune and leaves the detector as it is. A release
-			 * to another channel disarms it, and start_ap's retune
-			 * arms it again.
-			 */
-			if (retune)
-				dev->radar_arm =
-					b43_ac_radar_arm_wanted(wl, conf);
-		}
 
 		/*
 		 * wl visits a scan's channels with a tune only, and the
@@ -6002,8 +6068,8 @@ static int b43_op_config(struct ieee80211_hw *hw, int radio_idx, u32 changed)
 				b43_txbf_update_slots(dev);
 		}
 
-		if (ac && dev->cac_pending != cac_was)
-			b43_ac_cac_match_gate(dev, !dev->cac_pending);
+		if (dev->cac_pending != cac_was)
+			b43_cac_match_gate(dev, !dev->cac_pending);
 	}
 
 	if (changed & IEEE80211_CONF_CHANGE_RETRY_LIMITS)
@@ -6175,11 +6241,10 @@ static void b43_op_bss_info_changed(struct ieee80211_hw *hw,
 			b43_write_mac_bssid_templates(dev);
 
 		/* Beaconing ends the channel availability check. */
-		if (dev->phy.type == B43_PHYTYPE_AC &&
-		    changed & BSS_CHANGED_BEACON_ENABLED &&
+		if (changed & BSS_CHANGED_BEACON_ENABLED &&
 		    conf->enable_beacon && dev->cac_pending) {
 			dev->cac_pending = false;
-			b43_ac_cac_match_gate(dev, true);
+			b43_cac_match_gate(dev, true);
 		}
 	}
 
@@ -8270,15 +8335,13 @@ static int b43_setup_bands(struct b43_wldev *dev,
 	struct ieee80211_hw *hw = dev->wl->hw;
 	struct b43_phy *phy = &dev->phy;
 	struct ieee80211_supported_band *band_2g = &b43_band_2GHz;
-	bool limited_5g;
+	bool r2057_rev9 = phy->radio_ver == 0x2057 && phy->radio_rev == 9;
 
 	/* We don't support all 2 GHz channels on some devices */
-	if (phy->radio_ver == 0x2057 && phy->radio_rev == 9)
+	if (r2057_rev9)
 		band_2g = &b43_band_2ghz_no_ch14;
 	else if (phy->radio_ver == 0x2057 && phy->radio_rev == 14)
 		band_2g = &b43_band_2ghz_limited;
-	limited_5g = phy->radio_ver == 0x2057 &&
-		     phy->radio_rev == 9;
 
 	b43_setup_chains(dev);
 
@@ -8351,8 +8414,8 @@ static int b43_setup_bands(struct b43_wldev *dev,
 	} else
 	if (dev->phy.type == B43_PHYTYPE_N) {
 		if (have_5ghz_phy)
-			hw->wiphy->bands[NL80211_BAND_5GHZ] = limited_5g ?
-				&b43_band_5GHz_nphy_limited :
+			hw->wiphy->bands[NL80211_BAND_5GHZ] = r2057_rev9 ?
+				&b43_band_5GHz_nphy_r2057_rev9 :
 				&b43_band_5GHz_nphy;
 	} else if (dev->phy.type == B43_PHYTYPE_HT) {
 		if (have_5ghz_phy)
@@ -8426,8 +8489,12 @@ static int b43_setup_bands(struct b43_wldev *dev,
 			band->ht_cap = ht_cap;
 			hw->wiphy->bands[NL80211_BAND_2GHZ] = band;
 		}
-		/* The HT-PHY's 5 GHz band, the same as its 2.4 GHz one */
-		if (dev->phy.type == B43_PHYTYPE_HT && have_5ghz_phy) {
+		/*
+		 * The 5 GHz band of the HT-PHY and of the N-PHY's HT cores,
+		 * the same as their 2.4 GHz one
+		 */
+		if ((dev->phy.type == B43_PHYTYPE_HT || dev->phy.nphy_ht) &&
+		    have_5ghz_phy) {
 			struct ieee80211_supported_band *band =
 				&dev->wl->band_5ghz_ht;
 
@@ -8472,14 +8539,15 @@ static int b43_setup_bands(struct b43_wldev *dev,
 	 * An AP on a radar channel needs the combination to say which widths
 	 * radar detection covers, or cfg80211 refuses the check. Behind
 	 * CONFIG_B43_NEXT_DFS, as ath9k and ath10k do; the pulses are matched
-	 * against the short-pulse radar types (radar_ac.c). 20, 40 and 80 MHz:
-	 * the widths the detector setup is traced at (b43_phy_ac_radar_arm()).
-	 * It is the one above with those widths: the same APs on a radar
-	 * channel as on any other (detection is per channel), and on a
-	 * channel without radar duty cfg80211 does not look at the widths.
+	 * against the radar types (radar.c). 20, 40 and 80 MHz: the widths the
+	 * detector setup is traced at (b43_phy_ac_radar_arm()), 80 on the AC
+	 * PHY only: the N-PHY's band offers none. It is the one above with
+	 * those widths: the same APs on a radar channel as on any other
+	 * (detection is per channel), and on a channel without radar duty
+	 * cfg80211 does not look at the widths.
 	 */
 	if (IS_ENABLED(CONFIG_B43_NEXT_DFS) && have_5ghz_phy &&
-	    dev->phy.type == B43_PHYTYPE_AC) {
+	    b43_phy_detects_radar(dev)) {
 		hw->wiphy->iface_combinations = &b43_if_comb_dfs;
 		hw->wiphy->n_iface_combinations = 1;
 	}
@@ -8771,41 +8839,51 @@ static void b43_wireless_exit(struct b43_bus_dev *dev, struct b43_wl *wl)
 }
 #endif
 
-/*
- * The radio 2059 tunes only the channels and 40 MHz centres of its table
- * (b43_phy_ht_get_channeltab_e_r2059()). cfg80211 allows 40 MHz on any two
- * adjacent channels, such as 40 and 44 (centre 5210 MHz), and sets the HT40
- * flags again on each regulatory change, before it calls the notifier: keep
- * the HT-PHY's 5 GHz channels to the table's pairs here.
- */
-static void b43_htphy_restrict_5ghz(struct b43_wl *wl)
+/* The centres of 802.11's 40 MHz pairs: 38 to 142 and 151, 159, 8 apart */
+static bool b43_5ghz_ht40_centre(u16 freq)
 {
-#ifdef CONFIG_B43_NEXT_PHY_HT
+	unsigned int chan = (freq - 5000) / 5;
+
+	return chan < 149 ? chan % 8 == 6 : chan % 8 == 7;
+}
+
+/*
+ * cfg80211 allows 40 MHz on any two adjacent channels, such as 40 and 44
+ * (centre 5210 MHz), and sets the HT40 flags again on each regulatory
+ * change, before it calls the notifier: keep the 5 GHz channels of the
+ * radios with a table (the radio_tunes op) to its channels and to 802.11's
+ * pairs here. Channels 34, 38, 42 and 46 are Japan's old ones, and wl has
+ * them there only.
+ */
+static void b43_restrict_5ghz(struct b43_wl *wl, bool japan)
+{
 	struct ieee80211_supported_band *band =
 		wl->hw->wiphy->bands[NL80211_BAND_5GHZ];
 	struct b43_wldev *dev = wl->current_dev;
 	struct ieee80211_channel *c;
 	unsigned int i;
 
-	if (!dev || !band || band->channels != b43_5ghz_htphy_chantable)
+	if (!dev || !dev->phy.ops || !dev->phy.ops->radio_tunes || !band ||
+	    (band->channels != b43_5ghz_htphy_chantable &&
+	     band->channels != b43_5ghz_nphy_chantable_r2057_rev9))
 		return;
 	for (i = 0; i < band->n_channels; i++) {
 		c = &band->channels[i];
-		if (!b43_phy_ht_get_channeltab_e_r2059(dev, c->center_freq))
+		if (!dev->phy.ops->radio_tunes(dev, c->center_freq) ||
+		    (!japan && c->hw_value <= 46 && c->hw_value % 4 == 2))
 			c->flags |= IEEE80211_CHAN_DISABLED;
-		if (!b43_phy_ht_get_channeltab_e_r2059(dev,
-						       c->center_freq + 10))
+		if (!b43_5ghz_ht40_centre(c->center_freq + 10) ||
+		    !dev->phy.ops->radio_tunes(dev, c->center_freq + 10))
 			c->flags |= IEEE80211_CHAN_NO_HT40PLUS;
-		if (!b43_phy_ht_get_channeltab_e_r2059(dev,
-						       c->center_freq - 10))
+		if (!b43_5ghz_ht40_centre(c->center_freq - 10) ||
+		    !dev->phy.ops->radio_tunes(dev, c->center_freq - 10))
 			c->flags |= IEEE80211_CHAN_NO_HT40MINUS;
 	}
-#endif
 }
 
 /*
  * cfg80211 calls this when the wiphy registers and on every change of the
- * regulatory domain: the HT-PHY's 40 MHz pairs are restricted again, and
+ * regulatory domain: the 5 GHz 40 MHz pairs are restricted again, and
  * the radar types to match follow its DFS region.
  */
 static void b43_reg_notifier(struct wiphy *wiphy,
@@ -8814,7 +8892,7 @@ static void b43_reg_notifier(struct wiphy *wiphy,
 	struct b43_wl *wl = hw_to_b43_wl(wiphy_to_ieee80211_hw(wiphy));
 	u8 region;
 
-	b43_htphy_restrict_5ghz(wl);
+	b43_restrict_5ghz(wl, !strncmp(request->alpha2, "JP", 2));
 	if (!IS_ENABLED(CONFIG_B43_NEXT_DFS))
 		return;
 

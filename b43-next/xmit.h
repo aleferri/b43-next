@@ -469,6 +469,7 @@ static inline const void *b43_rxhdr_at(const struct b43_rxhdr_fw4 *rxhdr,
 
 
 u16 b43_ofdm_airtime(u8 rate, unsigned int octets);
+u16 b43_ofdm_phy1_mode(struct b43_wldev *dev);
 u16 b43_legacy_phy_ctl1(struct b43_wldev *dev, u8 rate);
 
 void b43_generate_plcp_hdr(struct b43_plcp_hdr4 *plcp,

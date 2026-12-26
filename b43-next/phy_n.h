@@ -6,6 +6,7 @@
 
 #include "phy_common.h"
 #include "ppr.h"
+#include "radar.h"
 
 
 /* N-PHY registers. */
@@ -847,6 +848,9 @@
 #define B43_NPHY_REV3_C2_CLIP2_GAIN_A		B43_PHY_N(0x2AF)
 #define B43_NPHY_REV3_C2_CLIP2_GAIN_B		B43_PHY_N(0x2B0)
 
+/* The T/R switch's forcing through B43_NPHY_RFCTL_INTC1/2 on rev 7+ */
+#define B43_NPHY_REV7_RFCTL_TRSW		B43_PHY_N(0x2FF)
+#define  B43_NPHY_REV7_RFCTL_TRSW_OVER		0x2000
 #define B43_NPHY_REV7_RF_CTL_MISC_REG3		B43_PHY_N(0x340)
 #define B43_NPHY_REV7_RF_CTL_MISC_REG4		B43_PHY_N(0x341)
 #define B43_NPHY_REV7_RF_CTL_OVER3		B43_PHY_N(0x342)
@@ -879,6 +883,37 @@ struct b43_phy_n_iq_comp {
 	s16 b0;
 	s16 a1;
 	s16 b1;
+};
+
+/* The radar FIFOs' words, and the fill level's bits in 0x0ef and 0x0f0 */
+#define B43_NPHY_RADAR_FIFO_WORDS	512
+#define B43_NPHY_RADAR_FIFO_LEVEL	0x03FF
+
+#define B43_NPHY_NOISE_LOWEST	4
+
+#define B43_NPHY_ACI_WINDOW	8
+#define B43_NPHY_ACI_REGS	29
+#define B43_NPHY_ACI_CELLS	4
+
+/* The adjacent channel interference on the operating channel */
+struct b43_nphy_aci {
+	u16 freq;
+	u16 last_count;
+	/* The false CRSs of the last seconds and their sum */
+	u16 glitches[B43_NPHY_ACI_WINDOW];
+	u32 sum;
+	u8 index;
+	/* Since the last scan, or the last chance of one */
+	u8 seconds;
+	/* The scans in a row that found nothing, with the mitigation on */
+	u8 clear;
+	bool scan_due;
+	bool on;
+	/* The registers hold the mitigation, these what it replaced */
+	bool applied;
+	u16 regs[B43_NPHY_ACI_REGS];
+	u16 cells[B43_NPHY_ACI_CELLS];
+	u16 radio[2];
 };
 
 struct b43_phy_n_rssical_cache {
@@ -928,7 +963,6 @@ struct b43_phy_n_pwr_ctl_info {
 struct b43_phy_n {
 	u8 antsel_type;
 	u8 cal_orig_pwr_idx[2];
-	u8 measure_hold;
 	u8 phyrxchain;
 	u8 hw_phyrxchain;
 	u8 hw_phytxchain;
@@ -936,7 +970,6 @@ struct b43_phy_n {
 	u32 deaf_count;
 	u32 rxcalparams;
 	bool hang_avoid;
-	bool mute;
 	u16 papd_epsilon_offset[2];
 	u8 papd_txpwr_idx[2];
 	s32 preamble_override;
@@ -961,10 +994,19 @@ struct b43_phy_n {
 	u16 mphase_txcal_bestcoeffs[11];
 	struct nphy_txgains cal_target_gain;
 	unsigned long perical_last;
+	/* The periodic calibration that runs is the first on its channel */
+	bool perical_first;
+	/* The radar detector, armed on the tuned channel or not */
+	struct b43_radar radar;
+	bool radar_armed;
+	/* The CRS minimum power for txiqlocal_chanspec's noise, 0 for the init's */
+	u8 crsminpwr;
+
+	struct b43_nphy_aci aci;
 
 	bool txpwrctrl;
 	bool pwg_gain_5ghz;
-	u8 tx_pwr_idx[2];
+	u8 tx_pwr_idx[2][2];	/* per band (2.4, 5 GHz) and core */
 	s8 tx_power_offset[101];
 	u16 adj_pwr_tbl[84];
 	u16 txcal_bbmult;
@@ -976,6 +1018,7 @@ struct b43_phy_n {
 	struct b43_chanspec txiqlocal_chanspec;
 	struct b43_ppr tx_pwr_max_ppr;
 	u16 tx_pwr_last_recalc_freq;
+	bool tx_pwr_last_recalc_40mhz;
 	int tx_pwr_last_recalc_limit;
 
 	/*
@@ -999,6 +1042,9 @@ struct b43_phy_n {
 	u16 clip_state[2];
 
 	enum b43_nphy_spur_avoid spur_avoid;
+	/* The PLL's spur avoidance as last set, once pll_spuravoid_set */
+	bool pll_spuravoid_set;
+	bool pll_spuravoid;
 	bool aband_spurwar_en;
 	bool gband_spurwar_en;
 
