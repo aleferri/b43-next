@@ -1365,6 +1365,29 @@ static void b43_phy_ac_rev18_txpwr_index(struct b43_wldev *dev)
 }
 
 /*
+ * The kernel's bcma does not read the words that SROM rev 12 adds, and its
+ * struct ssb_sprom has no field for them. They read as absent there.
+ */
+static const u16 *b43_phy_ac_rev18_pa2ga(struct b43_wldev *dev,
+					 unsigned int core)
+{
+#ifdef CONFIG_B43_NEXT_KERNEL_BUS
+	return NULL;
+#else
+	return dev->dev->bus_sprom->core_pwr_info[core].pa2ga_r12;
+#endif
+}
+
+static u16 b43_phy_ac_rev18_pdoffsetcck(struct b43_wldev *dev)
+{
+#ifdef CONFIG_B43_NEXT_KERNEL_BUS
+	return 0xffff;
+#else
+	return dev->dev->bus_sprom->pdoffsetcck;
+#endif
+}
+
+/*
  * The est_pwr table of one core on 2.4 GHz. SROM rev 12 has four words where
  * rev 11 has three, and the function differs from b43_ppr_est_pwr(): it rounds
  * down, stops at 0 and bends with the fourth word,
@@ -1380,15 +1403,18 @@ static void b43_phy_ac_rev18_est_pwr_lut(struct b43_wldev *dev,
 					 unsigned int core, unsigned int grp,
 					 u16 *lut)
 {
-	const u16 *pa = dev->dev->bus_sprom->core_pwr_info[core].pa2ga_r12;
-	s32 w0 = (s16)pa[0], w1 = (s16)pa[1], w3 = (s16)pa[3];
+	const u16 *pa = b43_phy_ac_rev18_pa2ga(dev, core);
+	s32 w0, w1, w3;
 	s32 i;
 
-	if (b43_current_band(dev->wl) != NL80211_BAND_2GHZ ||
+	if (!pa || b43_current_band(dev->wl) != NL80211_BAND_2GHZ ||
 	    !(pa[0] || pa[1])) {
 		b43_phy_ac_est_pwr_lut(dev, core, grp, lut);
 		return;
 	}
+	w0 = (s16)pa[0];
+	w1 = (s16)pa[1];
+	w3 = (s16)pa[3];
 	if (pa[2])
 		b43warn(dev->wl,
 			"AC-PHY: core %u has a third pa2ga word, not applied\n",
@@ -1416,6 +1442,7 @@ static void b43_phy_ac_rev18_txpwrctrl_setup(struct b43_wldev *dev, u16 freq)
 	unsigned int grp = b43_phy_ac_pa5g_group(dev, freq);
 	u32 ppr[24] = { 0 };
 	unsigned int core;
+	u16 cck = b43_phy_ac_rev18_pdoffsetcck(dev);
 
 	ac->pa5g_grp = (u8)grp;
 
@@ -1434,11 +1461,10 @@ static void b43_phy_ac_rev18_txpwrctrl_setup(struct b43_wldev *dev, u16 freq)
 	 * was worked out from this one card, and whether the bits are signed is
 	 * not known.
 	 */
-	if (b43_current_band(dev->wl) == NL80211_BAND_2GHZ &&
-	    dev->dev->bus_sprom->pdoffsetcck != 0xffff)
+	if (b43_current_band(dev->wl) == NL80211_BAND_2GHZ && cck != 0xffff)
 		for_each_set_bit(core, &ac->coremask, ac->num_cores)
-			ppr[17] |= (u32)((dev->dev->bus_sprom->pdoffsetcck >>
-					  (5 * core)) & 0x1f) << (8 * core);
+			ppr[17] |= (u32)((cck >> (5 * core)) & 0x1f) <<
+				   (8 * core);
 	for_each_set_bit(core, &ac->coremask, ac->num_cores) {
 		const struct ssbn_sprom *sp = dev->dev->bus_sprom;
 		u32 o40, o80;
