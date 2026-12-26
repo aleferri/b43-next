@@ -439,12 +439,28 @@ int b43_phy_ac_rev18_op_allocate(struct b43_wldev *dev)
 	return b43_phy_ac_op_allocate(dev);
 }
 
-/* The state of phy_ac.c, with the 2.4 GHz TX gain table of this revision. */
+/*
+ * With all chains and no limit on the OFDM rates, the 2.4 GHz power is above
+ * that of macOS. The masks are those of 0x05d6 and 0x05d8. The limits give
+ * the target in 0x0646 and the OFDM power offsets back. On channel 1 macOS
+ * sometimes takes the masks 2 and 2, for a reason not known.
+ * [capture-ref: bcm43602-rev1/macbook-pro-2015 vfio-sta-2g6-20]
+ */
+const struct b43_phy_ac_tx_limit b43_phy_ac_rev18_tx_limits[] = {
+	{  1,  1, 76, 72, 0x1, 0x1 },
+	{  2, 11, 78, 74, 0x5, 0x5 },
+	{ 12, 12, 74, 64, 0x7, 0x7 },
+	{ 13, 13, 60, 50, 0x7, 0x7 },
+	{ }
+};
+
+/* The state of phy_ac.c, with the 2.4 GHz tables of this revision. */
 void b43_phy_ac_rev18_op_prepare_structs(struct b43_wldev *dev)
 {
 	b43_phy_ac_op_prepare_structs(dev);
 	dev->phy.ac->txgain_2g = b43_actab_txgain_2g_rev18;
 	dev->phy.ac->idle_tssi_meas = b43_phy_ac_rev18_idle_tssi_meas;
+	dev->phy.ac->tx_limits = b43_phy_ac_rev18_tx_limits;
 }
 
 /*

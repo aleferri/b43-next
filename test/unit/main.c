@@ -391,6 +391,7 @@ static void mount_board(const struct board_profile *p)
 	g_ac.txgain_2g = p->phy_rev == 18 ? b43_actab_txgain_2g_rev18 : NULL;
 	g_ac.idle_tssi_meas = p->phy_rev == 18 ?
 			      b43_phy_ac_rev18_idle_tssi_meas : NULL;
+	g_ac.tx_limits = p->phy_rev == 18 ? b43_phy_ac_rev18_tx_limits : NULL;
 	memset(&g_wldev, 0, sizeof(g_wldev));
 	g_wldev.dev = &g_bus_dev;
 	g_wldev.wl  = &g_wl;
@@ -2519,6 +2520,65 @@ int main(int argc, char **argv)
 				fails++;
 		}
 		fprintf(stderr, "crsmin: %s\n", fails ? "FAIL" : "PASS");
+		return fails ? 1 : 0;
+	} else if (!strcmp(flow, "tx-limits")) {
+		/*
+		 * Self-test of the TX limits of the board bcm43602 on 2.4 GHz.
+		 * The expected values are what macOS writes: the target in
+		 * 0x0646, the chain masks in 0x05d6 to 0x05da, and the power
+		 * offset of the eight OFDM rates.
+		 * [capture-ref: bcm43602-rev1/macbook-pro-2015 vfio-sta-2g6-20]
+		 */
+		static const struct {
+			u16 chan;
+			u8 target, ofdm, nsts1, nsts2, offset;
+		} want[] = {
+			{  1, 0x46, 1, 1, 7, 0x10 },
+			{  2, 0x48, 5, 5, 5, 0x40 },
+			{  6, 0x48, 5, 5, 5, 0x40 },
+			{ 11, 0x48, 5, 5, 5, 0x40 },
+			{ 12, 0x44, 7, 7, 7, 0x78 },
+			{ 13, 0x36, 7, 7, 7, 0x78 },
+		};
+		unsigned int k, r;
+		int fails = 0;
+
+		b43_test_reg_init(30, NULL);
+		g_wldev.phy.desired_txpower = 0;
+		g_chan.band = NL80211_BAND_2GHZ;
+		g_ac.cal_width = NL80211_CHAN_WIDTH_20;
+
+		for (k = 0; k < ARRAY_SIZE(want); k++) {
+			const u16 *tx = &g_ac.txcore[B43_PHY_AC_TXCORE_OFDM];
+			bool ok;
+
+			g_chan.hw_value = want[k].chan;
+			g_chan.center_freq = 2407 + 5 * want[k].chan;
+			g_ac.cal_channel = g_chan.hw_value;
+			g_ac.cal_freq = g_chan.center_freq;
+			b43_phy_ac_txpwr_recalc(&g_wldev);
+			b43_phy_ac_chainmask_block(&g_wldev,
+						   B43_PHY_AC_CHAIN_SETUP);
+			b43_phy_ac_prb_rsp_rate_po(&g_wldev,
+						   B43_PHY_AC_CHAIN_SETUP);
+
+			ok = tx[0] == want[k].ofdm && tx[1] == want[k].nsts1 &&
+			     tx[2] == want[k].nsts2;
+			for (r = 0; r < B43_PHY_AC_MAX_CORES; r++)
+				ok &= g_ac.txpwr_max[r] == want[k].target;
+			for (r = 0; r < ARRAY_SIZE(g_ac.rate_po_ofdm); r++)
+				ok &= (g_ac.rate_po_ofdm[r] & 0x01f8) ==
+				      want[k].offset;
+			if (ok)
+				continue;
+			fprintf(stderr,
+				"tx-limits: channel %u: target 0x%02x, masks %u %u %u, offsets 0x%03x to 0x%03x\n",
+				want[k].chan, g_ac.txpwr_max[0], tx[0], tx[1],
+				tx[2], g_ac.rate_po_ofdm[0],
+				g_ac.rate_po_ofdm[7]);
+			fails++;
+		}
+		fprintf(stderr, "tx-limits: %s\n", fails ? "FAIL" : "PASS");
 		return fails ? 1 : 0;
 	} else if (!strcmp(flow, "full")) {
 		run_full();

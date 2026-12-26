@@ -1377,6 +1377,18 @@ static u16 b43_phy_ac_local_max(struct b43_phy_ac *ac,
 				    ac->cal_channel);
 }
 
+/* The board's own limits on the current channel, NULL where it has none. */
+static const struct b43_phy_ac_tx_limit *
+b43_phy_ac_tx_limit(const struct b43_phy_ac *ac)
+{
+	const struct b43_phy_ac_tx_limit *l;
+
+	for (l = ac->tx_limits; l && l->first; l++)
+		if (ac->cal_channel >= l->first && ac->cal_channel <= l->last)
+			return l;
+	return NULL;
+}
+
 /* Chain count of the class whose per-chain offsets are @off, see above. */
 static unsigned int b43_phy_ac_chain_count(int board, int limit,
 					   const u8 *off, unsigned int chains)
@@ -1431,12 +1443,18 @@ static void b43_phy_ac_chain_pair(struct b43_wldev *dev,
 	static const u8 off_cdd[] = { 0, 0, 12, 20 };
 	static const u8 off_txbf[] = { 0, 0, 24, 39 };
 	struct b43_phy_ac *ac = dev->phy.ac;
+	const struct b43_phy_ac_tx_limit *own = b43_phy_ac_tx_limit(ac);
 	unsigned int chains = hweight8(ac->coremask);
 	u16 level = b43_phy_ac_local_max(ac, width);
 	int board, limit, antgain;
 
 	if (ac->thermal_throttled) {
 		out[0] = out[1] = b43_phy_ac_throttle_chain(dev);
+		return;
+	}
+	if (own) {
+		out[0] = own->ofdm & ac->coremask;
+		out[1] = own->nsts1 & ac->coremask;
 		return;
 	}
 	out[0] = out[1] = ac->coremask;
@@ -1526,13 +1544,17 @@ void b43_phy_ac_bss_cc_update(struct b43_wldev *dev,
  * 2 dB, and on ch100/20 the tg789vac writes zero at 76 over rows that go to
  * 2.5 dB.
  *
- * The CCK rates keep the SROM's distances on both.
+ * The BCM43602 does the same: on channel 1 macOS writes 1 dB on all eight
+ * legacy rates, where the SROM spacing goes to 2 dB.
+ * [capture-ref: bcm43602-rev1/macbook-pro-2015 vfio-sta-2g6-20]
+ *
+ * The CCK rates keep the SROM's distances on all of them.
  */
 static const struct b43_ppr *b43_phy_ac_rate_dist(struct b43_wldev *dev)
 {
 	const struct b43_phy_ac *ac = dev->phy.ac;
 
-	if (dev->dev->chip_id == 0x4360)
+	if (dev->dev->chip_id == 0x4360 || ac->tx_limits)
 		return &ac->txpwr_dist;
 	return &ac->txpwr_spacing_dist;
 }
@@ -1604,13 +1626,15 @@ static u16 b43_phy_ac_legacy_cap(struct b43_wldev *dev,
 {
 	static const u8 off_cdd[] = { 0, 0, 12, 20 };
 	struct b43_phy_ac *ac = dev->phy.ac;
+	const struct b43_phy_ac_tx_limit *own = b43_phy_ac_tx_limit(ac);
 	unsigned int chains;
 	u16 pair[2];
 	u8 limit;
 
 	b43_phy_ac_chain_pair(dev, site, pair_width, pair);
 	chains = min_t(unsigned int, hweight8((u8)pair[0]), 3);
-	limit = b43_phy_ac_locale_at(b43_phy_ac_legacy_bw, width,
+	limit = own ? own->legacy :
+		b43_phy_ac_locale_at(b43_phy_ac_legacy_bw, width,
 				     ac->cal_channel);
 	return limit ? limit - off_cdd[chains] : 0;
 }
@@ -2269,6 +2293,10 @@ static const struct b43_ppr_locale b43_phy_ac_locale_20in[] = {
 
 static u16 b43_phy_ac_locale_ceiling(struct b43_phy_ac *ac)
 {
+	const struct b43_phy_ac_tx_limit *own = b43_phy_ac_tx_limit(ac);
+
+	if (own)
+		return own->target;
 	return b43_phy_ac_locale_at(b43_phy_ac_locale_bw, ac->cal_width,
 				    ac->cal_channel);
 }
