@@ -138,6 +138,7 @@ check: $(BIN) build/mac_suspend_test build/tx_cookie_test
 	./$(BIN) periodic-suspend-timeout > /dev/null
 	./$(BIN) crsmin d6220 > /dev/null
 	./$(BIN) txpwr-limit dsl > /dev/null
+	./$(BIN) tx-limits bcm43602 > /dev/null
 
 # The port against the captures of one PHY family, held to baseline.tsv.
 # TRACES and TRACE_TOOLS as in ../paths.sh.
