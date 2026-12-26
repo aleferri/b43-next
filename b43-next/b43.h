@@ -1271,9 +1271,10 @@ struct b43_wl {
 	 */
 	struct sk_buff_head mbss_bc[B43_MBSS_MAX - 1];
 	/*
-	 * A station beside the APs (AC, wide address match table). vif is then
-	 * an AP, and the radio runs as one: the station has only its rows in
-	 * the address match table. NULL when the station is alone, as vif.
+	 * A station beside the APs. vif is then an AP, and the radio runs as
+	 * one: the station has only its rows in the wide address match table
+	 * (AC), or its place in the address block and the BSSID register
+	 * (BCM4331). NULL when the station is alone, as vif.
 	 */
 	struct ieee80211_vif *sta_vif;
 	/* The BSSID of its AP, or zero */
