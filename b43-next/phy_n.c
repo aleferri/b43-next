@@ -8799,7 +8799,9 @@ static void b43_nphy_perical_run(struct b43_wldev *dev)
 		/* wl repeats the first one in full, and then the short one */
 		if (b43_nphy_cal_tx_iq_lo(dev, nphy->cal_target_gain,
 					  nphy->perical_done < 2, true)) {
-			b43_nphy_perical_mphase_reset(dev);
+			/* The other calibrations do not need it */
+			nphy->mphase_txcal_cmdidx = 0;
+			nphy->mphase_cal_phase_id = 8;
 			break;
 		}
 		if (dev->phy.rev < 3 && nphy->mphase_cal_phase_id == 6)
