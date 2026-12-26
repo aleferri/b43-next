@@ -122,6 +122,12 @@ endif
 ifeq ($(B43_NEXT_CSA),y)
 b43n-opts += CSA
 endif
+# The PCI ID of the BCM43602, which brcmfmac also has. Off until the driver
+# supports each front end of the chip: it refuses the others only after
+# bcma-next has the card.
+ifeq ($(B43_NEXT_BCM43602),y)
+bcmn-opts += BCM43602
+endif
 
 $(foreach o,$(ssbn-opts),$(eval CONFIG_SSBN_$(o) := y))
 $(foreach o,$(bcmn-opts),$(eval CONFIG_BCMN_$(o) := y))

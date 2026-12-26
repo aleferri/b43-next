@@ -24,7 +24,7 @@ integrated WLAN.
 | HT | yes | HT at 20 and 40 MHz on both bands, A-MPDUs both ways, RX A-MSDUs |
 | LCN | yes | HT20, A-MPDUs both ways, RX A-MSDUs |
 | LCN40 | yes | 2.4 GHz, HT at 20 and 40 MHz (40 MHz TBT), A-MPDUs and A-MSDUs both ways |
-| AC | yes | VHT up to 80 MHz on both bands, A-MPDUs and A-MSDUs both ways; radar channels with `B43_NEXT_DFS=y`; the BCM43602 as a station on 2.4 GHz only, HT20 without TX A-MPDUs |
+| AC | yes | VHT up to 80 MHz on both bands, A-MPDUs and A-MSDUs both ways; radar channels with `B43_NEXT_DFS=y`; the BCM43602 with `B43_NEXT_BCM43602=y`, as a station on 2.4 GHz only, HT20 without TX A-MPDUs |
 
 TBT: to be tested on hardware. The PHY and radio revisions each family
 takes are in [`docs/driver-status.md`](docs/driver-status.md).
@@ -61,6 +61,11 @@ CFG80211_CERTIFICATION_ONUS, lets an AP on the AC-PHY run on radar
 channels (tested on the RT-AC66U B1 only, not a certified detector).
 `B43_NEXT_CSA=y` lets an AP switch channels with channel switch
 announcements (hostapd's `chan_switch`).
+`B43_NEXT_BCM43602=y` adds the PCI ID of the BCM43602 (14e4:43ba), which the
+kernel's brcmfmac also drives. The driver supports only the front end of the
+MacBook Pro (Early 2015) and refuses other boards, which then have no Wi-Fi
+until b43-next is unloaded. The installed udev rule gives the card to
+b43-next. Without the rule, block brcmfmac first.
 `B43_NEXT_KERNEL_BUS=y` builds the driver alone, on the kernel's bcma and
 ssb instead of its own copies (bcma-next, ssb-next), for the buses the
 kernel has: the cores then come from the kernel's bus, the SoC's own
