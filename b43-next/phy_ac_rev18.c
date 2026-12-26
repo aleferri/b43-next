@@ -393,6 +393,20 @@ void b43_phy_ac_rev18_idle_tssi_meas(struct b43_wldev *dev)
 }
 
 /*
+ * The kernel's bcma does not read the words that SROM rev 12 adds, and its
+ * struct ssb_sprom has no field for them. They read as absent there.
+ */
+static const u16 *b43_phy_ac_rev18_pa2ga(struct b43_wldev *dev,
+					 unsigned int core)
+{
+#ifdef CONFIG_B43_NEXT_KERNEL_BUS
+	return NULL;
+#else
+	return dev->dev->bus_sprom->core_pwr_info[core].pa2ga_r12;
+#endif
+}
+
+/*
  * The board values come from SROM rev 12, and the FEM control table is that of
  * femctrl 2, sub-type 4, the MacBook Pro 2015. No capture shows the table of
  * another front end, so other boards do not start.
@@ -401,6 +415,7 @@ int b43_phy_ac_rev18_op_allocate(struct b43_wldev *dev)
 {
 	const struct ssbn_sprom *sprom = dev->dev->bus_sprom;
 	u8 sub = sprom->boardflags3 & B43_BFL3_FEMCTRL_SUB;
+	unsigned int core;
 
 	if (sprom->revision != 12) {
 		b43err(dev->wl, "AC-PHY rev 18: SROM revision %u, not 12\n",
@@ -412,6 +427,14 @@ int b43_phy_ac_rev18_op_allocate(struct b43_wldev *dev)
 		       "AC-PHY rev 18: no FEM control table for femctrl %u, sub-type %u\n",
 		       sprom->femctrl, sub);
 		return -EOPNOTSUPP;
+	}
+	for (core = 0; core < B43_PHY_AC_MAX_CORES; core++) {
+		const u16 *pa = b43_phy_ac_rev18_pa2ga(dev, core);
+
+		if (pa && pa[2])
+			b43warn(dev->wl,
+				"AC-PHY: core %u has a third pa2ga word, not applied\n",
+				core);
 	}
 	return b43_phy_ac_op_allocate(dev);
 }
@@ -1364,20 +1387,7 @@ static void b43_phy_ac_rev18_txpwr_index(struct b43_wldev *dev)
 	}
 }
 
-/*
- * The kernel's bcma does not read the words that SROM rev 12 adds, and its
- * struct ssb_sprom has no field for them. They read as absent there.
- */
-static const u16 *b43_phy_ac_rev18_pa2ga(struct b43_wldev *dev,
-					 unsigned int core)
-{
-#ifdef CONFIG_B43_NEXT_KERNEL_BUS
-	return NULL;
-#else
-	return dev->dev->bus_sprom->core_pwr_info[core].pa2ga_r12;
-#endif
-}
-
+/* As b43_phy_ac_rev18_pa2ga(), 0xffff where absent. */
 static u16 b43_phy_ac_rev18_pdoffsetcck(struct b43_wldev *dev)
 {
 #ifdef CONFIG_B43_NEXT_KERNEL_BUS
@@ -1415,10 +1425,6 @@ static void b43_phy_ac_rev18_est_pwr_lut(struct b43_wldev *dev,
 	w0 = (s16)pa[0];
 	w1 = (s16)pa[1];
 	w3 = (s16)pa[3];
-	if (pa[2])
-		b43warn(dev->wl,
-			"AC-PHY: core %u has a third pa2ga word, not applied\n",
-			core);
 
 	for (i = 0; i < 128; i++) {
 		s32 num = (256 * w0 + w1 * i) * (128 - i) - 2 * w3 * i;
