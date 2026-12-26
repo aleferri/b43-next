@@ -16,7 +16,9 @@ int main(void)
 		[72] = 0x0211, [73] = 0x2233, [74] = 0x4455,
 		[75] = 0x5553, [81] = 0x0142, [82] = 0x8304, [83] = 0x45c6,
 		[95] = 0x123, [100] = 0x8123, [101] = 0x456, [104] = 0x789,
-		[107] = 5, [472] = 0x1d07, [511] = 12,
+		[107] = 5, [472] = 0x1d07, [473] = 0x6739, [477] = 0x6735,
+		[478] = 0x0c63, [483] = 0x9a13, [484] = 0x9b14,
+		[485] = 0x9c15, [488] = 0x6b5a, [492] = 0x6b56, [511] = 12,
 	};
 	const s8 gains[2][3] = { { 4, 9, 14 }, { 16, 21, 27 } };
 	struct bcmn_bus bus = { 0 };
@@ -40,6 +42,11 @@ int main(void)
 	assert(!memcmp(s->il0mac, "\x02\x11\x22\x33\x44\x55", 6));
 	assert(s->board_rev == 0x1234 && !memcmp(s->alpha2, "US", 2));
 	assert(s->subband5gver == 5 && s->pdoffsetcck == 0x1d07);
+	assert(s->pdoffset20in40m5g[0] == 0x6739 &&
+	       s->pdoffset20in40m5g[4] == 0x6735);
+	assert(s->pdoffset40in80m5g[0] == 0x0c63 && !s->pdoffset40in80m5g[4]);
+	assert(s->pdoffset20in80m5g[0] == 0x6b5a &&
+	       s->pdoffset20in80m5g[4] == 0x6b56);
 	assert(s->tssifloor2g == 0x123 && s->pdoffset2g40mvalid == 1);
 	assert(s->pdoffset40ma[0] == 0x456 && s->pdoffset80ma[0] == 0x789);
 	assert(s->antenna_gain_qdb[0] == 4 && s->antenna_gain_qdb[1] == 16);
@@ -54,16 +61,18 @@ int main(void)
 			assert(p->maxp5ga[j] == 0x40 + i + j);
 		for (j = 0; j < 4; j++)
 			assert(p->pa2ga_r12[j] == tag + 1 + j);
-		for (j = 0; j < 20; j++)
+		for (j = 0; j < 20; j++) {
 			assert(p->pa5ga_r12[j] == tag + 8 + j);
-		for (j = 0; j < 4; j++) {
-			assert(p->pa5ga_r12_bw80[0][j] == tag + 52 + j);
-			assert(p->pa5ga_r12_bw80[1][j] == tag + 68 + j);
+			assert(p->pa5ga_r12_bw40[j] == tag + 32 + j);
+			assert(p->pa5ga_r12_bw80[j] == tag + 52 + j);
 		}
 		assert(s->rxgains_2g.elnagain[i] == 1 + i);
 		assert(s->rxgains_5gl.elnagain[i] == 2 + i);
 		assert(s->rxgains_5gl.trelnabyp[i] == 1);
-		assert(!s->rxgains_5gm.elnagain[i] && !s->rxgains_5gh.elnagain[i]);
+		assert(s->rxgains_5gm.elnagain[i] == 3 + i);
+		assert(s->rxgains_5gm.triso[i] == 2 && !s->rxgains_5gm.trelnabyp[i]);
+		assert(s->rxgains_5gh.elnagain[i] == 2 + i);
+		assert(s->rxgains_5gh.triso[i] == 3 && s->rxgains_5gh.trelnabyp[i]);
 	}
 	return 0;
 }
