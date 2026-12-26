@@ -8513,12 +8513,12 @@ static enum b43_txpwr_result b43_nphy_op_recalc_txpower(struct b43_wldev *dev,
 		nphy->init_cal_pending = false;
 		nphy->init_cal_freq = channel->center_freq;
 	}
+	b43_nphy_pwr_report(dev, max);
 	b43_mac_enable(dev);
 
 	nphy->tx_pwr_last_recalc_freq = channel->center_freq;
 	nphy->tx_pwr_last_recalc_40mhz = b43_is_40mhz(dev);
 	nphy->tx_pwr_last_recalc_limit = phy->desired_txpower;
-	b43_nphy_pwr_report(dev, max);
 
 	return B43_TXPWR_RES_DONE;
 }
