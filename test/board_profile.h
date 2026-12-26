@@ -65,6 +65,8 @@ struct board_profile {
 	u16 pdoffset80ma[3];
 	u8 pdoffset2g40ma[3];
 	u8 pdoffset2g40mvalid;
+	/* The raw word of SROM rev 12, for table 0x21 on 2.4 GHz. */
+	u16 pdoffsetcck;
 	/* rpcal2g and rpcal5gb0..3: SROM words 182, 183, 190, 191, 198. */
 	u16 rpcal[5];
 	/* mcsbw{20,40}5g{l,m,h}po, NVRAM. Index 0 = 5gl, 1 = 5gm, 2 = 5gh. */
@@ -82,6 +84,8 @@ struct board_profile {
 	/* The 2.4 GHz fields, per core: pa2ga (a1, b0, b1) and rxgains 2g. Only
 	 * the archer profile carries them; the routers are zero there. */
 	u16 pa2ga[3][3];
+	/* The four pa2ga words of SROM rev 12, bcm43602 only. */
+	u16 pa2ga_r12[3][4];
 	/* 2.4 GHz power: maxp2ga per core, mcsbw{20,40}2gpo, cckbw202gpo. */
 	u8 maxp2ga[3];
 	u32 mcsbw2g_po[2];
@@ -672,6 +676,95 @@ static const struct board_profile PROFILE_HP2230 = {
 	.host_core = 0x820, .sta = true, .srom = true,
 };
 
+/*
+ * BCM43602 as found in the MacBook Pro 2015. macOS wrote the IDs below into
+ * revinfo.txt of bcm43602-rev1/macbook-pro-2015 (b43-next-traces) while it
+ * attached the card. They are PCI device 0x43ba, chip 0xaa52 rev 1, core
+ * rev 49, PHY rev 18 and radio 2069 rev 7.
+ *
+ * The SROM is rev 12. The SROM values below are the words of srom.txt of the
+ * same directory, at the offsets that the extractor of bcma-next/sprom.c reads.
+ * srom.txt holds words 0-255 (bytes 0x000-0x1ff). The per-chain power blocks of rev 12
+ * start at word 256, so pa5ga, maxp5ga and the 5 GHz rxgains stay at zero.
+ * maxp2ga, pa2ga and pdoffsetcck come from words 256-472. macOS reads those
+ * too, and vfio-boot of vfio-sta-2g6-20 has them as CC.RD, with word n at
+ * off=0x0800 + 2 * n. The MAC words of srom.txt are masked, so macaddr stays at
+ * zero too. The 2.4 GHz rxgains are not from the SROM, see there.
+ */
+static const struct board_profile PROFILE_BCM43602 = {
+	.name = "bcm43602", .chip_id = 0xaa52, .chip_rev = 0x1,
+	.pci_device = 0x43ba, .radio_ver = 0x2069, .radio_rev = 7,
+	.phy_rev = 18, .core_rev = 49,
+	/*
+	 * AC-PHY on a PCIe2 host core. phy_type 0 selects the AC-PHY type and
+	 * host_core 0 selects PCIe2. The boot phase reads core 0x83c from the
+	 * EROM.
+	 */
+	/* txchain=0x7 and rxchain=0x7 (srom.txt) */
+	.num_cores = 3, .coremask = 0x7, .rxchain = 7,
+	/* ledbh0-3=0xff (srom.txt), so b43 uses its defaults */
+	.ledbh = { [0 ... 15] = 0xff },
+	/* boardflags, boardflags2, boardflags3 (srom.txt) */
+	.boardflags = 0x10401001, .boardflags2 = 0x2,
+	.boardflags3 = 0x04000004,
+	/* subband5gver=0x5 (srom.txt) */
+	.subband5gver = 0x5,
+	/*
+	 * The two FEM words of srom.txt. femctrl=2,
+	 * pdgain2g=24, tssiposslope2g=1 and pdgain5g=24, tssiposslope5g=1.
+	 */
+	.fem_cfg1 = 0x1181, .fem_cfg2 = 0x0181,
+	/*
+	 * tempthresh=0x78 tempoffset=0xff, phycal_tempdelta=0x28
+	 * temps_period=0x1 temps_hysteresis=0x5 (srom.txt)
+	 */
+	.thermal = 0x78ff, .tempdelta = 0x5128,
+	/* tssifloor5g=0x3ff x4, not programmed (srom.txt) */
+	.tssifloor5g = { 0x3ff, 0x3ff, 0x3ff, 0x3ff },
+	/* agbg0=0x85 and aga0=0x47 (srom.txt) */
+	.antgain_raw = { 0x85, 0x47 },
+	/* pdoffset40ma0-2 and pdoffset80ma0-2 (srom.txt) */
+	.pdoffset40ma = { 0xffff, 0xffff, 0xffff },
+	.pdoffset80ma = { 0xffff, 0xffff, 0xffff },
+	/* pdoffset2g40ma0-2=0xf, pdoffset2g40mvalid=1 (srom.txt) */
+	.pdoffset2g40ma = { 15, 15, 15 }, .pdoffset2g40mvalid = 1,
+	/* rpcal2g and rpcal5gb0-3 (srom.txt) */
+	.rpcal = { 0x08fa, 0x2f10, 0x3c11, 0x3c13, 0x4a1d },
+	/* mcsbw202gpo, mcsbw402gpo, cckbw202gpo=0 (srom.txt) */
+	.mcsbw2g_po = { 0x76544000, 0x76544000 },
+	.cckbw202gpo = 0,
+	/* SROM word 472, CC.RD off=0x0bb0 in vfio-boot */
+	.pdoffsetcck = 0x1d07,
+	/*
+	 * SROM words 256-260, 328-332 and 400-404: CC.RD off=0x0a00-0x0a08,
+	 * 0x0a90-0x0a98 and 0x0b20-0x0b28 in vfio-boot
+	 */
+	.maxp2ga = { 80, 80, 80 },
+	.pa2ga_r12 = {
+		{ 0x1c1f, 0xbef2, 0x0000, 0x0ba7 },
+		{ 0x1bbe, 0xbec6, 0x0000, 0x0000 },
+		{ 0x1c5c, 0xbe32, 0x0000, 0x0af2 },
+	},
+	/* mcsbw{20,40,80}5g{l,m,h}po (srom.txt) */
+	.mcsbw5g_po = {
+		{ 0x97644000, 0x97644000, 0x97644000 },
+		{ 0x97644000, 0x97644000, 0x97644000 },
+		{ 0xa8644000, 0xa8644000, 0xa8644000 },
+	},
+	/*
+	 * Not from the SROM: worked out from the vfio-sta-2g6-20 capture that
+	 * this profile is compared with. Table 0x44 gives elnagain, 0x06f9
+	 * gives triso, and the 0x06ee value is that of trelnabyp 1 in
+	 * b43_phy_ac_agc_ee_2g. The gain settings that the driver computes from
+	 * the three then agree with 0x06dc-0x06e5 and table 7, except 0x06df,
+	 * where the capture has one biquad step less.
+	 */
+	.rxgains_2g_elnagain = { 3, 3, 3 },
+	.rxgains_2g_triso    = { 7, 7, 7 },
+	.rxgains_2g_trelnabyp = { 1, 1, 1 },
+	.srom = true,
+};
+
 /* One-shot mock storage. Lives for the whole run. */
 /* The profile by name, as the two suites pass it (argv or B43_BOARD). */
 static inline const struct board_profile *board_profile_lookup(const char *name)
@@ -696,6 +789,8 @@ static inline const struct board_profile *board_profile_lookup(const char *name)
 		return &PROFILE_CQ57;
 	if (name && !strcmp(name, "hp2230"))
 		return &PROFILE_HP2230;
+	if (name && !strcmp(name, "bcm43602"))
+		return &PROFILE_BCM43602;
 	return &PROFILE_D6220;
 }
 
@@ -731,6 +826,7 @@ static inline void board_profile_to_sprom(const struct board_profile *p,
 	memcpy(s->pdoffset80ma, p->pdoffset80ma, sizeof(s->pdoffset80ma));
 	memcpy(s->pdoffset2g40ma, p->pdoffset2g40ma, sizeof(s->pdoffset2g40ma));
 	s->pdoffset2g40mvalid = p->pdoffset2g40mvalid;
+	s->pdoffsetcck = p->pdoffsetcck;
 	s->rpcal2g = p->rpcal[0];
 	memcpy(s->rpcal5gb, &p->rpcal[1], sizeof(s->rpcal5gb));
 
@@ -783,6 +879,8 @@ static inline void board_profile_to_sprom(const struct board_profile *p,
 		       sizeof(s->core_pwr_info[c].maxp5ga));
 		memcpy(s->core_pwr_info[c].pa2ga, p->pa2ga[c],
 		       sizeof(s->core_pwr_info[c].pa2ga));
+		memcpy(s->core_pwr_info[c].pa2ga_r12, p->pa2ga_r12[c],
+		       sizeof(s->core_pwr_info[c].pa2ga_r12));
 		s->core_pwr_info[c].maxp2ga = p->maxp2ga[c];
 	}
 	s->mcsbw202gpo = p->mcsbw2g_po[0];

@@ -66,6 +66,10 @@
 # counts the equal pairs of blocks of at least N pairs, with at most M
 # non-corresponding ops between one run and the next (see its score()).
 #
+# --baseline FILE holds each segment's raw score to the row BOARD/SEGMENT of
+# FILE, see baseline.tsv: the exit status is then that check's, and the
+# position-by-position comparison, which fails at any divergence, is left out.
+#
 # Environment: COLD, HOT override the segment directories; GATE_TMP keeps the
 # working files (seg, merged, full, cmp) in that directory instead of a
 # temporary one.
@@ -74,7 +78,6 @@ set -e
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 REPO=$HERE/../..
 . "$REPO/test/paths.sh"
-TOOLS=$TRACE_TOOLS
 # GATE_TMP: the working directory, when its files are to be kept -- the
 # folded capture is reread by read_perturb.py. Without it, a directory per run
 # that goes away.
@@ -92,6 +95,7 @@ COND=cold
 FLOW=
 TABLE=0
 BOARD=d6220
+BASELINE=
 while [ $# -gt 0 ]; do
 	case $1 in
 	--cold) COND=cold; shift ;;
@@ -101,6 +105,7 @@ while [ $# -gt 0 ]; do
 	--board) BOARD=$2;  shift 2 ;;
 	--min-block) MIN_BLOCK=$2; shift 2 ;;
 	--gap-tol) GAP_TOL=$2; shift 2 ;;
+	--baseline) BASELINE=$2; shift 2 ;;
 	--) shift; break ;;
 	-*) echo "unknown option: $1" >&2; exit 2 ;;
 	*) break ;;
@@ -152,8 +157,9 @@ if [ ! -d "$DIR" ]; then
 		else
 			sweep=hot-${band}20 split="--on chanspec"
 		fi
-		echo "  unzip -d /tmp/r7000 $TRACES/r7000/$sweep.zip"
-		echo "  python3 $TOOLS/split_trace.py $split /tmp/r7000/$sweep.txt $DIR"
+		echo "  mkdir -p /tmp/r7000"
+		echo "  gzip -dc $TRACES/bcm4360-rev3/r7000/traces/$sweep/$sweep.txt.gz > /tmp/r7000/$sweep.txt"
+		echo "  PYTHONPATH=$TRACE_TOOLS/src python3 -m b43trace.pipeline.split_trace $split /tmp/r7000/$sweep.txt $DIR"
 		exit 1 ;;
 	esac
 	case $BOARD in
@@ -195,7 +201,7 @@ for seg in $SEGS; do
 	# produced wrong conclusions about the chanspec, the probe-response
 	# writes and the noise sample.
 	[ "$COND" = cold ] &&
-		python3 "$TOOLS/check_class_coverage.py" \
+		b43trace pipeline.check_class_coverage \
 			--require "$seg"
 
 		# The other core's attach goes before the reads are folded, or the
@@ -206,10 +212,10 @@ for seg in $SEGS; do
 		# self-test. The cut is a no-op for the PHY's score -- there is not a
 		# single PHY.RD or RAD.RD in the prefix -- and serves the oracle, not
 		# the comparison.
-	python3 "$TOOLS/strip_other_core.py" "$seg" \
+	b43trace pipeline.strip_other_core "$seg" \
 		"$TMP/seg" 2>/dev/null || cp "$seg" "$TMP/seg"
 
-	python3 "$TOOLS/trace_filter.py" --retvals \
+	b43trace pipeline.trace_filter --retvals \
 		"$TMP/seg" "$TMP/merged" >/dev/null 2>&1 ||
 		cp "$TMP/seg" "$TMP/merged"
 
@@ -248,12 +254,12 @@ PY
 	# is the driver's. The same pass reads the phase of the watchdog's
 	# 10-turn counter at the segment start, state the driver carries from
 	# before the segment. See timeline.py.
-	sched=$(python3 "$TOOLS/timeline.py" "$TMP/merged" "$TMP/timeline" \
+	sched=$(b43trace pipeline.timeline "$TMP/merged" "$TMP/timeline" \
 		2>/dev/null || true)
 
 	# On which of the four conf_tx passes the stack republished the beacon.
 	# See beacon_reloads.py; the other reloads are in the timeline.
-	sched="$sched $(python3 "$TOOLS/beacon_reloads.py" \
+	sched="$sched $(b43trace pipeline.beacon_reloads \
 		"$TMP/merged" --sh 2>/dev/null | grep AC_EDCF_RELOADS || true)"
 
 	# phycal_tempdelta, when the capture set it on the instance: the
@@ -324,7 +330,7 @@ PY
 	fi
 
 	if [ "$TABLE" = 1 ]; then
-		python3 "$TOOLS/sweep_report.py" score \
+		b43trace analysis.sweep_report score \
 			"$TMP/merged" "$TMP/full" "$ch"
 		continue
 	fi
@@ -345,7 +351,11 @@ PY
 	python3 "$HERE/cmp_skip.py" "$TMP/merged" "$TMP/full" \
 		"$from:$last" --board "$BOARD" --led-pins "$LED_PINS" \
 		--min-block "$MIN_BLOCK" --gap-tol "$GAP_TOL" \
-		| grep -E '^raw |^moved |^in perimeter|^WITH exceptions|outside the perimeter|ops skipped|wrong value|wl ops missing|^vendor only|^port only|^bulk expanded|blocks too short'
+		${BASELINE:+--baseline "$BASELINE" --baseline-key "$BOARD/$base"} \
+		> "$TMP/skip" || fail=1
+	grep -E '^raw |^baseline |^moved |^in perimeter|^WITH exceptions|outside the perimeter|ops skipped|wrong value|wl ops missing|^vendor only|^port only|^bulk expanded|blocks too short' \
+		"$TMP/skip" || fail=1
+	[ -z "$BASELINE" ] || continue
 	echo "  --- compare ---"
 	python3 "$HERE/compare.py" "$TMP/merged" "$TMP/full" \
 		--range "$from:$last" --auto-align --led-pins "$LED_PINS" \

@@ -340,7 +340,33 @@ struct b43_phy_ac_txiqlo_res {
 	u8 n;
 };
 
+/*
+ * TX limits measured on a board, for the primary channels @first to @last:
+ * the limits of the power target and of the legacy rates on one chain, in
+ * quarter dBm before the margin, and the chain masks of the OFDM and the
+ * one-stream rates. A row with @first 0 ends a table.
+ */
+struct b43_phy_ac_tx_limit {
+	u8 first, last;
+	u8 target;
+	u8 legacy;
+	u8 ofdm;
+	u8 nsts1;
+};
+
 struct b43_phy_ac {
+	/*
+	 * The 2.4 GHz TX gain table where it is not the usual one, set by
+	 * the prepare_structs op of the PHY revision; NULL otherwise.
+	 */
+	const u16 (*txgain_2g)[3];
+	/*
+	 * The idle-TSSI measurement of the calibration where it is not the
+	 * usual one, set as the tables above; NULL otherwise.
+	 */
+	void (*idle_tssi_meas)(struct b43_wldev *dev);
+	/* The board's own TX limits, set as the tables above; NULL otherwise. */
+	const struct b43_phy_ac_tx_limit *tx_limits;
 	/* physical core count (PHY reg 0x0b & 0x07), set by probe_cores */
 	u8 num_cores;
 	/*
@@ -683,6 +709,7 @@ bool b43_phy_ac_require_failed(struct b43_wldev *dev, u16 want, u16 forbid,
 			   B43_PHY_AC_STATE_HELD_FORBID | (forbid))
 
 extern const struct b43_phy_operations b43_phyops_ac;
+extern const struct b43_phy_operations b43_phyops_ac_rev18;
 
 /* The entries of the calibration statistics, see b43_phy_ac_cal_entries[] */
 enum {

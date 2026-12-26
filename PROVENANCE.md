@@ -21,6 +21,8 @@ Paths below are relative to `43602/src`.
   Word 0 holds maxp2ga and maxp5gb4a. The extractor keeps b4 separate.
   It reads the 20 MHz PA table and the first and last 80 MHz groups.
   The 5gm and 5gh RX entries are commented out in the vendor table.
+  Path words 1 to 4 hold pa2ga (`SROM12_2GB0_PA_W0` to `_W3`). Word 472
+  holds pdoffsetcck (`SROM12_PDOFF_2G_CCK`).
 - `shared/bcmsrom.c` handles `SRFL_ETHADDR` high byte first in words
   72–74. The synthetic vector (`make -C test/sprom check-r12`) checks
   this order. The [public MacBook capture](https://github.com/aleferri/b43-next-traces/tree/main/bcm43602-rev1/macbook-pro-2015#redaction)
