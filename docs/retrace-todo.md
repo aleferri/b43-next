@@ -1076,9 +1076,11 @@ Table `0x21` is written as zeros on 2.4 GHz, as on both boards.
   core transition wl writes bits 7:4 of `0x?2c` on 2.4 GHz and of `0x?33` on
   5 GHz (every 2.4 GHz capture: the R7000 and the RT-AC66U B1 under 7.14,
   the archer-t5e and the MacBookAir6,1 under 6.30). On 2.4 GHz the port
-  writes `0x60` into `0x?33`, which already holds it, and leaves `0x?2c` at
-  its reset `0x6`; on 5 GHz it writes `0x8` at 20 MHz and `0xc` bonded, the
-  D6220's. What wl writes, per core where they differ (elnagain/triso of
+  writes `0x60` into `0x?33`, which already holds it, and `0xf` into
+  `0x?2c` at 40 MHz (the RT-AC66U B1's; read back as `0x61f1` on all three
+  cores there, no throughput change at -31 dBm), its reset `0x6` at 20 MHz;
+  on 5 GHz it writes `0x8` at 20 MHz and `0xc` bonded, the D6220's. Still
+  open: the 20 MHz `0x?2c` values per board. What wl writes, per core where they differ (elnagain/triso of
   the band or sub-band):
 
   | board, band | elna/triso | 20 MHz | 40 MHz | 80 MHz |

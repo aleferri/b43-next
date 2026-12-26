@@ -5017,6 +5017,11 @@ b43_phy_ac_post_noise_shaping_core_transition(struct b43_wldev *dev,
 	 * (BCM4360, femctrl 3 sub 3, ch 11) has 0x0045 bits 9:8 clear and bit 6
 	 * set (0x70ff) and the 0x0033 nibble at 0x60 (0x4060); with the 5 GHz
 	 * values QPSK and 16-QAM 1/2 lost 17 % of their frames on the EA6900.
+	 *
+	 * On 2.4 GHz wl keeps the 0x0033 nibble at 0x60 at 40 MHz as well,
+	 * and sets radio 0x002c bits 7:4 to 0xf there (the RT-AC66U B1 under
+	 * 7.14). At 20 MHz wl's 0x002c value differs per board; here it is
+	 * the reset 0x6, written back so a 40 -> 20 MHz switch drops the 0xf.
 	 */
 	if (b43_current_band(dev->wl) == NL80211_BAND_2GHZ &&
 	    dev->phy.ac->cal_width == NL80211_CHAN_WIDTH_20)
@@ -5028,10 +5033,12 @@ b43_phy_ac_post_noise_shaping_core_transition(struct b43_wldev *dev,
 	b43_phy_read_log(dev, 0x06dc + stride);
 	b43_phy_maskset(dev, 0x06ee + stride, (u16)~0x000c,
 			b43_phy_ac_agc_ee(dev, core) & 0x000c);
-	if (b43_current_band(dev->wl) == NL80211_BAND_2GHZ &&
-	    dev->phy.ac->cal_width == NL80211_CHAN_WIDTH_20)
+	if (b43_current_band(dev->wl) == NL80211_BAND_2GHZ) {
 		b43_radio_maskset(dev, 0x0033 + stride, (u16)~0x00f0, 0x0060);
-	else
+		b43_radio_maskset(dev, 0x002c + stride, (u16)~0x00f0,
+				  dev->phy.ac->cal_width == NL80211_CHAN_WIDTH_40
+					? 0x00f0 : 0x0060);
+	} else
 		b43_radio_maskset(dev, 0x0033 + stride, (u16)~0x00f0,
 				  dev->phy.ac->cal_width == NL80211_CHAN_WIDTH_20
 					? 0x0080 : 0x00c0);
@@ -5746,8 +5753,9 @@ static void b43_phy_ac_afe_gain_regs_reemit(struct b43_wldev *dev)
 /*
  * Chanspec tail: the 35 ops right after the BW1A/BW1F loop in
  * channel_setup(), with the 0x019e gate held by the caller:
- *   1. clear bit 4 of 0x0164, undoing coeff_bank_init()'s set
- *   2. clear bits 14 and 15 of 0x030f
+ *   1. bit 4 of 0x0164 to the primary's sideband at 40 MHz, clear at 20
+ *      (undoing coeff_bank_init()'s set)
+ *   2. bits 14 and 15 of 0x030f to the primary's sideband
  *   3. the gain into 0x031c-0x031f: 0x00bf at 20 MHz on 5 GHz, 0x0100 at
  *      80 MHz on 5 GHz, 0x00ff on 2.4 GHz
  *   4. the eight CRS registers
@@ -5799,13 +5807,31 @@ static void b43_phy_ac_chanspec_tail(struct b43_wldev *dev)
 		crs_idx = b43_phy_ac_crs_index(dev, 0);
 
 	/*
-	 * The clear of 0x0164 bit 4 is skipped at 80 MHz, where the bandwidth
+	 * The write of 0x0164 bit 4 is skipped at 80 MHz, where the bandwidth
 	 * selector left the bit clear: the stock driver writes it twice per
 	 * cycle at 20 and 40 MHz and once at 80.
+	 *
+	 * Both are the primary's sideband (b43_phy_ac_chanspec_sb(), 0 with
+	 * the primary in the lowest 20 MHz), 0x030f's two bits at 40 and 80
+	 * MHz, 0x0164's bit at 40. wl 7.14 on the RT-AC66U B1's BCM4360 writes
+	 * 0x0164 / 0x030f 0x0887 / 0x0040 on 2.4 GHz 2l, 6l and 5 GHz 36l,
+	 * 0x0897 / 0x4040 on 2.4 GHz 6u, 10u, 11u and 5 GHz 40u, and 0x030f
+	 * 0x0040 / 0x4040 / 0x8040 / 0xc040 on 36/80, 40/80, 44/80 and 48/80,
+	 * here. Cleared on an upper primary at 2.4 GHz 40 MHz, CCK reception
+	 * lost about 80 % of its frames (b43-next#168).
+	 * [capture-ref: b43-next-traces bcm4360-rev3/rt-ac66u-b1, the cold-2g*-40
+	 *   and cold-5g* sideband captures under DD-WRT 63734]
 	 */
-	if (dev->phy.ac->cal_width != NL80211_CHAN_WIDTH_80)
-		b43_phy_maskset(dev, 0x0164, (u16)~0x0010, 0x0000);
-	b43_phy_maskset(dev, 0x030f, (u16)~0xc000, 0x0000);
+	{
+		u16 sb = b43_phy_ac_chanspec_sb(dev->phy.ac->chanspec);
+
+		if (dev->phy.ac->cal_width == NL80211_CHAN_WIDTH_20)
+			sb = 0;
+		if (dev->phy.ac->cal_width != NL80211_CHAN_WIDTH_80)
+			b43_phy_maskset(dev, 0x0164, (u16)~0x0010,
+					(sb & 1) << 4);
+		b43_phy_maskset(dev, 0x030f, (u16)~0xc000, (sb & 3) << 14);
+	}
 
 	b43_phy_write(dev, 0x031c, gain);
 	b43_phy_write(dev, 0x031d, gain);
