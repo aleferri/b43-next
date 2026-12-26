@@ -10224,12 +10224,8 @@ static int b43_nphy_op_switch_channel(struct b43_wldev *dev,
 	if (err)
 		return err;
 	if (b43_nphy_2057_rev9(dev)) {
-		bool back = b43_nphy_txiqlocal_on_channel(dev);
-
-		b43_nphy_aci_mitigate(dev, back && nphy->aci.on &&
-				      nphy->aci.freq == channel->center_freq &&
-				      b43_nphy_aci_wanted(dev));
-		b43_nphy_set_crsminpwr(dev, back ? nphy->crsminpwr : 0);
+		b43_nphy_set_crsminpwr(dev, b43_nphy_txiqlocal_on_channel(dev) ?
+				       nphy->crsminpwr : 0);
 		b43_nphy_radar_arm(dev, dev->radar_arm);
 	}
 
@@ -10266,6 +10262,15 @@ static void b43_nphy_op_channel_calibrate(struct b43_wldev *dev,
 					  bool cac_done)
 {
 	struct b43_phy_n *nphy = dev->phy.n;
+
+	/*
+	 * Not in the channel switch: b43_phy_init() runs one before the init
+	 * too, which would save the registers before the init writes them.
+	 */
+	b43_nphy_aci_mitigate(dev, nphy->aci.on && b43_nphy_aci_wanted(dev) &&
+			      b43_nphy_txiqlocal_on_channel(dev) &&
+			      nphy->aci.freq ==
+				dev->phy.chandef->chan->center_freq);
 
 	if (cac_done) {
 		bool state = nphy->txpwrctrl;
