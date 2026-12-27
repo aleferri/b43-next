@@ -201,8 +201,8 @@ make gate-ac-rev1 gate-ac-rev18
 
 scores the port against the captures of one PHY family and exits non-zero when
 a segment has fewer equal pairs or more wrong values than its row of
-`baseline.tsv` allows. `.github/workflows/tests.yml` runs one job for each
-family. A row holds the least equal pairs and the most wrong values of
+`baseline.tsv` allows. A row holds the least equal pairs and the most wrong
+values of
 `cmp_skip.py`'s `raw` line, which `cmp_skip.py --baseline` compares. Port
 accesses that the capture does not have lower the percentage, but do not fail
 the gate. A change that raises a score raises its row in the same commit.
