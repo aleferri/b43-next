@@ -9441,13 +9441,15 @@ static const u16 b43_phy_ac_probe_tail_regs[4] = {
 /*
  * The peeks at the head of every probe iteration: four per wired chain,
  * then the four shared ones. Core 2 reads its four in a different order
- * (agcombo and tg789vac alike); the d6220 does not wire it.
+ * (agcombo and tg789vac alike); the d6220 does not wire it. PHY rev 0 has
+ * the shared ones only.
  */
 static void b43_phy_ac_probe_peek(struct b43_wldev *dev)
 {
+	unsigned long chains = dev->phy.rev ? dev->phy.ac->coremask : 0;
 	unsigned int c, k;
 
-	for_each_set_bit(c, &dev->phy.ac->coremask, dev->phy.ac->num_cores)
+	for_each_set_bit(c, &chains, dev->phy.ac->num_cores)
 		for (k = 0; k < ARRAY_SIZE(b43_phy_ac_probe_chain_regs[0]); k++)
 			b43_phy_read_log(dev, b43_phy_ac_probe_chain_regs[c][k]);
 	for (k = 0; k < ARRAY_SIZE(b43_phy_ac_probe_tail_regs); k++)
