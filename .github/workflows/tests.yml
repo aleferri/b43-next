@@ -84,4 +84,9 @@ jobs:
           test/linked.sh TRACE_TOOLS src
           make -j4 -C test/phy_lcn lcn-trace
           test/phy_lcn/gates.sh --min-block 8 --gap-tol 2
+      - name: phy_ac
+        run: |
+          test/linked.sh TRACES bcm4360-rev3/r7000/traces
+          test/linked.sh TRACE_TOOLS src
+          make -j4 -O -C test/unit gate-ac-rev1
       - run: make -j4 -C test/integration b43-trace

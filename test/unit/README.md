@@ -40,6 +40,10 @@ where it is.
 port's 2.4 GHz delta with the one the MacBookAir6,1 and the archer-t5e share;
 see `../../docs/retrace-todo.md`, "2.4 GHz".
 
+`make gate-ac-rev1` prints the score of one segment for each R7000 sweep in
+`b43-next-traces`, cold and hot, 2.4 and 5 GHz. CI runs it. A score does not
+fail it, a harness that crashes does (`gates.sh --score`).
+
 Run the periodic gate after **every** change: it is the only
 position-by-position comparison at `MATCH`, the most sensitive regression
 detector there is.

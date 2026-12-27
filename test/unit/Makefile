@@ -141,3 +141,55 @@ clean:
 	rm -rf build $(BIN) trace.*.out
 
 .PHONY: all check clean trace
+
+# The scores of the port against the R7000's captures (PHY rev 1), one segment
+# for each sweep. TRACES and TRACE_TOOLS as in ../paths.sh.
+TRACES      ?= $(abspath ../../../b43-next-traces)
+TRACE_TOOLS ?= $(abspath ../../../b43-next-trace-tools)
+export TRACES TRACE_TOOLS
+R7000 := $(TRACES)/bcm4360-rev3/r7000/traces
+SPLIT  = PYTHONPATH=$(TRACE_TOOLS)/src python3 -m b43trace.pipeline.split_trace
+
+# make fills in only the first % of a prerequisite, hence the $$*.
+.SECONDEXPANSION:
+build/sweep/cold-%: $(R7000)/cold-$$*/cold-$$*.txt.gz | build
+	mkdir -p build/sweep
+	rm -rf $@ $@.part
+	gzip -dc $< > $@.txt
+	$(SPLIT) --on mod --prefix cold $@.txt $@.part > /dev/null
+	mv $@.part $@
+
+build/sweep/hot-%: $(R7000)/hot-$$*/hot-$$*.txt.gz | build
+	mkdir -p build/sweep
+	rm -rf $@ $@.part
+	gzip -dc $< > $@.txt
+	$(SPLIT) --on chanspec $@.txt $@.part > /dev/null
+	mv $@.part $@
+
+rev1-%: $(BIN)
+	COLD=$(dir $(SEG)) HOT=$(dir $(SEG)) ./gates.sh $(COND) --score \
+		--board $(BOARD) --min-block 8 --gap-tol 2 $(SEG)
+
+BOARD = r7000-5g
+COND  = --cold
+rev1-cold-2g20: build/sweep/cold-2g20
+rev1-cold-2g20: BOARD = r7000-2g
+rev1-cold-2g20: SEG = build/sweep/cold-2g20/cold06-ch6-bw20.txt
+rev1-hot-2g20: build/sweep/hot-2g20
+rev1-hot-2g20: BOARD = r7000-2g
+rev1-hot-2g20: COND = --hot
+rev1-hot-2g20: SEG = build/sweep/hot-2g20/01-up-ch1-bw20.txt
+rev1-cold-5g20: build/sweep/cold-5g20
+rev1-cold-5g20: SEG = build/sweep/cold-5g20/cold01-ch36-bw20.txt
+rev1-cold-5g40: build/sweep/cold-5g40
+rev1-cold-5g40: SEG = build/sweep/cold-5g40/cold01-ch36-bw40.txt
+rev1-cold-5g80: build/sweep/cold-5g80
+rev1-cold-5g80: SEG = build/sweep/cold-5g80/cold01-ch36-bw80.txt
+rev1-hot-5g20: build/sweep/hot-5g20
+rev1-hot-5g20: COND = --hot
+rev1-hot-5g20: SEG = build/sweep/hot-5g20/01-up-ch36-bw20.txt
+
+gate-ac-rev1: rev1-cold-2g20 rev1-hot-2g20 rev1-cold-5g20 rev1-cold-5g40 \
+	      rev1-cold-5g80 rev1-hot-5g20
+
+.PHONY: gate-ac-rev1

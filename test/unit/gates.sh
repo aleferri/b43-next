@@ -66,6 +66,10 @@
 # counts the equal pairs of blocks of at least N pairs, with at most M
 # non-corresponding ops between one run and the next (see its score()).
 #
+# --score prints the score and leaves out the position-by-position comparison,
+# which fails at any divergence. The exit status then tells only whether the
+# flow and the scorer ran.
+#
 # Environment: COLD, HOT override the segment directories; GATE_TMP keeps the
 # working files (seg, merged, full, cmp) in that directory instead of a
 # temporary one.
@@ -90,6 +94,7 @@ HOT=${HOT:-/tmp/hot/segmenti}
 COND=cold
 FLOW=
 TABLE=0
+SCORE=0
 BOARD=d6220
 while [ $# -gt 0 ]; do
 	case $1 in
@@ -97,6 +102,7 @@ while [ $# -gt 0 ]; do
 	--hot)  COND=hot;  shift ;;
 	--flow) FLOW=$2;   shift 2 ;;
 	--table) TABLE=1;  shift ;;
+	--score) SCORE=1;  shift ;;
 	--board) BOARD=$2;  shift 2 ;;
 	--min-block) MIN_BLOCK=$2; shift 2 ;;
 	--gap-tol) GAP_TOL=$2; shift 2 ;;
@@ -345,7 +351,10 @@ PY
 	python3 "$HERE/cmp_skip.py" "$TMP/merged" "$TMP/full" \
 		"$from:$last" --board "$BOARD" --led-pins "$LED_PINS" \
 		--min-block "$MIN_BLOCK" --gap-tol "$GAP_TOL" \
-		| grep -E '^raw |^moved |^in perimeter|^WITH exceptions|outside the perimeter|ops skipped|wrong value|wl ops missing|^vendor only|^port only|^bulk expanded|blocks too short'
+		> "$TMP/skip" || { echo "  the scorer failed"; fail=1; continue; }
+	grep -E '^raw |^moved |^in perimeter|^WITH exceptions|outside the perimeter|ops skipped|wrong value|wl ops missing|^vendor only|^port only|^bulk expanded|blocks too short' \
+		"$TMP/skip"
+	[ "$SCORE" = 0 ] || continue
 	echo "  --- compare ---"
 	python3 "$HERE/compare.py" "$TMP/merged" "$TMP/full" \
 		--range "$from:$last" --auto-align --led-pins "$LED_PINS" \
