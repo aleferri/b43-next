@@ -362,10 +362,6 @@ enum {
 #define B43_SHM_SH_BEACPHYCTL_AC	0x00CC	/* Beacon PHY TX control word, AC microcode */
 #define B43_SHM_SH_BEACPWROFF_AC	0x00CE	/* Beacon PHY control word 1, AC microcode */
 #define B43_SHM_SH_TXCORE_AC		0x05D4	/* TX core mask per rate class, 5 words, AC microcode */
-#define B43_SHM_SH_OPENCAP_AC		0x05CC	/* Capabilities of the open-source AC microcode */
-#define  B43_OPENCAP_MAGIC_MASK		0xFF00
-#define  B43_OPENCAP_MAGIC		0x4F00	/* 'O': the low byte holds B43_OPENCAP_* */
-#define  B43_OPENCAP_NO_AMPDU_TX	0x0001	/* sends no A-MPDU: no TX block ack sessions */
 #define B43_SHM_SH_TXCORE_HT		0x06E8	/* TX cores and spatial expansion per rate class, 5 words, HT microcode */
 #define B43_SHM_SH_EXTNPHYCTL		0x00B0	/* Extended bytes for beacon PHY control (N) */
 #define B43_SHM_SH_BCN_LI		0x00B6	/* beacon listen interval */
@@ -807,6 +803,18 @@ struct b43_fw_header {
 	__be32 size;
 } __packed;
 
+/*
+ * Microcode with metadata (ver 2): size counts the code alone, then records
+ * of a big-endian u16 tag, a u16 length and the value, padded to 4 bytes, run
+ * to the end of the file. Unknown tags are skipped. b43-asm writes them from
+ * %cap, %equiv and %log.
+ */
+#define B43_FW_HDR_VER_META	2
+#define B43_FW_META_CAPS	1	/* u32: B43_FW_CAP_* */
+#define  B43_FW_CAP_NO_AMPDU_TX	BIT(0)	/* sends no A-MPDU: no TX block ack sessions */
+#define B43_FW_META_EQUIV	2	/* u16 major, u16 minor: the proprietary build it stands in for */
+#define B43_FW_META_LOG		3	/* u16 shared memory byte offset, u16 bytes: its log mailbox */
+
 /* Initial Value file format */
 #define B43_IV_OFFSET_MASK	0x7FFF
 #define B43_IV_32BIT		0x8000
@@ -1012,7 +1020,7 @@ struct b43_firmware {
 	/* Set to true, if we are using an opensource firmware.
 	 * Use this to check for proprietary vs opensource. */
 	bool opensource;
-	/* The microcode sends no A-MPDU (B43_OPENCAP_NO_AMPDU_TX). */
+	/* The microcode sends no A-MPDU (B43_FW_CAP_NO_AMPDU_TX). */
 	bool no_ampdu_tx;
 	/* Set to true, if the core needs a PCM firmware, but
 	 * we failed to load one. This is always false for

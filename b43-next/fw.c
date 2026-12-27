@@ -175,6 +175,11 @@ fw_ready:
 	hdr = (struct b43_fw_header *)(ctx->blob->data);
 	switch (hdr->type) {
 	case B43_FW_TYPE_UCODE:
+		size = be32_to_cpu(hdr->size);
+		if (hdr->ver == B43_FW_HDR_VER_META &&
+		    size <= ctx->blob->size - sizeof(struct b43_fw_header))
+			break;
+		fallthrough;
 	case B43_FW_TYPE_PCM:
 		size = be32_to_cpu(hdr->size);
 		if (size != ctx->blob->size - sizeof(struct b43_fw_header))
@@ -439,6 +444,50 @@ out:
 	return err;
 }
 
+/* The metadata records after the code of a ver 2 microcode file. */
+static void b43_read_ucode_meta(struct b43_wldev *dev)
+{
+	const struct firmware *blob = dev->fw.ucode.data;
+	const struct b43_fw_header *hdr = (const void *)blob->data;
+	size_t pos = sizeof(*hdr) + be32_to_cpu(hdr->size);
+
+	dev->fw.no_ampdu_tx = false;
+	if (hdr->ver != B43_FW_HDR_VER_META)
+		return;
+	while (pos + 4 <= blob->size) {
+		const u8 *rec = blob->data + pos;
+		u16 tag = get_unaligned_be16(rec);
+		u16 len = get_unaligned_be16(rec + 2);
+
+		if (len > blob->size - pos - 4) {
+			b43warn(dev->wl, "Microcode metadata truncated\n");
+			break;
+		}
+		switch (tag) {
+		case B43_FW_META_CAPS:
+			if (len >= 4)
+				dev->fw.no_ampdu_tx = get_unaligned_be32(rec + 4) &
+						      B43_FW_CAP_NO_AMPDU_TX;
+			break;
+		case B43_FW_META_EQUIV:
+			if (len >= 4)
+				b43info(dev->wl, "Microcode stands in for %u.%u\n",
+					get_unaligned_be16(rec + 4),
+					get_unaligned_be16(rec + 6));
+			break;
+		case B43_FW_META_LOG:
+			if (len >= 4)
+				b43info(dev->wl, "Microcode log: SHM 0x%04X, %u bytes\n",
+					get_unaligned_be16(rec + 4),
+					get_unaligned_be16(rec + 6));
+			break;
+		}
+		pos += 4 + ALIGN(len, 4);
+	}
+	if (dev->fw.no_ampdu_tx)
+		b43info(dev->wl, "Microcode sends no A-MPDU: TX aggregation off\n");
+}
+
 int b43_upload_microcode(struct b43_wldev *dev)
 {
 	struct wiphy *wiphy = dev->wl->hw->wiphy;
@@ -468,7 +517,8 @@ int b43_upload_microcode(struct b43_wldev *dev)
 
 	/* Upload Microcode. */
 	data = (__be32 *) (dev->fw.ucode.data->data + hdr_len);
-	len = (dev->fw.ucode.data->size - hdr_len) / sizeof(__be32);
+	len = be32_to_cpu(((const struct b43_fw_header *)
+			   dev->fw.ucode.data->data)->size) / sizeof(__be32);
 	b43_shm_control_word(dev, B43_SHM_UCODE | B43_SHM_AUTOINC_W, 0x0000);
 	for (i = 0; i < len; i++) {
 		b43_write32(dev, B43_MMIO_SHM_DATA, be32_to_cpu(data[i]));
@@ -537,16 +587,7 @@ int b43_upload_microcode(struct b43_wldev *dev)
 			"no CTS around the calibration\n",
 			dev->fw.family->ucode, dev->fw.rev);
 	WARN_ON(dev->fw.opensource != (fwdate == 0xFFFF));
-	dev->fw.no_ampdu_tx = false;
-	if (dev->dev->core_rev >= 40) {
-		u16 cap = b43_shm_read16(dev, B43_SHM_SHARED,
-					 B43_SHM_SH_OPENCAP_AC);
-
-		if ((cap & B43_OPENCAP_MAGIC_MASK) == B43_OPENCAP_MAGIC)
-			dev->fw.no_ampdu_tx = cap & B43_OPENCAP_NO_AMPDU_TX;
-		if (dev->fw.no_ampdu_tx)
-			b43info(dev->wl, "Microcode sends no A-MPDU: TX aggregation off\n");
-	}
+	b43_read_ucode_meta(dev);
 
 	dev->qos_enabled = dev->wl->hw->queues > 1;
 	/* Default to firmware/hardware crypto acceleration. */

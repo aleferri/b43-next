@@ -604,7 +604,7 @@ int b43_ampdu_action(struct ieee80211_hw *hw, struct ieee80211_vif *vif,
 				ok = dev && dev->fw.layout.ampdu &&
 				     !b43_using_pio_transfers(dev);
 			/* A microcode without an A-MPDU TX path (the open-source
-			 * one, B43_OPENCAP_NO_AMPDU_TX) faults on every aggregate
+			 * one, B43_FW_CAP_NO_AMPDU_TX) faults on every aggregate
 			 * and passes no data once a session is up.
 			 */
 			if (ok && !rx && dev->fw.no_ampdu_tx)
