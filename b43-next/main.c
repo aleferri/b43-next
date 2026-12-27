@@ -934,6 +934,8 @@ void b43_macfilter_set(struct b43_wldev *dev, u16 offset, const u8 *mac)
 		case B43_MACFILTER_BSSID:
 			index = B43_AMT_BSSID;
 			flags = B43_AMT_F_BSSID;
+			if (dev->fw.layout.amt_bssid_ta)
+				flags |= B43_AMT_F_TA;
 			break;
 		default:
 			B43_WARN_ON(1);
@@ -3789,6 +3791,75 @@ static int b43_txfifo_init_rev42(struct b43_wldev *dev)
 }
 
 /*
+ * Without this setup no received frame reaches the host. The values and their
+ * order are those of the macOS driver. Which of the writes the chip needs is
+ * not known, so all are here. The registers written by number have no known
+ * name on this core.
+ * [capture-ref: bcm43602-rev1/macbook-pro-2015/traces/vfio-sta-2g6-20/
+ *   vfio-sta-redacted-ops.txt.gz; 313495-315226]
+ */
+#define B43_BUFMEM_BLOCKS_REV49		104
+#define B43_BUFMEM_CHAIN_RETRIES_REV49	11
+
+static int b43_bufmem_init_rev49(struct b43_wldev *dev)
+{
+	static const struct {
+		u16 reg_b00;
+		u16 rqpri, txptr, def, aux, sel;
+	} fifos[] = {
+		{ 0x0000, 0x0068, 0x0068, 0x0068, 0x6468, 0x17 },
+		{ 0x0000, 0x04f8, 0x0020, 0x0001, 0x0202, 0x10 },
+		{ 0x0000, 0x04f8, 0x0020, 0x0001, 0x0202, 0x11 },
+		{ 0x0000, 0x04f8, 0x0020, 0x0001, 0x0202, 0x12 },
+		{ 0x0000, 0x04f8, 0x0020, 0x0001, 0x0202, 0x13 },
+		{ 0x0000, 0x04f8, 0x000a, 0x0001, 0x0202, 0x14 },
+		{ 0x0000, 0x04f8, 0x0002, 0x0001, 0x0202, 0x15 },
+		{ 0x005c, 0x005f, 0x005f, 0x0001, 0x0202, 0x16 },
+		{ 0x000a, 0x000d, 0x000d, 0x0001, 0x0202, 0x18 },
+	};
+	const unsigned int n = B43_BUFMEM_BLOCKS_REV49;
+	unsigned int i;
+	u16 v;
+
+	b43_write16(dev, 0x42c, 0x0000);
+	b43_write16(dev, 0x42e, 0x5fff);
+	b43_write16(dev, 0x43a, 0x6000);
+	b43_write16(dev, 0x43c, 0xbfff);
+	b43_write16(dev, 0x406, 0x0101);
+	b43_write16(dev, 0x406, 0x0001);
+
+	b43_write16(dev, B43_MMIO_XMTFIFOFLUSH, 0x0560);
+	b43_write16(dev, B43_MMIO_XMTFIFOCMD, 0x0005);
+	if (read_poll_timeout_atomic(b43_read16, v, !(v & 0x0001), 10, 1000,
+				     false, dev, B43_MMIO_XMTFIFOCMD))
+		return -ETIMEDOUT;
+
+	for (i = 0; i < ARRAY_SIZE(fifos); i++) {
+		if (fifos[i].reg_b00)
+			b43_write16(dev, 0xb00, fifos[i].reg_b00);
+		b43_txfifo_alloc(dev, fifos[i].rqpri, fifos[i].txptr,
+				 fifos[i].def, fifos[i].aux, fifos[i].sel);
+	}
+
+	/* The command field never clears here either, see core rev 42 above */
+	for (i = 0; i < n; i++) {
+		b43_write16(dev, B43_MMIO_AGGFIFODATA2, i);
+		b43_write16(dev, B43_MMIO_AGGFIFODATA3, min(i + 2, n - 1));
+		b43_write16(dev, B43_MMIO_AGGFIFODATA1, min(3u, n - i));
+		b43_write16(dev, B43_MMIO_AGGFIFODATA0,
+			    B43_TXFIFO_CHAIN_GO | (i << 4) | B43_TXFIFO_CHAIN_CMD);
+		if (read_poll_timeout_atomic(b43_read16, v,
+					     !(v & B43_TXFIFO_CHAIN_CMD), 10,
+					     10 * B43_BUFMEM_CHAIN_RETRIES_REV49,
+					     false, dev,
+					     B43_MMIO_AGGFIFODATA0) &&
+		    (v & B43_TXFIFO_CHAIN_GO))
+			return -ETIMEDOUT;
+	}
+	return 0;
+}
+
+/*
  * The aggregation queue manager, which builds the A-MPDUs the microcode
  * sends. The stock drivers write it right after the TX FIFOs, 6.30.223
  * under 832 (router-data/archer-t5e/mmiotrace.zip) and 7.14.43 under 928
@@ -4086,6 +4157,11 @@ static int b43_chip_init(struct b43_wldev *dev)
 			goto err_gpio_clean;
 		b43_aqm_init_rev42(dev);
 		b43_mac_switch_freq(dev, 0);
+	} else if (dev->dev->core_rev == 49) {
+		b43dbg(dev->wl, "init: buffer memory\n");
+		err = b43_bufmem_init_rev49(dev);
+		if (err)
+			goto err_gpio_clean;
 	}
 
 	/*
