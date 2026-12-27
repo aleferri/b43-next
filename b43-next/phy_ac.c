@@ -5374,10 +5374,12 @@ static bool b43_phy_ac_cal_like_chain0(struct b43_wldev *dev, unsigned int c)
 
 /*
  * The GAINCTRLBBMULT entry of a chain's TX cal: 0x14 for chain 0's
- * settings, 0x1e otherwise.
+ * settings, 0x1e otherwise, and 0x1e on every chain of PHY rev 0.
  */
 static u16 b43_phy_ac_gaincurve_off(struct b43_wldev *dev, unsigned int c)
 {
+	if (dev->phy.rev == 0)
+		return 0x001e;
 	return b43_phy_ac_cal_like_chain0(dev, c) ? 0x0014 : 0x001e;
 }
 
@@ -10144,10 +10146,13 @@ static u16 b43_phy_ac_rxiqcal(struct b43_wldev *dev)
  * callers: the channel bring-up, when the channel is available on entry,
  * and b43_phy_ac_bss_up(), where the capture puts them on a radar channel.
  * The LOFT LUTs are filled from the first TX calibration's LO result and
- * put back to their base after the second.
+ * put back to their base after the second; PHY rev 0 keeps the zeros of
+ * the init.
  */
 static bool b43_phy_ac_calibrate(struct b43_wldev *dev)
 {
+	bool loft_lut = dev->phy.rev != 0;
+
 	B43_AC_FN();
 
 	b43_cal_begin(dev, B43_CAL_TXIQLO);
@@ -10157,10 +10162,12 @@ static bool b43_phy_ac_calibrate(struct b43_wldev *dev)
 	if (!b43_phy_ac_cal_idle_tssi_suspended(dev))
 		return false;
 	b43_phy_ac_txiqlo_cal(dev);
-	b43_phy_ac_loft_lut_fill(dev);
+	if (loft_lut)
+		b43_phy_ac_loft_lut_fill(dev);
 	b43_phy_ac_txcal_restore(dev);
 	b43_phy_ac_txiq_cal(dev);
-	b43_phy_ac_loft_lut_reset(dev);
+	if (loft_lut)
+		b43_phy_ac_loft_lut_reset(dev);
 	b43_phy_ac_txcal_restore(dev);
 	b43_phy_ac_cal_restore(dev, b43_phy_ac_rxiqcal(dev));
 	b43_phy_ac_temp_cal_mark(dev->phy.ac);
