@@ -3,8 +3,8 @@
  * Broadcom 802.11ax wireless driver
  * Debug reads and writes of the BF gap (the spec's mac/bf-gap.md)
  *
- * With ax_txbf=1 the first HE sounding wedges the MAC after a power loss,
- * and not after a stock session and a warm reboot. bf-gap.md lists what
+ * The first HE sounding wedged the MAC after a power loss, and not after a
+ * stock session and a warm reboot (ax_txbf in rc.c). bf-gap.md lists what
  * stock writes that b67 never writes, and in its section 5 the reads that
  * compare the two states. ax_dbg_gapdump takes them, D1 to D6, each at its
  * point; ax_dbg_gapw writes stock's values of a group at the up. "The probe"
@@ -31,11 +31,11 @@
  *   latest are kept.
  * - D6 again at the load's first TX stall: pure D11 reads, the MAC running.
  *   Not D3: the PHY is read only with the MAC suspended (phy/access.md 10).
- * - D7, in each calibration's AFE step (phy_ax.c's A11, at an up and at a
- *   switch to another bandwidth): the results that it reads and that
- *   nothing uses (calibration.md 5.5), each as read, with its run and, in
- *   run 3, its attempt. No read of its own. The load's first calibration is
- *   kept, and the latest after it.
+ * - D7, in each AFE step (phy_ax.c's A11, at an up and at a switch that is
+ *   not a scan's, and the two of each calibration, which count as a
+ *   switch's): the results that it reads (calibration.md 5.5), each as read,
+ *   with its run and, in run 3, its attempt. No read of its own. The load's
+ *   first step is kept, and the latest after it.
  * - D4 again at each down (the latest kept), in b67_core_down() once both
  *   PSMs are stopped or seen suspended, right before the analog off (D11
  *   0x3e6 = 0x00f4): the last point of the load with the PHY powered and
@@ -320,11 +320,11 @@ struct b67_bfgap_d4 {
 
 /*
  * D7 of one calibration, in the order read: run 1 P 0x0759, 0x075a, 0x0959,
- * 0x095a; run 2 0x1760-0x1762, 0x1960-0x1962; run 3 at 5 GHz as run 1, at
- * 2.4 GHz 0x0759 and 0x0959 of each of its 7 attempts
+ * 0x095a; run 2 0x1760-0x1762, 0x1960-0x1962; of each attempt of run 3, 7 at
+ * most, 0x0759 and 0x0959, each with the register after it if it is 0xffff
  */
-#define B67_BFGAP_AFE_READS		24U
-#define B67_BFGAP_AFE_LINE		200	/* Its line, b67_bfgap_afe_line() */
+#define B67_BFGAP_AFE_READS		32U
+#define B67_BFGAP_AFE_LINE		240	/* Its line, b67_bfgap_afe_line() */
 
 struct b67_bfgap_afe {
 	unsigned int up;		/* 0: not taken */
