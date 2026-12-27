@@ -50,7 +50,7 @@ last=$(awk -v i="$first" '{ n = substr($2, 2) + 0 }
 	n > i && / MAC\.MCTRL val=0x[0-9a-f]*[13579bdf] *$/ { print n - 1; exit }' "$ops")
 
 echo "== attach, ops $first:$last, channel ${LCN_CHANNEL:-1}, 20 MHz"
-./lcn40-trace full "$ops" "$first" "$last" -o "$T/attach.trace"
+./lcn40-trace full "$ops" "$first" "$last" -o "$T/attach.trace" || exit 1
 python3 ../unit/cmp_skip.py "$ops" "$T/attach.trace" "$first:$last" \
 	--board hp-2230 --bus --rmw $B | grep -A2 '^raw '
 grep -E ' (PHY|RAD)\.' "$ops" > "$T/attach.phy.ops"
@@ -83,13 +83,13 @@ printf '\n%-8s %-14s %s\n' channel ops PHY+radio
 sort -k3 -n "$T/switches" | while read sfirst slast ch; do
 	LCN_PRIME=full:$first:$last LCN_CHANNEL=$ch \
 		./lcn40-trace switch "$ops" "$sfirst" "$slast" \
-		-o "$T/sw$ch.trace" 2>/dev/null
+		-o "$T/sw$ch.trace" 2>/dev/null || exit 1
 	grep -E ' (PHY|RAD)\.' "$T/sw$ch.trace" > "$T/sw$ch.phy.trace"
 	printf '%-8s %-14s %s\n' "$ch" "$sfirst:$slast" "$(python3 ../unit/cmp_skip.py \
 		"$T/attach.phy.ops" "$T/sw$ch.phy.trace" "$sfirst:$slast" \
 		--board hp-2230 --bus --rmw $B | sed -n 's/^raw *: //p' |
 		cut -d' ' -f1-3)"
-done
+done || exit 1
 
 # The PHY's part of wl's 1 s watchdog, every turn of the capture: from its
 # read of the microcode's count (with the MAC suspended) to the last sense
