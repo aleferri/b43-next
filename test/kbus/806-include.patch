@@ -1,0 +1,404 @@
+# The include/linux hunks of OpenWrt's target/linux/generic/pending-6.18/806-*.patch at
+# openwrt/openwrt bded41619be254422f4a10848949c67243f38f60 (openwrt/openwrt#26717): the SROM fields of the
+# kernel's bcma / ssb that kmod-b43-next builds against. Regenerate when that series changes.
+# from 806-02-bcma-pmu-init-PLL-and-resources-on-BCM4352-BCM4360.patch
+--- a/include/linux/bcma/bcma_driver_chipcommon.h
++++ b/include/linux/bcma/bcma_driver_chipcommon.h
+@@ -107,6 +107,7 @@
+ #define  BCMA_CC_CHIPST_4706_PCIE1_DISABLE	BIT(5) /* PCIE1 enable strap pin */
+ #define  BCMA_CC_CHIPST_5357_NAND_BOOT		BIT(4) /* NAND boot, valid for CC rev 38 and/or BCM5357 */
+ #define  BCMA_CC_CHIPST_4360_XTAL_40MZ		0x00000001
++#define  BCMA_CC_CHIPST_4360_RSRC_INIT_MODE0	0x00000020
+ #define BCMA_CC_JCMD			0x0030		/* Rev >= 10 only */
+ #define  BCMA_CC_JCMD_START		0x80000000
+ #define  BCMA_CC_JCMD_BUSY		0x80000000
+@@ -500,6 +501,16 @@
+ #define BCMA_CC_PMU_PLL_CTL3		3
+ #define BCMA_CC_PMU_PLL_CTL4		4
+ #define BCMA_CC_PMU_PLL_CTL5		5
++#define BCMA_CC_PMU_PLL_CTL6		6
++#define BCMA_CC_PMU_PLL_CTL7		7
++#define BCMA_CC_PMU_PLL_CTL14		14
++#define BCMA_CC_PMU_PLL_CTL15		15
++
++/* BCM4360 PLL control 2 */
++#define BCMA_CC_PMU4360_P1DIV_SHIFT		0
++#define BCMA_CC_PMU4360_NDIV_MODE_SHIFT		4
++#define  BCMA_CC_PMU4360_NDIV_MODE_FRAC		3
++#define BCMA_CC_PMU4360_NDIV_INT_SHIFT		7
+ 
+ #define BCMA_CC_PMU1_PLL0_PC0_P1DIV_MASK	0x00f00000
+ #define BCMA_CC_PMU1_PLL0_PC0_P1DIV_SHIFT	20
+@@ -527,6 +538,9 @@
+ #define BCMA_CHIPCTL_4331_BT_SHD0_ON_GPIO4	BIT(16)	/* enable bt_shd0 at gpio4 */
+ #define BCMA_CHIPCTL_4331_BT_SHD1_ON_GPIO5	BIT(17)	/* enable bt_shd1 at gpio5 */
+ 
++/* BCM4360 ChipControl 1 */
++#define BCMA_CHIPCTL1_4360_REFCLK_EN		BIT(11)
++
+ /* 43224 chip-specific ChipControl register bits */
+ #define BCMA_CCTRL_43224_GPIO_TOGGLE		0x8000		/* gpio[3:0] pins as btcoex or s/w gpio */
+ #define BCMA_CCTRL_43224A0_12MA_LED_DRIVE	0x00F000F0	/* 12 mA drive strength */
+# from 806-04-bcma-chipcommon-enable-asynchronous-GPIO-interrupts.patch
+--- a/include/linux/bcma/bcma_driver_chipcommon.h
++++ b/include/linux/bcma/bcma_driver_chipcommon.h
+@@ -54,6 +54,7 @@
+ #define BCMA_CC_CORECTL			0x0008
+ #define  BCMA_CC_CORECTL_UARTCLK0	0x00000001	/* Drive UART with internal clock */
+ #define	 BCMA_CC_CORECTL_SE		0x00000002	/* sync clk out enable (corerev >= 3) */
++#define  BCMA_CC_CORECTL_ASYNCGPIO	0x00000004	/* GPIO IRQs without backplane clock */
+ #define  BCMA_CC_CORECTL_UARTCLKEN	0x00000008	/* UART clock enable (rev >= 21) */
+ #define BCMA_CC_BIST			0x000C
+ #define BCMA_CC_OTPS			0x0010		/* OTP status */
+# from 806-05-bcma-extract-SPROM-revision-11.patch
+--- a/include/linux/ssb/ssb.h
++++ b/include/linux/ssb/ssb.h
+@@ -23,6 +23,19 @@ struct ssb_sprom_core_pwr_info {
+ 	u8 itssi_2g, itssi_5g;
+ 	u8 maxpwr_2g, maxpwr_5gl, maxpwr_5g, maxpwr_5gh;
+ 	u16 pa_2g[4], pa_5gl[4], pa_5g[4], pa_5gh[4];
++
++	/* SROM rev 11 */
++	u8 maxp2ga;
++	u8 maxp5ga[4];
++	u16 pa2ga[3];
++	u16 pa5ga[12];
++};
++
++/* Rx gain settings of a band, indexed by chain. SROM rev 11. */
++struct ssb_sprom_rxgains {
++	u8 elnagain[3];
++	u8 triso[3];
++	u8 trelnabyp[3];
+ };
+ 
+ struct ssb_sprom {
+@@ -192,8 +205,66 @@ struct ssb_sprom {
+ 	u16 legofdm40duppo;
+ 	u8 sar2g;
+ 	u8 sar5g;
++
++	/* SROM rev 11 only. */
++	struct ssb_sprom_rxgains rxgains_2g;
++	struct ssb_sprom_rxgains rxgains_5gl;
++	struct ssb_sprom_rxgains rxgains_5gm;
++	struct ssb_sprom_rxgains rxgains_5gh;
++	u8 subband5gver;
++	/* Antenna gain, quarter dB: [0] agbg0 (2.4 GHz), [1] aga0 (5 GHz). */
++	s8 antenna_gain_qdb[2];
++	u16 dot11agofdmhrbw202gpo;
++	u16 ofdmlrbw202gpo;
++	u32 mcsbw805glpo;
++	u32 mcsbw805gmpo;
++	u32 mcsbw805ghpo;
++	/* TX beamforming RX path calibration, 5 GHz in l, m, h, u order. */
++	u16 rpcal2g;
++	u16 rpcal5gb[4];
++	u16 pdoffset40ma[3];
++	u16 pdoffset80ma[3];
++	u8 pdoffset2g40ma[3];	/* 4 bits, signed */
++	u8 pdoffset2g40mvalid;
++	/* Per-rate-group power offsets, nibbles; [i] is 5 GHz l/m/h. */
++	u16 mcslr5gpo[3];
++	u16 sb20in40hrpo;
++	u16 sb20in40lrpo;
++	u16 sb20in80and160hr5gpo[3];
++	u16 sb20in80and160lr5gpo[3];
++	u16 sb40and80hr5gpo[3];
++	u16 sb40and80lr5gpo[3];
++	u16 dot11agduphrpo;
++	u16 dot11agduplrpo;
++	/* FEM configuration; femctrl selects the FEM control scheme. */
++	u8 tssiposslope2g;
++	u8 epagain2g;
++	u8 pdgain2g;
++	u8 tworangetssi2g;
++	u8 papdcap2g;
++	u8 femctrl;
++	u8 tssiposslope5g;
++	u8 epagain5g;
++	u8 pdgain5g;
++	u8 tworangetssi5g;
++	u8 papdcap5g;
++	u8 gainctrlsph;
++	/* TSSI floor, 0x3ff when not programmed. */
++	u16 tssifloor2g;
++	u16 tssifloor5g[4];
+ };
+ 
++/*
++ * SROM rev 11 antenna gain byte, agbg0 or aga0, in quarter dB: whole dB in
++ * bits [5:0], signed, and quarter dB in bits [7:6].
++ */
++static inline s8 ssb_sprom_antgain_qdb(u8 raw)
++{
++	s8 gain = (s8)((raw & 0x3f) << 2) >> 2;
++
++	return 4 * gain + (raw >> 6);
++}
++
+ /* Information about the PCB the circuitry is soldered on. */
+ struct ssb_boardinfo {
+ 	u16 vendor;
+--- a/include/linux/ssb/ssb_regs.h
++++ b/include/linux/ssb/ssb_regs.h
+@@ -606,6 +606,109 @@
+ #define SSB_SPROM8_BW40PO		0x0196
+ #define SSB_SPROM8_BWDUPPO		0x0198
+ 
++/* SROM revision 11. Header fields use the SSB_SPROM8 masks and shifts. */
++#define SSB_SPROM11_BFL3		0x008C	/* boardflags3, 32 bits */
++#define SSB_SPROM11_IL0MAC		0x0090	/* 6 byte MAC address */
++#define SSB_SPROM11_CCODE		0x0096	/* 2 byte country code */
++#define SSB_SPROM11_GPIOA		0x009A	/* ledbh0 low byte, ledbh1 high */
++#define SSB_SPROM11_GPIOB		0x009C	/* ledbh2 low byte, ledbh3 high */
++#define SSB_SPROM11_ANTAVAIL		0x00A0
++#define SSB_SPROM11_AGBG10		0x00A2	/* agbg0 low byte, agbg1 high */
++#define SSB_SPROM11_AGBG2A0		0x00A4	/* agbg2 low byte, aga0 high */
++#define SSB_SPROM11_AGA21		0x00A6	/* aga1 low byte, aga2 high */
++#define SSB_SPROM11_TXRXC		0x00A8
++/* FEM configuration, CFG1 for 2.4 GHz and CFG2 for 5 GHz. */
++#define SSB_SPROM11_FEM_CFG1		0x00AA
++#define SSB_SPROM11_FEM_CFG2		0x00AC
++#define SSB_SPROM11_FEM_TSSIPOSSLOPE	0x0001
++#define SSB_SPROM11_FEM_EPAGAIN		0x000E
++#define SSB_SPROM11_FEM_EPAGAIN_SHIFT	1
++#define SSB_SPROM11_FEM_PDGAIN		0x01F0
++#define SSB_SPROM11_FEM_PDGAIN_SHIFT	4
++#define SSB_SPROM11_FEM_TWORANGETSSI	0x0200
++#define SSB_SPROM11_FEM_TWORANGETSSI_SHIFT	9
++#define SSB_SPROM11_FEM_PAPDCAP		0x0400
++#define SSB_SPROM11_FEM_PAPDCAP_SHIFT	10
++#define SSB_SPROM11_FEM_CTRL		0xF800	/* CFG1: femctrl */
++#define SSB_SPROM11_FEM_CTRL_SHIFT	11
++#define SSB_SPROM11_FEM_GAINCTRLSPH	0xF800	/* CFG2: gainctrlsph */
++#define SSB_SPROM11_FEM_GAINCTRLSPH_SHIFT	11
++/* Temperature words, with the SSB_SPROM8 layout. */
++#define SSB_SPROM11_THERMAL		0x00AE
++#define SSB_SPROM11_RAWTS		0x00B0
++#define SSB_SPROM11_OPT_CORRX		0x00B2
++#define SSB_SPROM11_TEMPDELTA		0x00B8
++/* TSSI floor: 2.4 GHz, then 5 GHz l, m, h, u. */
++#define SSB_SPROM11_TSSIFLOOR_2G	0x00BE
++#define SSB_SPROM11_TSSIFLOOR_5GL	0x00C0
++#define SSB_SPROM11_TSSIFLOOR_MASK	0x03FF
++#define SSB_SPROM11_PDOFFSET2G40M	0x00C8	/* 4 bits per chain */
++#define  SSB_SPROM11_PDOFFSET2G40M_MA0		0x000F
++#define  SSB_SPROM11_PDOFFSET2G40M_MA0_SHIFT	0
++#define  SSB_SPROM11_PDOFFSET2G40M_MA1		0x00F0
++#define  SSB_SPROM11_PDOFFSET2G40M_MA1_SHIFT	4
++#define  SSB_SPROM11_PDOFFSET2G40M_MA2		0x0F00
++#define  SSB_SPROM11_PDOFFSET2G40M_MA2_SHIFT	8
++#define  SSB_SPROM11_PDOFFSET2G40M_VALID	0x8000
++#define  SSB_SPROM11_PDOFFSET2G40M_VALID_SHIFT	15
++#define SSB_SPROM11_PDOFFSET40MA	0x00CA	/* 3 x u16, one per chain */
++#define SSB_SPROM11_PDOFFSET80MA	0x00D0	/* 3 x u16, one per chain */
++#define SSB_SPROM11_SUBBAND5GVER	0x00D6
++
++/* Per-chain power info blocks, 0x28 bytes apart; SSB_SPROM11_PWR_* are
++ * offsets within a block.
++ */
++#define SSB_SPROM11_PWR_INFO_CORE0	0x00D8
++#define SSB_SPROM11_PWR_INFO_CORE1	0x0100
++#define SSB_SPROM11_PWR_INFO_CORE2	0x0128
++
++#define SSB_SPROM11_PWR_MAXP2GA		0x0000	/* u8 in low byte */
++#define SSB_SPROM11_PWR_PA2GA		0x0002	/* 3 x u16 */
++#define SSB_SPROM11_PWR_RXGAINS0	0x0008	/* 5gm (lo) / 5gh (hi) */
++#define SSB_SPROM11_PWR_RXGAINS1	0x000A	/* 2g  (lo) / 5gl (hi) */
++#define SSB_SPROM11_PWR_MAXP5GA		0x000C	/* 2 x u16 -> 4 x u8 */
++#define SSB_SPROM11_PWR_PA5GA		0x0010	/* 12 x u16 */
++
++#define SSB_SPROM11_CCKBW202GPO		0x0150
++#define SSB_SPROM11_CCKBW20UL2GPO	0x0152
++#define SSB_SPROM11_MCSBW202GPO		0x0154
++#define SSB_SPROM11_MCSBW402GPO		0x0158
++#define SSB_SPROM11_DOT11AGOFDMHRBW202GPO 0x015C
++#define SSB_SPROM11_OFDMLRBW202GPO	0x015E
++#define SSB_SPROM11_MCSBW205GLPO	0x0160
++#define SSB_SPROM11_MCSBW405GLPO	0x0164
++#define SSB_SPROM11_MCSBW805GLPO	0x0168
++#define SSB_SPROM11_RPCAL_2G		0x016C
++#define SSB_SPROM11_RPCAL_5GL		0x016E
++#define SSB_SPROM11_MCSBW205GMPO	0x0170
++#define SSB_SPROM11_MCSBW405GMPO	0x0174
++#define SSB_SPROM11_MCSBW805GMPO	0x0178
++#define SSB_SPROM11_RPCAL_5GM		0x017C
++#define SSB_SPROM11_RPCAL_5GH		0x017E
++#define SSB_SPROM11_MCSBW205GHPO	0x0180
++#define SSB_SPROM11_MCSBW405GHPO	0x0184
++#define SSB_SPROM11_MCSBW805GHPO	0x0188
++#define SSB_SPROM11_RPCAL_5GU		0x018C
++#define SSB_SPROM11_MCSLR5GLPO		0x0190
++#define SSB_SPROM11_MCSLR5GMPO		0x0192
++#define SSB_SPROM11_MCSLR5GHPO		0x0194
++#define SSB_SPROM11_SB20IN40HRPO	0x0196
++#define SSB_SPROM11_SB20IN80AND160HR5GLPO 0x0198
++#define SSB_SPROM11_SB40AND80HR5GLPO	0x019A
++#define SSB_SPROM11_SB20IN80AND160HR5GMPO 0x019C
++#define SSB_SPROM11_SB40AND80HR5GMPO	0x019E
++#define SSB_SPROM11_SB20IN80AND160HR5GHPO 0x01A0
++#define SSB_SPROM11_SB40AND80HR5GHPO	0x01A2
++#define SSB_SPROM11_SB20IN40LRPO	0x01A4
++#define SSB_SPROM11_SB20IN80AND160LR5GLPO 0x01A6
++#define SSB_SPROM11_SB40AND80LR5GLPO	0x01A8
++#define SSB_SPROM11_SB20IN80AND160LR5GMPO 0x01AA
++#define SSB_SPROM11_SB40AND80LR5GMPO	0x01AC
++#define SSB_SPROM11_SB20IN80AND160LR5GHPO 0x01AE
++#define SSB_SPROM11_SB40AND80LR5GHPO	0x01B0
++#define SSB_SPROM11_DOT11AGDUPHRPO	0x01B2
++#define SSB_SPROM11_DOT11AGDUPLRPO	0x01B4
++
+ /* Values for boardflags_lo read from SPROM */
+ #define SSB_BFL_BTCOEXIST		0x0001	/* implements Bluetooth coexistance */
+ #define SSB_BFL_PACTRL			0x0002	/* GPIO 9 controlling the PA */
+# from 806-07-firmware-bcm47xx_sprom-read-ledbh4.ledbh15-from-NVRA.patch
+--- a/include/linux/bcm47xx_sprom.h
++++ b/include/linux/bcm47xx_sprom.h
+@@ -9,6 +9,7 @@
+ #include <linux/types.h>
+ #include <linux/vmalloc.h>
+ 
++struct bcma_bus;
+ struct ssb_sprom;
+ 
+ #ifdef CONFIG_BCM47XX_SPROM
+@@ -28,4 +29,18 @@ static inline int bcm47xx_sprom_register
+ };
+ #endif
+ 
++/*
++ * Fill the NVRAM-only variables of a bcma bus whose SPROM was read from the
++ * device. Like the SPROM fallback, only with bcma built in.
++ */
++#if defined(CONFIG_BCM47XX_SPROM) && IS_BUILTIN(CONFIG_BCMA)
++int bcm47xx_sprom_fill_bcma_nvram(struct bcma_bus *bus, struct ssb_sprom *out);
++#else
++static inline int bcm47xx_sprom_fill_bcma_nvram(struct bcma_bus *bus,
++						struct ssb_sprom *out)
++{
++	return -EOPNOTSUPP;
++}
++#endif
++
+ #endif /* __BCM47XX_SPROM_H */
+--- a/include/linux/ssb/ssb.h
++++ b/include/linux/ssb/ssb.h
+@@ -76,6 +76,7 @@ struct ssb_sprom {
+ 	u8 gpio1;		/* GPIO pin 1 */
+ 	u8 gpio2;		/* GPIO pin 2 */
+ 	u8 gpio3;		/* GPIO pin 3 */
++	u8 gpio_ext[12];	/* GPIO pins 4-15, NVRAM ledbh4-15 only */
+ 	u8 maxpwr_bg;		/* 2.4GHz Amplifier Max Power (in dBm Q5.2) */
+ 	u8 maxpwr_al;		/* 5.2GHz Amplifier Max Power (in dBm Q5.2) */
+ 	u8 maxpwr_a;		/* 5.3GHz Amplifier Max Power (in dBm Q5.2) */
+# from 806-10-bcma-cckPwrOffset-and-swctrlmap_2g-of-SROM-rev-10.patch
+--- a/include/linux/ssb/ssb.h
++++ b/include/linux/ssb/ssb.h
+@@ -204,6 +204,8 @@ struct ssb_sprom {
+ 	u32 mcsbw405ghpo;
+ 	u16 mcs32po;
+ 	u16 legofdm40duppo;
++	u16 cckpwroffset;	/* rev 10 */
++	u32 swctrlmap_2g[5];	/* rev 10: the 2.4 GHz antenna switch map */
+ 	u8 sar2g;
+ 	u8 sar5g;
+ 
+--- a/include/linux/ssb/ssb_regs.h
++++ b/include/linux/ssb/ssb_regs.h
+@@ -606,6 +606,10 @@
+ #define SSB_SPROM8_BW40PO		0x0196
+ #define SSB_SPROM8_BWDUPPO		0x0198
+ 
++/* SROM revision 10: the rev 8 layout plus these */
++#define SSB_SPROM10_CCKPWROFFSET	0x01B4
++#define SSB_SPROM10_SWCTRLMAP_2G	0x01B8	/* four 32-bit words, then a 16-bit one */
++
+ /* SROM revision 11. Header fields use the SSB_SPROM8 masks and shifts. */
+ #define SSB_SPROM11_BFL3		0x008C	/* boardflags3, 32 bits */
+ #define SSB_SPROM11_IL0MAC		0x0090	/* 6 byte MAC address */
+# from 806-11-firmware-bcm47xx_sprom-read-AvVmid_c0.2-from-NVRAM.patch
+--- a/include/linux/ssb/ssb.h
++++ b/include/linux/ssb/ssb.h
+@@ -77,6 +77,9 @@ struct ssb_sprom {
+ 	u8 gpio2;		/* GPIO pin 2 */
+ 	u8 gpio3;		/* GPIO pin 3 */
+ 	u8 gpio_ext[12];	/* GPIO pins 4-15, NVRAM ledbh4-15 only */
++	u8 avvmid[3][5][2];	/* NVRAM AvVmid_c0..2: {Av, Vmid} for 2g, 5gl,
++				 * 5gml, 5gmu, 5gh */
++	u8 avvmid_valid;	/* bit per chain whose AvVmid_cN parsed */
+ 	u8 maxpwr_bg;		/* 2.4GHz Amplifier Max Power (in dBm Q5.2) */
+ 	u8 maxpwr_al;		/* 5.2GHz Amplifier Max Power (in dBm Q5.2) */
+ 	u8 maxpwr_a;		/* 5.3GHz Amplifier Max Power (in dBm Q5.2) */
+# from 806-12-bcma-bcm47xx_sprom-read-the-2.4-GHz-RX-gain-errors-a.patch
+--- a/include/linux/ssb/ssb.h
++++ b/include/linux/ssb/ssb.h
+@@ -142,7 +142,7 @@ struct ssb_sprom {
+ 	u16 mcs5ghpo[8];
+ 	u8 opo;
+ 
+-	u8 rxgainerr2ga[3];
++	s8 rxgainerr2ga[3];	/* -1: not programmed (bcma, NVRAM) */
+ 	u8 rxgainerr5gla[3];
+ 	u8 rxgainerr5gma[3];
+ 	u8 rxgainerr5gha[3];
+--- a/include/linux/ssb/ssb_regs.h
++++ b/include/linux/ssb/ssb_regs.h
+@@ -605,6 +605,13 @@
+ #define SSB_SPROM8_STBCPO		0x0194
+ #define SSB_SPROM8_BW40PO		0x0196
+ #define SSB_SPROM8_BWDUPPO		0x0198
++#define SSB_SPROM8_RXGAINERR_2G		0x019A
++#define  SSB_SPROM8_RXGAINERR_2GA0	0x003f
++#define  SSB_SPROM8_RXGAINERR_2GA0_SHIFT	0
++#define  SSB_SPROM8_RXGAINERR_2GA1	0x07c0
++#define  SSB_SPROM8_RXGAINERR_2GA1_SHIFT	6
++#define  SSB_SPROM8_RXGAINERR_2GA2	0xf800
++#define  SSB_SPROM8_RXGAINERR_2GA2_SHIFT	11
+ 
+ /* SROM revision 10: the rev 8 layout plus these */
+ #define SSB_SPROM10_CCKPWROFFSET	0x01B4
+# from 806-13-bcma-read-the-SROM-rev-11-antenna-gains-from-the-rig.patch
+--- a/include/linux/ssb/ssb_regs.h
++++ b/include/linux/ssb/ssb_regs.h
+@@ -624,9 +624,9 @@
+ #define SSB_SPROM11_GPIOA		0x009A	/* ledbh0 low byte, ledbh1 high */
+ #define SSB_SPROM11_GPIOB		0x009C	/* ledbh2 low byte, ledbh3 high */
+ #define SSB_SPROM11_ANTAVAIL		0x00A0
+-#define SSB_SPROM11_AGBG10		0x00A2	/* agbg0 low byte, agbg1 high */
+-#define SSB_SPROM11_AGBG2A0		0x00A4	/* agbg2 low byte, aga0 high */
+-#define SSB_SPROM11_AGA21		0x00A6	/* aga1 low byte, aga2 high */
++#define SSB_SPROM11_AGBG10		0x00A2	/* agbg0 high byte, agbg1 low */
++#define SSB_SPROM11_AGBG2A0		0x00A4	/* agbg2 high byte, aga0 low */
++#define SSB_SPROM11_AGA21		0x00A6	/* aga1 high byte, aga2 low */
+ #define SSB_SPROM11_TXRXC		0x00A8
+ /* FEM configuration, CFG1 for 2.4 GHz and CFG2 for 5 GHz. */
+ #define SSB_SPROM11_FEM_CFG1		0x00AA
+# from 806-14-bcma-ssb-read-elna2g-and-elna5g-signed-from-the-SROM.patch
+--- a/include/linux/ssb/ssb.h
++++ b/include/linux/ssb/ssb.h
+@@ -173,8 +173,8 @@ struct ssb_sprom {
+ 	u8 freqoffset_corr;
+ 	u8 iqcal_swp_dis;
+ 	u8 hw_iqcal_en;
+-	u8 elna2g;
+-	u8 elna5g;
++	s8 elna2g;
++	s8 elna5g;
+ 	u8 phycal_tempdelta;
+ 	u8 temps_period;
+ 	u8 temps_hysteresis;
+--- a/include/linux/ssb/ssb_regs.h
++++ b/include/linux/ssb/ssb_regs.h
+@@ -525,6 +525,11 @@
+ #define  SSB_SPROM8_HWIQ_IQSWP_IQCAL_SWP_SHIFT	4
+ #define  SSB_SPROM8_HWIQ_IQSWP_HW_IQCAL	0x0020
+ #define  SSB_SPROM8_HWIQ_IQSWP_HW_IQCAL_SHIFT	5
++#define SSB_SPROM8_EXTLNAGAIN		0x00BA
++#define  SSB_SPROM8_EXTLNAGAIN_2G	0x00ff
++#define  SSB_SPROM8_EXTLNAGAIN_2G_SHIFT	0
++#define  SSB_SPROM8_EXTLNAGAIN_5G	0xff00
++#define  SSB_SPROM8_EXTLNAGAIN_5G_SHIFT	8
+ #define SSB_SPROM8_TEMPDELTA		0x00BC
+ #define  SSB_SPROM8_TEMPDELTA_PHYCAL	0x00ff
+ #define  SSB_SPROM8_TEMPDELTA_PHYCAL_SHIFT	0
