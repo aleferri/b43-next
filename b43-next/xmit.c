@@ -2545,8 +2545,12 @@ void b43_handle_txstatus(struct b43_wldev *dev,
 
 	if (dev->phy.nphy_ht && ++dev->macstat_txstatus >= 1024)
 		b43_macstat_update(dev, true);
-	/* The microcode clears the PHY's register: only the status has it. */
-	if (status->phy_stat)
+	/*
+	 * The microcode clears the PHY's register: only the status has it. An
+	 * underflow sets it as well, and b43_dma_ampdu_complete() reports that.
+	 */
+	if (status->phy_stat &&
+	    !(status->for_ampdu && b43_txstatus_underflow(status)))
 		b43warn(dev->wl, "PHY TX error 0x%04x, suppressed: reason %u, "
 			"cookie 0x%04x, seq 0x%04x\n",
 			status->phy_stat, status->supp_reason, status->cookie,

@@ -8,6 +8,11 @@ are from `cold-2g6-20`.
 
 ## Changed, to confirm
 
+- The A-MPDUs' preload from the first TX FIFO underflow on
+  (`dma_ampdu_underflow()`), for the PHY TX errors of the HP BCM43228's 40 MHz
+  uploads. It does not end the RT-AC56U's BCM43217's: about 90 a load, reason
+  6, PHY error 0x0004 (Flatstik, #165). To find: their MPDUs and bytes against
+  the preload, in the function's debug line, there and on the HP.
 - A-MPDU members at least 4 us apart (`b43_ampdu_tx_density()`), from
   reverbd's A/B of wl and b43-next on the virtual 43217 only (#54). To
   confirm: a two-stream client's HT40 upload on the RT-AC56U, and wl's null
