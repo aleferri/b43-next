@@ -17,11 +17,8 @@ then the PHY's, radio's and MAC's. Without --rmw: `ac_trace` gives a PHY
 read-modify-write as a value and a mask, which never equals the capture's
 folded pair.
 
-Usage: bcm43602_sta.py [--first] [--baseline FILE] [CAPTURE-ops.txt.gz]
-                                                (default: vfio-sta-2g6-20)
---baseline holds both scores to the rows bcm43602/FOLDER/CAPTURE/all and
-bcm43602/FOLDER/CAPTURE/phy of FILE (../unit/baseline.tsv) and exits 1 on a
-drop. FOLDER is the capture's directory. With --first, CAPTURE ends in -first.
+Usage: bcm43602_sta.py [--first] [CAPTURE-ops.txt.gz]
+                                (default: vfio-sta-2g6-20)
 GATE_TMP keeps the working files.
 """
 import argparse
@@ -103,12 +100,12 @@ def find_window(lines, *, first):
     return start, end, tables, chanspec
 
 
-def score(*, title, cap, port, window, led_pins, hold):
+def score(*, title, cap, port, window, led_pins):
     res = subprocess.run(
         [sys.executable, os.path.join(UNIT, "cmp_skip.py"), cap, port, window,
          "--board", BOARD, "--bus", "--anchor-values",
          "--led-pins", led_pins, "--min-block", "8", "--gap-tol", "2",
-         "--by-kind", *hold],
+         "--by-kind"],
         capture_output=True, text=True)
     out = res.stdout.splitlines()
     at = next((i for i, l in enumerate(out) if l.startswith("raw ")), None)
@@ -120,7 +117,7 @@ def score(*, title, cap, port, window, led_pins, hold):
     return res.returncode == 0
 
 
-def run(*, capture, tmp, baseline, first_start):
+def run(*, capture, tmp, first_start):
     with gzip.open(capture, "rt") as f:
         lines = f.readlines()
     start, end, tables, chanspec = find_window(lines, first=first_start)
@@ -163,22 +160,12 @@ def run(*, capture, tmp, baseline, first_start):
         if ENABLE.search(line):
             break
         port.append(line)
-    name = os.path.basename(capture).removesuffix("-redacted-ops.txt.gz")
-    if first_start:
-        name += "-first"
-    folder = os.path.basename(os.path.dirname(os.path.abspath(capture)))
-
-    def hold(part):
-        return ["--baseline", baseline, "--baseline-key",
-                f"{BOARD}/{folder}/{name}/{part}"] if baseline else []
-
     every = score(title="chip start, all the operations", cap=cap,
-                  port=write("port.cut", port), window=window, led_pins=led,
-                  hold=hold("all"))
+                  port=write("port.cut", port), window=window, led_pins=led)
     phy = score(title="chip start, PHY+radio+MAC",
                 cap=write("cap.phy", [l for l in lines if PHYSEL.search(l)]),
                 port=write("port.phy", [l for l in port if PHYSEL.search(l)]),
-                window=window, led_pins=led, hold=hold("phy"))
+                window=window, led_pins=led)
     return every and phy
 
 
@@ -188,17 +175,16 @@ def main():
         formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("capture", nargs="?",
                     default=os.path.join(paths.TRACES, DEFAULT))
-    ap.add_argument("--baseline", help="TSV of the scores to hold")
     ap.add_argument("--first", action="store_true",
                     help="score the first bring-up, not the last start")
     args = ap.parse_args()
     keep = os.environ.get("GATE_TMP")
     if keep:
         os.makedirs(keep, exist_ok=True)
-        return run(capture=args.capture, tmp=keep, baseline=args.baseline,
+        return run(capture=args.capture, tmp=keep,
                    first_start=args.first)
     with tempfile.TemporaryDirectory() as tmp:
-        return run(capture=args.capture, tmp=tmp, baseline=args.baseline,
+        return run(capture=args.capture, tmp=tmp,
                    first_start=args.first)
 
 

@@ -215,12 +215,12 @@ scores `../unit`'s `ac_trace full bcm43602` against a macOS bus capture of the
 card. Only the PHY port runs, not b43's core. The capture holds repeated chip
 starts. The script takes the last full one, and reads the first-init setting
 and the channel from it. It prints the three before the score. With `--first`
-it takes the first bring-up of a `vfio-boot` capture instead, which has no row
-in `baseline.tsv` yet. Both of its lines count all the port's ops, so the table
-load of a first bring-up is in them. It needs
+it takes the first bring-up of a `vfio-boot` capture instead. Both of its lines
+count all the port's ops, so the table load of a first bring-up is in them. It
+needs
 `$TRACES/bcm43602-rev1/macbook-pro-2015`.
 
-On 2026-12-26, `--min-block 8 --gap-tol 2`: `raw` 8202/19608 = 41.83%,
+On 2026-12-27, `--min-block 8 --gap-tol 2`: `raw` 8186/19624 = 41.71%,
 PHY+radio+MAC 8197/8573 = 95.61%. "199 queues exhausted" counts the reads that
 the port makes of a register after the capture's values for it have run out.
 They get the last value written, or that of a read plan.
@@ -233,8 +233,8 @@ capture's.
 In the capture only the driver changes 0x019e, apart from a chip reset, which
 clears it.
 
-`cmp_skip.py --by-kind` splits the `raw` line. The split is information only,
-and `baseline.tsv` does not hold it. The same run, PHY+radio+MAC:
+`cmp_skip.py --by-kind` splits the `raw` line. The same run,
+PHY+radio+MAC:
 
 | kind | score | wrong |
 |---|---|---|

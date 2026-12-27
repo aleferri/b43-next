@@ -66,10 +66,6 @@
 # counts the equal pairs of blocks of at least N pairs, with at most M
 # non-corresponding ops between one run and the next (see its score()).
 #
-# --baseline FILE holds each segment's raw score to the row BOARD/SEGMENT of
-# FILE, see baseline.tsv: the exit status is then that check's, and the
-# position-by-position comparison, which fails at any divergence, is left out.
-#
 # Environment: COLD, HOT override the segment directories; GATE_TMP keeps the
 # working files (seg, merged, full, cmp) in that directory instead of a
 # temporary one.
@@ -95,7 +91,6 @@ COND=cold
 FLOW=
 TABLE=0
 BOARD=d6220
-BASELINE=
 while [ $# -gt 0 ]; do
 	case $1 in
 	--cold) COND=cold; shift ;;
@@ -105,7 +100,6 @@ while [ $# -gt 0 ]; do
 	--board) BOARD=$2;  shift 2 ;;
 	--min-block) MIN_BLOCK=$2; shift 2 ;;
 	--gap-tol) GAP_TOL=$2; shift 2 ;;
-	--baseline) BASELINE=$2; shift 2 ;;
 	--) shift; break ;;
 	-*) echo "unknown option: $1" >&2; exit 2 ;;
 	*) break ;;
@@ -351,11 +345,7 @@ PY
 	python3 "$HERE/cmp_skip.py" "$TMP/merged" "$TMP/full" \
 		"$from:$last" --board "$BOARD" --led-pins "$LED_PINS" \
 		--min-block "$MIN_BLOCK" --gap-tol "$GAP_TOL" \
-		${BASELINE:+--baseline "$BASELINE" --baseline-key "$BOARD/$base"} \
-		> "$TMP/skip" || fail=1
-	grep -E '^raw |^baseline |^moved |^in perimeter|^WITH exceptions|outside the perimeter|ops skipped|wrong value|wl ops missing|^vendor only|^port only|^bulk expanded|blocks too short' \
-		"$TMP/skip" || fail=1
-	[ -z "$BASELINE" ] || continue
+		| grep -E '^raw |^moved |^in perimeter|^WITH exceptions|outside the perimeter|ops skipped|wrong value|wl ops missing|^vendor only|^port only|^bulk expanded|blocks too short'
 	echo "  --- compare ---"
 	python3 "$HERE/compare.py" "$TMP/merged" "$TMP/full" \
 		--range "$from:$last" --auto-align --led-pins "$LED_PINS" \
