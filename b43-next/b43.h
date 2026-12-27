@@ -362,6 +362,10 @@ enum {
 #define B43_SHM_SH_BEACPHYCTL_AC	0x00CC	/* Beacon PHY TX control word, AC microcode */
 #define B43_SHM_SH_BEACPWROFF_AC	0x00CE	/* Beacon PHY control word 1, AC microcode */
 #define B43_SHM_SH_TXCORE_AC		0x05D4	/* TX core mask per rate class, 5 words, AC microcode */
+#define B43_SHM_SH_OPENCAP_AC		0x05CC	/* Capabilities of the open-source AC microcode */
+#define  B43_OPENCAP_MAGIC_MASK		0xFF00
+#define  B43_OPENCAP_MAGIC		0x4F00	/* 'O': the low byte holds B43_OPENCAP_* */
+#define  B43_OPENCAP_NO_AMPDU_TX	0x0001	/* sends no A-MPDU: no TX block ack sessions */
 #define B43_SHM_SH_TXCORE_HT		0x06E8	/* TX cores and spatial expansion per rate class, 5 words, HT microcode */
 #define B43_SHM_SH_EXTNPHYCTL		0x00B0	/* Extended bytes for beacon PHY control (N) */
 #define B43_SHM_SH_BCN_LI		0x00B6	/* beacon listen interval */
@@ -1008,6 +1012,8 @@ struct b43_firmware {
 	/* Set to true, if we are using an opensource firmware.
 	 * Use this to check for proprietary vs opensource. */
 	bool opensource;
+	/* The microcode sends no A-MPDU (B43_OPENCAP_NO_AMPDU_TX). */
+	bool no_ampdu_tx;
 	/* Set to true, if the core needs a PCM firmware, but
 	 * we failed to load one. This is always false for
 	 * core rev > 10, as these don't need PCM firmware. */

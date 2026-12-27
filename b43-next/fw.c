@@ -537,6 +537,16 @@ int b43_upload_microcode(struct b43_wldev *dev)
 			"no CTS around the calibration\n",
 			dev->fw.family->ucode, dev->fw.rev);
 	WARN_ON(dev->fw.opensource != (fwdate == 0xFFFF));
+	dev->fw.no_ampdu_tx = false;
+	if (dev->dev->core_rev >= 40) {
+		u16 cap = b43_shm_read16(dev, B43_SHM_SHARED,
+					 B43_SHM_SH_OPENCAP_AC);
+
+		if ((cap & B43_OPENCAP_MAGIC_MASK) == B43_OPENCAP_MAGIC)
+			dev->fw.no_ampdu_tx = cap & B43_OPENCAP_NO_AMPDU_TX;
+		if (dev->fw.no_ampdu_tx)
+			b43info(dev->wl, "Microcode sends no A-MPDU: TX aggregation off\n");
+	}
 
 	dev->qos_enabled = dev->wl->hw->queues > 1;
 	/* Default to firmware/hardware crypto acceleration. */
