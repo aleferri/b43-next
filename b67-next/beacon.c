@@ -5359,7 +5359,14 @@ void b67_ap_dump(struct b67_wl *wl, struct seq_file *s)
 		b67_dump_shm(wl, s, "key word",
 			     B67_SHM_SH_KEYW_STA(slot), 1);
 	}
-	b67_dump_tpl(wl, s, B67_TPL(first->idx),
-		     B67_TPL_HDR + first->beacon.len);
+	/*
+	 * Not while the MAC runs: on a BCM6764 one read of the template RAM in
+	 * some 10^5 then never ends, and the CPU stays in it
+	 */
+	if (wl->tuned && !wl->visit && !b67_mac_suspend(wl)) {
+		b67_dump_tpl(wl, s, B67_TPL(first->idx),
+			     B67_TPL_HDR + first->beacon.len);
+		b67_mac_resume(wl);
+	}
 	mutex_unlock(&wl->mutex);
 }
