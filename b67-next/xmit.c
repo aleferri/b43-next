@@ -136,9 +136,6 @@ module_param_named(ax_tx_log, modparam_ax_tx_log, uint, 0644);
 MODULE_PARM_DESC(ax_tx_log,
 		 "TX frames and TX status to log in an up (test)");
 
-/* dma64 TX channels of the queue selected */
-#define B67_MMIO_XMT			0x080
-#define B67_MMIO_AQM			0x0A0
 #define B67_MMIO_UNK_940		0x940
 /* 0x20-0x25, then 0x00-0x1f */
 #define B67_TX_QUEUES			38

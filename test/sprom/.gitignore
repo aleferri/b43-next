@@ -9,4 +9,5 @@ decode_r10
 extract_r8_gen.c
 test_antgain
 test_r12
-extract_r12_gen.c
+r13.nvram
+r13.srom

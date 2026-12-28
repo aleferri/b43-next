@@ -9,7 +9,8 @@
 
 #include "extract_r11_gen.c"
 
-void run_extract_r11(struct bcmn_bus *bus, const u16 *sprom)
+void run_extract_r11(struct bcmn_bus *bus, const u16 *sprom, u8 revision)
 {
+	bus->sprom.revision = revision;
 	bcmn_sprom_extract_r11(bus, sprom);
 }

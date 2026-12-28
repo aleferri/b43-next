@@ -24,4 +24,22 @@ void b67_radio_rmw(struct b67_wl *wl, u16 reg, u16 clear, u16 set);
 void b67_radio_clear(struct b67_wl *wl, u16 reg, u16 clear);
 void b67_radio_set(struct b67_wl *wl, u16 reg, u16 set);
 
+/*
+ * A rewrite reads a register and writes back what it read. A list is of
+ * {register, value} pairs or of registers, each at offset @co; a run writes
+ * @n registers from @reg on.
+ */
+void b67_phy_rewrite(struct b67_wl *wl, u16 reg);
+void b67_radio_rewrite(struct b67_wl *wl, u16 reg);
+void b67_phy_write_list(struct b67_wl *wl, u16 co, const u16 (*list)[2],
+			unsigned int n);
+void b67_radio_write_list(struct b67_wl *wl, u16 co, const u16 (*list)[2],
+			  unsigned int n);
+void b67_phy_rewrite_list(struct b67_wl *wl, u16 co, const u16 *regs,
+			  unsigned int n);
+void b67_radio_rewrite_list(struct b67_wl *wl, u16 co, const u16 *regs,
+			    unsigned int n);
+void b67_radio_write_run(struct b67_wl *wl, u16 reg, const u16 *vals,
+			 unsigned int n);
+
 #endif /* B67_PHY_COMMON_H_ */

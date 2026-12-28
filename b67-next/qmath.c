@@ -87,3 +87,64 @@ s32 b67_div_near(s64 num, s64 den)
 {
 	return (s32)div64_s64(num + (num > 0 ? den >> 1 : -(den >> 1)), den);
 }
+
+/*
+ * One tone's IQ mismatch in the stock driver's form: the angle in degrees
+ * Q16 and the gain ratio 2^10 * sqrt(qq / ii), both from the three
+ * estimator accumulators and in its fixed point.
+ *
+ * sin(angle) = -iq / sqrt(ii * qq) in Q16, the root as the product of the
+ * two roots taken on the accumulators brought to 30 bits; cos from
+ * 1 - sin^2 in Q30; the angle is the inverse CORDIC of (sin, cos). The
+ * gain ratio is sqrt(2^20 + 2^20 * (qq - ii) / ii), the quotient taken on
+ * qq - ii brought to 30 bits over ii cut by the same even shift: that cut
+ * of the denominator is what the per-tone ratio carries into the rounding
+ * of the magnitude, a few hundredths at most, which decided the last
+ * handful of coefficients.
+ */
+void b67_iq_mismatch(s32 iq, u32 ii, u32 qq, s32 *angle_out, u32 *mag_out)
+{
+	unsigned int nb_iq = fls(iq < 0 ? -iq : iq), nb_max = fls(ii | qq);
+	unsigned int nb;
+	s64 num, den, prod;
+	s32 sin_q16, half, cos_q16, d;
+
+	if (nb_max < 31)
+		prod = (s64)b67_sqrt_near((u64)qq << (30 - nb_max)) *
+		       b67_sqrt_near((u64)ii << (30 - nb_max));
+	else
+		prod = (s64)b67_sqrt_near(qq >> (nb_max - 30)) *
+		       b67_sqrt_near(ii >> (nb_max - 30));
+	num = (s64)-iq << (30 - nb_iq);
+	if (nb_iq + 16 < nb_max)
+		den = prod << (nb_max - nb_iq - 16);
+	else
+		den = prod >> (nb_iq + 16 - nb_max);
+	sin_q16 = den ? b67_div_near(num, den) : 0;
+	half = sin_q16 >> 1;
+	cos_q16 = b67_sqrt_near((1 << 30) - (s64)half * half) << 1;
+	*angle_out = b67_cordic_vector(sin_q16, cos_q16);
+
+	d = (s32)(qq - ii);
+	nb = fls(d < 0 ? -d : d);
+	nb += nb & 1;
+	num = (s64)d << (30 - nb);
+	den = nb >= 11 ? ii >> (nb - 10) : (u64)ii << (10 - nb);
+	*mag_out = den ? b67_sqrt_near(b67_div_near(num, den) +
+					      (1 << 20))
+		       : 1 << 10;
+}
+
+/*
+ * The RX I/Q compensation of a mismatch in b67_iq_mismatch()'s form: a is
+ * the magnitude times the sine of the angle, b + 2^10 the magnitude times
+ * its cosine, each rounded to nearest.
+ */
+void b67_rx_iq_comp_mismatch(s32 angle, u32 mag, s16 *a_out, s16 *b_out)
+{
+	s32 cos_q16, sin_q16;
+
+	b67_cordic_rotate(angle, &cos_q16, &sin_q16);
+	*a_out = (s16)(((s64)mag * sin_q16 + (1 << 15)) >> 16);
+	*b_out = (s16)((((s64)mag * cos_q16 + (1 << 15)) >> 16) - (1 << 10));
+}

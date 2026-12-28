@@ -86,3 +86,62 @@ void b67_radio_set(struct b67_wl *wl, u16 reg, u16 set)
 {
 	b67_radio_write(wl, reg, b67_radio_read(wl, reg) | set);
 }
+
+/* A read of a register, and a write of what it read */
+void b67_phy_rewrite(struct b67_wl *wl, u16 reg)
+{
+	b67_phy_rmw(wl, reg, 0, 0);
+}
+
+void b67_radio_rewrite(struct b67_wl *wl, u16 reg)
+{
+	b67_radio_rmw(wl, reg, 0, 0);
+}
+
+/* The writes of @list in turn, each {register, value}, at offset @co */
+void b67_phy_write_list(struct b67_wl *wl, u16 co, const u16 (*list)[2],
+			unsigned int n)
+{
+	unsigned int i;
+
+	for (i = 0; i < n; i++)
+		b67_phy_write(wl, list[i][0] + co, list[i][1]);
+}
+
+void b67_radio_write_list(struct b67_wl *wl, u16 co, const u16 (*list)[2],
+			  unsigned int n)
+{
+	unsigned int i;
+
+	for (i = 0; i < n; i++)
+		b67_radio_write(wl, list[i][0] + co, list[i][1]);
+}
+
+/* The rewrites of @regs in turn, at offset @co */
+void b67_phy_rewrite_list(struct b67_wl *wl, u16 co, const u16 *regs,
+			  unsigned int n)
+{
+	unsigned int i;
+
+	for (i = 0; i < n; i++)
+		b67_phy_rewrite(wl, regs[i] + co);
+}
+
+void b67_radio_rewrite_list(struct b67_wl *wl, u16 co, const u16 *regs,
+			    unsigned int n)
+{
+	unsigned int i;
+
+	for (i = 0; i < n; i++)
+		b67_radio_rewrite(wl, regs[i] + co);
+}
+
+/* The writes of @vals to the @n registers from @reg on */
+void b67_radio_write_run(struct b67_wl *wl, u16 reg, const u16 *vals,
+			 unsigned int n)
+{
+	unsigned int i;
+
+	for (i = 0; i < n; i++)
+		b67_radio_write(wl, reg + i, vals[i]);
+}

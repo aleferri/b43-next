@@ -9,6 +9,16 @@
 #define B67_DMAIRQ_RDESC_UFLOW		(1 << 13)
 #define B67_DMAIRQ_RX_DONE		(1 << 16)
 
+/*
+ * The transmit engines of the queue that B67_MMIO_INDQSEL selects, each a
+ * TX channel's registers: XMT, which fetches the frames' buffers, and AQM;
+ * the receive engines of the FIFOs from B67_MMIO_DMA64_BASE0, 0x40 apart,
+ * each at its RX channel's registers
+ */
+#define B67_MMIO_XMT			0x080
+#define B67_MMIO_AQM			0x0A0
+#define B67_MMIO_RCV(fifo)		(B67_MMIO_DMA64_BASE0 + 0x40 * (fifo))
+
 /*** 64-bit DMA Engine. ***/
 
 /* 64-bit DMA controller registers. */
