@@ -1773,7 +1773,7 @@ static int b67_ap_start(struct b67_wl *wl,
 
 	mutex_lock(&wl->mutex);
 	err = -ENETDOWN;
-	if (!wl->tuned || !b67_phy_ax_cal_done(wl, wl->chanspec)) {
+	if (!wl->tuned || !wl->phy->cal_done(wl, wl->chanspec)) {
 		dev_err(&wl->core->dev, "no beacons on chanspec 0x%04x: not calibrated (ax_cal=4 at the up)\n",
 			wl->chanspec);
 		goto out;
@@ -1852,10 +1852,10 @@ static int b67_ap_start(struct b67_wl *wl,
 	 * 5.7 [M]); b67_mgd_alone() writes it back at the stop. So with the
 	 * station interface's AID.
 	 */
-	b67_phy_ax_sta_color(wl, -1);
+	wl->phy->sta_color(wl, -1);
 	b67_phy_ax_sta_aid(wl, 0);
 	if (b67_own_color(conf))
-		b67_phy_ax_bss_color(wl, conf->he_bss_color.color);
+		wl->phy->bss_color(wl, conf->he_bss_color.color);
 	ap->quiet = false;
 	WRITE_ONCE(ap->on, true);
 	b67_bss_beacon_dirty(bss);
@@ -3205,7 +3205,7 @@ static void b67_mgd_alone(struct b67_wl *wl)
 		if (vif->cfg.assoc)
 			b67_phy_ax_sta_aid(wl, vif->cfg.aid);
 		if (vif->cfg.assoc && b67_own_color(conf))
-			b67_phy_ax_sta_color(wl, conf->he_bss_color.color);
+			wl->phy->sta_color(wl, conf->he_bss_color.color);
 		b67_mac_resume(wl);
 	}
 	b67_filter_update(wl);
@@ -3849,7 +3849,7 @@ void b67_mgd_remove(struct b67_wl *wl, struct ieee80211_vif *vif)
 		b67_write_addr(wl, B67_SHM_SH_MACADDR, wl->addr);
 		b67_mgd_hostf1(wl, false);
 		if (suspended) {
-			b67_phy_ax_sta_color(wl, -1);
+			wl->phy->sta_color(wl, -1);
 			b67_mac_resume(wl);
 		}
 	}
@@ -3877,7 +3877,7 @@ static void b67_mgd_color(struct b67_wl *wl, struct ieee80211_vif *vif)
 		return;
 	if (!b67_mac_hold(wl))
 		return;
-	b67_phy_ax_sta_color(wl, color);
+	wl->phy->sta_color(wl, color);
 	b67_mac_resume(wl);
 }
 
@@ -5271,7 +5271,7 @@ int b67_color_switch(struct b67_wl *wl, bool on)
 	if (wl->tuned) {
 		err = b67_mac_suspend(wl);
 		if (!err) {
-			b67_phy_ax_bss_color_write(wl);
+			wl->phy->bss_color_write(wl);
 			b67_mac_resume(wl);
 		}
 	}
@@ -5485,11 +5485,11 @@ void b67_ap_dump(struct b67_wl *wl, struct seq_file *s)
 	seq_printf(s, "TX power inserted: %u frames; %u protected action frames not read\n",
 		   atomic_read(&wl->tpc_filled), atomic_read(&wl->tpc_unread));
 	seq_printf(s, "RTS threshold: %u\n", wl->rts_thresh);
-	b67_phy_ax_dump(wl, s);
+	wl->phy->dump(wl, s);
 	if (b67_home(wl) && !b67_mac_suspend(wl)) {
 		u16 loop[B67_PHY_AX_CORES];
 
-		b67_phy_ax_power_loop(wl, loop);
+		wl->phy->power_loop(wl, loop);
 		b67_mac_resume(wl);
 		seq_printf(s, "TX power loop now: 0x%04x 0x%04x, index %u %u, estimate %u %u (0.25 dBm)\n",
 			   loop[0], loop[1],
@@ -5505,7 +5505,7 @@ void b67_ap_dump(struct b67_wl *wl, struct seq_file *s)
 	if (b67_home(wl) && !b67_mac_suspend(wl)) {
 		u16 regs[3];
 
-		b67_phy_ax_cores_regs(wl, regs);
+		wl->phy->cores_regs(wl, regs);
 		b67_mac_resume(wl);
 		seq_printf(s, "TX cores now: RF sequencer 0x%04x, table gate 0x%04x\n",
 			   regs[0], regs[1]);

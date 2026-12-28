@@ -788,9 +788,9 @@ static void b67_tx_tpc(struct b67_wl *wl, struct sk_buff *skb)
 	else
 		return;
 	chanspec = READ_ONCE(wl->chanspec);
-	if (b67_phy_ax_power_dbm(chanspec, b67_power_now(wl), &now) ||
-	    b67_phy_ax_power_dbm(chanspec, b67_chanspec_power(wl, chanspec),
-				 &max))
+	if (wl->phy->power_dbm(wl, chanspec, b67_power_now(wl), &now) ||
+	    wl->phy->power_dbm(wl, chanspec, b67_chanspec_power(wl, chanspec),
+			       &max))
 		return;
 	body[at] = now;
 	if (at == B67_TPC_LM_REQ)
@@ -2749,7 +2749,7 @@ static void b67_power_wait(struct b67_wl *wl)
  */
 static int b67_power_level(struct b67_wl *wl)
 {
-	int ret = b67_phy_ax_power_cut(wl, wl->chanspec, wl->power);
+	int ret = wl->phy->power_cut(wl, wl->chanspec, wl->power);
 
 	wl->power_polls = ret > 0 ? B67_POWER_POLLS : 0;
 	wl->power_blind = 0;
@@ -2775,7 +2775,7 @@ static void b67_power_work(struct work_struct *work)
 		wl->power_polls = 0;
 		goto out;
 	}
-	moved = b67_phy_ax_power_moved(wl, loop);
+	moved = wl->phy->power_moved(wl, loop);
 	wl->power_blind = moved < 0 ? wl->power_blind + 1 : 0;
 	if (moved < 0 || (!moved && --wl->power_polls)) {
 		b67_mac_resume(wl);
@@ -2794,7 +2794,7 @@ static void b67_power_work(struct work_struct *work)
 			 loop[0], loop[1], ref[0], ref[1],
 			 wl->ax.power_ref_target, B67_POWER_POLLS, power);
 	wl->power_polls = 0;
-	err = b67_phy_ax_power_set(wl, wl->chanspec, power);
+	err = wl->phy->power_set(wl, wl->chanspec, power);
 	/* From the least target's level down */
 	if (!err)
 		err = b67_power_records(wl, false);
@@ -2854,7 +2854,7 @@ void b67_stas_color(struct b67_wl *wl, int color)
 	if (wl->ap.on)
 		b67_self_relink(wl);
 	if (color >= 0)
-		b67_phy_ax_bss_color_change(wl, color);
+		wl->phy->bss_color_change(wl, color);
 	b67_mac_resume(wl);
 
 	b67_for_each_sta(&wl->ap, s, slot) {
@@ -5425,7 +5425,7 @@ static int b67_op_get_txpower(struct ieee80211_hw *hw,
 	/* None set yet, as mac80211 tells it */
 	if (power == INT_MIN)
 		return -EINVAL;
-	return b67_phy_ax_power_dbm(wl->chanspec, power, dbm);
+	return wl->phy->power_dbm(wl, wl->chanspec, power, dbm);
 }
 
 static void b67_op_sw_scan_start(struct ieee80211_hw *hw,
@@ -6412,7 +6412,7 @@ static int b67_op_ampdu_action(struct ieee80211_hw *hw,
  * stays away. The registration holds the RTNL until the notifier has run,
  * and nl80211 takes it to read the channels.
  */
-static void b67_chan_ht40(struct ieee80211_channel *chan)
+static void b67_chan_ht40(struct b67_wl *wl, struct ieee80211_channel *chan)
 {
 	u8 num = FIELD_GET(B67_CHANSPEC_CHAN, chan->hw_value);
 	u16 cs = (chan->hw_value & B67_CHANSPEC_BAND) |
@@ -6421,9 +6421,9 @@ static void b67_chan_ht40(struct ieee80211_channel *chan)
 	u16 below = cs | FIELD_PREP(B67_CHANSPEC_SB, 1) |
 		    FIELD_PREP(B67_CHANSPEC_CHAN, num - 2);
 
-	if (!b67_phy_ax_find(above))
+	if (!wl->phy->known(above))
 		chan->flags |= IEEE80211_CHAN_NO_HT40PLUS;
-	if (num <= 2 || !b67_phy_ax_find(below))
+	if (num <= 2 || !wl->phy->known(below))
 		chan->flags |= IEEE80211_CHAN_NO_HT40MINUS;
 }
 
@@ -6434,7 +6434,7 @@ static void b67_reg_notifier(struct wiphy *wiphy,
 	unsigned int i;
 
 	for (i = 0; i < wl->sband.n_channels; i++)
-		b67_chan_ht40(&wl->channels[i]);
+		b67_chan_ht40(wl, &wl->channels[i]);
 }
 
 static struct ieee80211_channel *b67_add_channel(struct b67_wl *wl,
@@ -6906,6 +6906,7 @@ static void b67_band_init(struct b67_wl *wl)
 {
 	struct ieee80211_supported_band *sband = &wl->sband;
 	unsigned int i;
+	u32 flags;
 	u16 cs;
 
 	sband->channels = wl->channels;
@@ -6920,22 +6921,19 @@ static void b67_band_init(struct b67_wl *wl)
 				    B67_RATES_CCK;
 	}
 	b67_band_caps(wl);
-	for (i = 0; i < b67_phy_ax_n_chanspecs; i++) {
-		cs = b67_phy_ax_chanspecs[i].chanspec;
-		if (!b67_phy_ax_chanspecs[i].power_unknown &&
-		    !((cs ^ wl->chanspec) & B67_CHANSPEC_BAND))
-			b67_add_channel(wl, cs);
-	}
 	/*
 	 * cfg80211 wants each 20 MHz of a wider channel listed
 	 * (cfg80211_chandef_usable()). Those of a known wider chanspec that
 	 * have no data of their own are listed without 20 MHz.
 	 */
-	for (i = 0; i < b67_phy_ax_n_wide_chanspecs; i++) {
-		cs = b67_phy_ax_wide_chanspecs[i].chanspec;
-		if (b67_phy_ax_find(cs) &&
-		    !((cs ^ wl->chanspec) & B67_CHANSPEC_BAND))
+	for (i = 0; wl->phy->chandata(i, &cs, &flags); i++) {
+		if (flags & B67_CHANDATA_NO_POWER ||
+		    (cs ^ wl->chanspec) & B67_CHANSPEC_BAND)
+			continue;
+		if (flags & B67_CHANDATA_WIDE)
 			b67_band_add_inner(wl, cs);
+		else
+			b67_add_channel(wl, cs);
 	}
 	b67_band_sort(wl);
 }
@@ -7378,7 +7376,8 @@ static int b67_probe(struct bcmn_device *core)
 	wl->hw = hw;
 	wl->core = core;
 	wl->chip = chip;
-	b67_phy_ax_defaults(&wl->ax);
+	wl->phy = chip->phy;
+	wl->phy->defaults(wl);
 	b67_bfgap_alloc(wl);
 	spin_lock_init(&wl->irq_lock);
 	spin_lock_init(&wl->pull_lock);
@@ -7444,7 +7443,7 @@ static int b67_probe(struct bcmn_device *core)
 	err = b67_radar_alloc(wl);
 	if (err)
 		goto err_unprepare;
-	err = b67_phy_ax_watch_alloc(wl);
+	err = wl->phy->watch_alloc(wl);
 	if (err)
 		goto err_unprepare;
 
@@ -7467,7 +7466,7 @@ static int b67_probe(struct bcmn_device *core)
 	return 0;
 
 err_unprepare:
-	b67_phy_ax_watch_free(wl);
+	wl->phy->watch_free(wl);
 	b67_radar_free(wl);
 	b67_unprepare(wl);
 err_free:
@@ -7502,7 +7501,7 @@ static void b67_remove(struct bcmn_device *core)
 	free_netdev(wl->napi_dev);
 	timer_shutdown_sync(&wl->short_timer);
 	kthread_stop(wl->pull_task);
-	b67_phy_ax_watch_free(wl);
+	wl->phy->watch_free(wl);
 	b67_radar_free(wl);
 	b67_unprepare(wl);
 	ieee80211_free_hw(hw);
@@ -7668,6 +7667,7 @@ static const struct b67_chip b67_chips[] = {
 		 * at 20 and 160 MHz, and 128 stations of DL OFDMA.
 		 */
 		.max_dl_users	= 2,
+		.phy		= &b67_phy_ax_ops,
 	},
 };
 
@@ -8059,7 +8059,7 @@ static int b67_core_up(struct b67_wl *wl)
 	b67_write16(wl, B67_MMIO_WEPCTL, wepctl | B67_WEPCTL_PHY_ACCESS);
 	b67_phy_set(wl, B67_PHY_AX_UNK_1409, B67_PHY_AX_UNK_1409_SET);
 	b67_write16(wl, B67_MMIO_WEPCTL, wepctl);
-	b67_phy_ax_switch_analog(wl, true);
+	wl->phy->switch_analog(wl, true);
 	b67_phy_rmw(wl, B67_PHY_AX_UNK_0845, 0xffff, save1);
 	b67_phy_rmw(wl, B67_PHY_AX_UNK_0645, 0xffff, save0);
 
@@ -8759,7 +8759,7 @@ static void b67_pll_status(struct b67_wl *wl, const char *when)
 static int b67_calibrated(struct b67_wl *wl)
 {
 	if (wl->ax.cal_level < B67_PHY_AX_CAL_MAX ||
-	    b67_phy_ax_cal_done(wl, wl->chanspec))
+	    wl->phy->cal_done(wl, wl->chanspec))
 		return 0;
 	dev_err(&wl->core->dev, "no calibration of chanspec 0x%04x\n",
 		wl->chanspec);
@@ -8775,7 +8775,7 @@ static int b67_phy_init(struct b67_wl *wl)
 	dev_info(&wl->core->dev, "PHY init at chanspec 0x%04x (%s channel %u)\n",
 		 cs, b67_band_2g(wl) ? "2.4 GHz" : "5 GHz", cs & 0xff);
 	start = ktime_get();
-	err = b67_phy_ax_init_chanspec(wl, cs);
+	err = wl->phy->init_chanspec(wl, cs);
 	b67_pll_status(wl, "after the PHY init");
 	if (!err)
 		err = b67_calibrated(wl);
@@ -9384,7 +9384,7 @@ static int b67_core_down(struct b67_wl *wl, enum b67_down_how how)
 	/* The PHY still powered and clocked */
 	if (wl->bfgap)
 		b67_bfgap_down(wl, !fast && !susp);
-	b67_phy_ax_switch_analog(wl, false);
+	wl->phy->switch_analog(wl, false);
 	bcmn_core_pll_ctl(wl->core, B67_CLKCTLST_PLL_REQ, 0, false);
 	bcmn_core_disable(wl->core, 0);
 	return err;
@@ -9583,7 +9583,7 @@ static void b67_tuned(struct b67_wl *wl, bool tuned)
  */
 void b67_tx_open(struct b67_wl *wl)
 {
-	if (!b67_phy_ax_cal_done(wl, wl->chanspec) || b67_radar_hold(wl))
+	if (!wl->phy->cal_done(wl, wl->chanspec) || b67_radar_hold(wl))
 		return;
 	b67_tx_allow(wl->tx, wl->chanspec);
 	if (b67_tx_held(wl->tx))
@@ -9655,7 +9655,7 @@ static int __b67_up(struct b67_wl *wl)
 		ieee80211_queue_delayed_work(wl->hw, &wl->survey_work,
 					     B67_SURVEY_PERIOD);
 		b67_power_wait(wl);
-		b67_phy_ax_watch_start(wl);
+		wl->phy->watch_start(wl);
 		b67_radar_update(wl);
 		b67_tx_open(wl);
 		return 0;
@@ -9685,7 +9685,7 @@ void b67_down(struct b67_wl *wl, enum b67_down_how how)
 {
 	cancel_delayed_work_sync(&wl->survey_work);
 	cancel_delayed_work_sync(&wl->noise_work);
-	b67_phy_ax_watch_stop(wl);
+	wl->phy->watch_stop(wl);
 	mutex_lock(&wl->mutex);
 	b67_survey_end(wl, false);
 	b67_sr_down(wl);
@@ -9776,10 +9776,10 @@ int b67_set_power(struct b67_wl *wl, int power)
 		goto out;
 	/* Another one below it: the wait goes on, for this one */
 	if (wl->power_polls &&
-	    b67_phy_ax_power_staged(wl, wl->chanspec, power))
+	    wl->phy->power_staged(wl, wl->chanspec, power))
 		goto out;
 	wl->power_polls = 0;
-	if (!b67_phy_ax_power_changes(wl, wl->chanspec, power))
+	if (!wl->phy->power_changes(wl, wl->chanspec, power))
 		goto out;
 	err = b67_mac_suspend(wl);
 	if (err)
@@ -9822,7 +9822,7 @@ static bool b67_visit_ready(struct b67_wl *wl, u16 chanspec, int power)
 	u32 us;
 	int err;
 
-	err = b67_phy_ax_power_set(wl, chanspec, power);
+	err = wl->phy->power_set(wl, chanspec, power);
 	if (!err)
 		err = b67_txrec_load_rate_at(wl->txrec, chanspec, power);
 	us = ktime_us_delta(ktime_get(), start);
@@ -9847,9 +9847,9 @@ static int b67_switch(struct b67_wl *wl, u16 chanspec,
 	b67_radar_switch(wl);
 	if (wl->ht_dynamic)
 		bcmn_core_set_clockmode(wl->core, BCMN_CLKMODE_FAST);
-	err = b67_phy_ax_switch_chanspec(wl, chanspec, how);
+	err = wl->phy->switch_chanspec(wl, chanspec, how);
 	if (!err)
-		b67_phy_ax_watch_switch(wl, how == B67_PHY_AX_SWITCH_VISIT);
+		wl->phy->watch_switch(wl, how == B67_PHY_AX_SWITCH_VISIT);
 	if (wl->ht_dynamic)
 		bcmn_core_set_clockmode(wl->core, BCMN_CLKMODE_DYNAMIC);
 	return err;
@@ -9895,7 +9895,7 @@ int b67_visit(struct b67_wl *wl, u16 chanspec, int power)
 	bool ready = false, home;
 	int err;
 
-	if (!b67_phy_ax_find(chanspec))
+	if (!wl->phy->known(chanspec))
 		return -EINVAL;
 	/*
 	 * mac80211's Null of PM 1 may still wait for its work: before a
@@ -9944,7 +9944,7 @@ int b67_visit(struct b67_wl *wl, u16 chanspec, int power)
 	if (!err) {
 		/* The home's loop, for the way back */
 		if (home)
-			b67_phy_ax_power_home(wl, wl->chanspec);
+			wl->phy->power_home(wl, wl->chanspec);
 		err = b67_switch(wl, chanspec, B67_PHY_AX_SWITCH_VISIT);
 	}
 	if (err) {
@@ -10005,7 +10005,7 @@ int b67_set_chanspec(struct b67_wl *wl, u16 chanspec, int power)
 
 	if (chanspec == old && (!wl->up || b67_home(wl)))
 		return b67_set_power(wl, power);
-	if (!b67_phy_ax_find(chanspec))
+	if (!wl->phy->known(chanspec))
 		return -EINVAL;
 	/*
 	 * The frames of a visit leave on its channel, as the frames
@@ -10068,7 +10068,7 @@ int b67_set_chanspec(struct b67_wl *wl, u16 chanspec, int power)
 		err = b67_calibrated(wl);
 	if (!err) {
 		/* The way back starts the loop from the home's index */
-		b67_phy_ax_power_resume(wl, chanspec, visit && !move, power);
+		wl->phy->power_resume(wl, chanspec, visit && !move, power);
 		err = b67_power_level(wl);
 	}
 	if (!err && b67_tx_enabled()) {

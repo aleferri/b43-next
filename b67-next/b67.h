@@ -24,6 +24,7 @@
 
 #include "phy_common.h"
 #include "phy_ax.h"
+#include "phy_ops.h"
 #include "rc.h"
 #include "txrec.h"
 
@@ -623,6 +624,7 @@ struct b67_chip {
 	const char *smc;
 	u16 chanspec[2];	/* Default, and with it the band, per bus */
 	u8 max_dl_users;	/* Of DL OFDMA, up to B67_DL_USERS_MAX */
+	const struct b67_phy_ops *phy;
 };
 
 /*
@@ -1672,6 +1674,7 @@ struct b67_wl {
 	u8 rx_mic[B67_RX_KEYS];
 
 	const struct firmware *fw[B67_NR_FW];
+	const struct b67_phy_ops *phy;	/* The chip's */
 	struct b67_phy_ax ax;
 	int power;			/* Its limit in dBm, INT_MAX if none */
 	/* While a level below the least target waits for the loop's index */

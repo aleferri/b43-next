@@ -32,8 +32,10 @@
 #include "main.h"
 #include "ofdma.h"
 #include "phy_ax.h"
+#include "plcp.h"
 #include "radio_20704.h"
 #include "tables_phy_ax.h"
+#include "txrec.h"
 
 #define B67_PHY_AX_POLL_LIMIT	1000
 /* Tries for the end of the radio's filter calibration: ours, about 1 ms */
@@ -5599,8 +5601,9 @@ static u32 b67_phy_ax_power_cell(const struct b67_phy_ax_power *p, u32 cell,
  * and the PSM-X words have the bytes of both (11.1.5, phy/chains.md 6.1,
  * 8.3.12). HT (@ht) has HE's bytes but where rec_ht is above them.
  */
-int b67_phy_ax_power_mcs(u16 chanspec, unsigned int bw, unsigned int mcs,
-			 int limit, u8 cores, bool ht)
+static int b67_phy_ax_power_mcs(u16 chanspec, unsigned int bw,
+				unsigned int mcs, int limit, u8 cores,
+				bool ht)
 {
 	const struct b67_phy_ax_chanspec *cs = b67_phy_ax_find(chanspec);
 	const struct b67_phy_ax_onedata *one;
@@ -5631,7 +5634,8 @@ int b67_phy_ax_power_mcs(u16 chanspec, unsigned int bw, unsigned int mcs,
  * TX core that of its response words, as the captured records of 6 and 54 Mbps
  * have it: on channel 6 it is not the MCS's (phy/chains.md 8.3.12).
  */
-int b67_phy_ax_power_ofdm(u16 chanspec, unsigned int idx, int limit, u8 cores)
+static int b67_phy_ax_power_ofdm(u16 chanspec, unsigned int idx, int limit,
+				 u8 cores)
 {
 	/* 6 and 9 Mbps that of MCS 0, then 1 to 6 */
 	static const u8 mcs[8] = { 0, 0, 1, 2, 3, 4, 5, 6 };
@@ -5657,7 +5661,7 @@ int b67_phy_ax_power_ofdm(u16 chanspec, unsigned int idx, int limit, u8 cores)
  * the byte of CCK's response words (mac/tx.md 11.1.9 Q4). That the records
  * have it is inferred: they hold the bytes in force (Q9).
  */
-int b67_phy_ax_power_cck(u16 chanspec, int limit, u8 cores)
+static int b67_phy_ax_power_cck(u16 chanspec, int limit, u8 cores)
 {
 	const struct b67_phy_ax_chanspec *cs = b67_phy_ax_find(chanspec);
 	const struct b67_phy_ax_onedata *one;
@@ -6361,7 +6365,8 @@ void b67_phy_ax_cores_regs(struct b67_wl *wl, u16 *regs)
  * down: the least of the limit's and the chanspec's target, that of its
  * frames at the most (mac/tx.md 11.1.3)
  */
-int b67_phy_ax_power_dbm(u16 chanspec, int limit, int *dbm)
+int b67_phy_ax_power_dbm(const struct b67_wl *wl, u16 chanspec, int limit,
+			 int *dbm)
 {
 	struct b67_phy_ax_power p;
 
@@ -6840,8 +6845,10 @@ void b67_phy_ax_sta_aid(struct b67_wl *wl, u16 aid)
 }
 
 /* The defaults of the AX-PHY state at the probe */
-void b67_phy_ax_defaults(struct b67_phy_ax *ax)
+void b67_phy_ax_defaults(struct b67_wl *wl)
 {
+	struct b67_phy_ax *ax = &wl->ax;
+
 	ax->txchain = B67_PHY_AX_CORE_MASK;
 	ax->rxchain = B67_PHY_AX_CORE_MASK;
 	ax->color = B67_PHY_AX_BSS_COLOR_RESET;
@@ -6853,3 +6860,79 @@ void b67_phy_ax_switch_analog(struct b67_wl *wl, bool on)
 {
 	b67_write16(wl, B67_MMIO_PHY0, on ? 0 : 0x00f4);
 }
+
+/* The power of a rate at a bandwidth, of CCK and OFDM at 20 MHz alone */
+static int b67_phy_ax_power_rate(const struct b67_wl *wl, u16 chanspec,
+				 unsigned int bw, const struct b67_rate *rate,
+				 int limit)
+{
+	switch (rate->format) {
+	case B67_FORMAT_CCK:
+		return b67_phy_ax_power_cck(chanspec, limit, rate->cores);
+	case B67_FORMAT_OFDM:
+		return b67_phy_ax_power_ofdm(chanspec,
+					     b67_ofdm_idx[rate->legacy & 7],
+					     limit, rate->cores);
+	}
+	return b67_phy_ax_power_mcs(chanspec, bw, rate->mcs, limit, rate->cores,
+				    rate->format == B67_FORMAT_HT);
+}
+
+static bool b67_phy_ax_chandata(unsigned int i, u16 *chanspec, u32 *flags)
+{
+	const struct b67_phy_ax_chanspec *cs;
+
+	*flags = 0;
+	if (i < b67_phy_ax_n_chanspecs) {
+		cs = &b67_phy_ax_chanspecs[i];
+	} else if (i - b67_phy_ax_n_chanspecs < b67_phy_ax_n_wide_chanspecs) {
+		cs = &b67_phy_ax_wide_chanspecs[i - b67_phy_ax_n_chanspecs];
+		*flags = B67_CHANDATA_WIDE;
+	} else {
+		return false;
+	}
+	*chanspec = cs->chanspec;
+	if (cs->power_unknown)
+		*flags |= B67_CHANDATA_NO_POWER;
+	return true;
+}
+
+static bool b67_phy_ax_known(u16 chanspec)
+{
+	return b67_phy_ax_find(chanspec);
+}
+
+const struct b67_phy_ops b67_phy_ax_ops = {
+	.defaults		= b67_phy_ax_defaults,
+	.chandata		= b67_phy_ax_chandata,
+	.known			= b67_phy_ax_known,
+	.init_chanspec		= b67_phy_ax_init_chanspec,
+	.switch_chanspec	= b67_phy_ax_switch_chanspec,
+	.switch_analog		= b67_phy_ax_switch_analog,
+	.cal_done		= b67_phy_ax_cal_done,
+	.umsched		= b67_phy_ax_umsched,
+	.power_rate		= b67_phy_ax_power_rate,
+	.power_dbm		= b67_phy_ax_power_dbm,
+	.power_changes		= b67_phy_ax_power_changes,
+	.power_set		= b67_phy_ax_power_set,
+	.power_staged		= b67_phy_ax_power_staged,
+	.power_cut		= b67_phy_ax_power_cut,
+	.power_moved		= b67_phy_ax_power_moved,
+	.power_loop		= b67_phy_ax_power_loop,
+	.power_home		= b67_phy_ax_power_home,
+	.power_resume		= b67_phy_ax_power_resume,
+	.watch_alloc		= b67_phy_ax_watch_alloc,
+	.watch_free		= b67_phy_ax_watch_free,
+	.watch_start		= b67_phy_ax_watch_start,
+	.watch_stop		= b67_phy_ax_watch_stop,
+	.watch_switch		= b67_phy_ax_watch_switch,
+	.watch_dump		= b67_phy_ax_watch_dump,
+	.bss_color		= b67_phy_ax_bss_color,
+	.bss_color_write	= b67_phy_ax_bss_color_write,
+	.bss_color_change	= b67_phy_ax_bss_color_change,
+	.sta_color		= b67_phy_ax_sta_color,
+	.radar_fields		= b67_phy_ax_radar_fields,
+	.radar_extra		= b67_phy_ax_radar_extra,
+	.dump			= b67_phy_ax_dump,
+	.cores_regs		= b67_phy_ax_cores_regs,
+};
