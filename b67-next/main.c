@@ -526,13 +526,14 @@ MODULE_PARM_DESC(ax_bcnprot,
 
 /*
  * The TX-stall watchdog (b67_tx_watch()): frames that wait this long in the
- * rings for a TX status are a stall. Read at each run; 0 turns it off. Its
- * default, B67_TX_STALL_MS, is a policy value, not the hardware's.
+ * rings for a TX status are a stall, if the medium is not busy, which less than
+ * 1.5 s at 100 TU can't tell (b67_watch_busy()). Read at each run; 0 turns it
+ * off. Its default, B67_TX_STALL_MS, is a policy value, not the hardware's.
  */
 static uint modparam_ax_tx_watch_ms = B67_TX_STALL_MS;
 module_param_named(ax_tx_watch_ms, modparam_ax_tx_watch_ms, uint, 0644);
 MODULE_PARM_DESC(ax_tx_watch_ms,
-		 "802.11ax: a TX stall after frames wait this many ms for a TX status, 0 off (default 2000)");
+		 "802.11ax: a TX stall after frames wait this many ms for a TX status, if not for a busy medium, 0 off (default 2000)");
 
 /*
  * Microcode fatal errors (b67_fatal_irq()): their interrupts, which stock
@@ -4671,10 +4672,12 @@ static void b67_watch_start(struct b67_wl *wl)
 	b67_tx_progress(wl->tx, false, &p);
 	w->status = p.status;
 	w->since = jiffies;
+	w->tbtts = READ_ONCE(wl->ap.beacon_tbtts);
 	w->beacon_at = jiffies;
 	w->fault = false;
 	w->stalled = false;
 	w->held = false;
+	w->busy = false;
 	b67_watch_arm(wl, msecs_to_jiffies(B67_TX_WATCH_MS));
 }
 
@@ -4695,6 +4698,13 @@ static void b67_watch_stop(struct b67_wl *wl)
 	w->fatal.keep = false;
 	ieee80211_wake_queues(wl->hw);
 }
+
+static const char *const b67_restart_names[] = {
+	[B67_RESTART_STALL] = "TX stall",
+	[B67_RESTART_MEDIUM] = "busy medium",
+	[B67_RESTART_FATAL] = "microcode fatal error",
+	[B67_RESTART_FATAL_FAST] = "microcode fatal error",
+};
 
 /*
  * mac80211's queues stopped, then the down, then mac80211's restart, which
@@ -4722,15 +4732,12 @@ static void b67_restart(struct b67_wl *wl, enum b67_restart_why why)
 	w->last = jiffies;
 	w->why = why;
 	w->state = B67_WATCH_RESTARTING;
-	if (why == B67_RESTART_STALL)
-		dev_err(&wl->core->dev, "TX stall: restart %u, %u in a row\n",
-			w->restarts, w->row);
-	else if (fast)
-		dev_err(&wl->core->dev, "microcode fatal error: restart %u at once\n",
-			w->restarts);
+	if (fast)
+		dev_err(&wl->core->dev, "%s: restart %u at once\n",
+			b67_restart_names[why], w->restarts);
 	else
-		dev_err(&wl->core->dev, "microcode fatal error: restart %u, %u in a row\n",
-			w->restarts, w->row);
+		dev_err(&wl->core->dev, "%s: restart %u, %u in a row\n",
+			b67_restart_names[why], w->restarts, w->row);
 	ieee80211_stop_queues(wl->hw);
 	synchronize_net();
 	b67_stop(wl, fast ? B67_DOWN_FATAL : B67_DOWN_RESTART);
@@ -4792,7 +4799,9 @@ static void b67_watch_stall(struct b67_wl *wl,
 			else
 				dev_err(&wl->core->dev, "TX stall %u: %u frames posted without a TX status for %u ms, %u TX statuses since the up\n",
 					w->stalls, p->posted,
-					jiffies_to_msecs(now - w->since),
+					jiffies_to_msecs(now - (w->busy ?
+								w->busy_at :
+								w->since)),
 					p->status);
 			b67_dump(wl, true);
 		}
@@ -4870,6 +4879,66 @@ static void b67_watch_beacons(struct b67_wl *wl, unsigned long now)
 }
 
 /*
+ * Whether the frames wait for the medium and not for the MAC: since @w->since
+ * the AP's beacons, which do not go through the rings, went out at fewer than
+ * three of four TBTTs as well, a TU as 1 ms. That time has to be long enough
+ * for microcode that has stopped to be a fault (b67_watch_beacons()): it is not
+ * at beacon intervals over 150 TU. A unicast queue that alone gets no status
+ * has lost one. Without an AP it is not known. All of those are stalls. But
+ * 0x24's frames go after a DTIM beacon, so they may wait for the medium also
+ * while others get a status.
+ */
+static bool b67_watch_busy(const struct b67_wl *wl,
+			   const struct b67_tx_progress *p, unsigned long now)
+{
+	const struct b67_watch *w = &wl->watch;
+	const struct b67_ap *ap = &wl->ap;
+	unsigned int sent = READ_ONCE(ap->beacon_tbtts) - w->tbtts;
+	unsigned int ms = jiffies_to_msecs(now - w->since);
+
+	if (!ap->on ||
+	    ms < B67_WATCH_BEACONS * ap->beacon_int + B67_TX_WATCH_MS ||
+	    (p->status != w->status &&
+	     p->still * B67_TX_WATCH_MS >= B67_TX_QUEUE_MS))
+		return false;
+	return 4 * sent * ap->beacon_int < 3 * ms;
+}
+
+/*
+ * The medium is busy: a restart would only take away what goes out, so there
+ * is none, and the next ax_tx_watch_ms are looked at anew. But if nothing has
+ * been sent for B67_TX_HOLD_MS, it may be the receiver that only takes it for
+ * busy, which an init of the PHY may end: one restart then, and the next such
+ * one after B67_TX_BUSY_MS.
+ */
+static void b67_watch_medium(struct b67_wl *wl,
+			     const struct b67_tx_progress *p, unsigned long now)
+{
+	static DEFINE_RATELIMIT_STATE(rs, 60 * HZ, 3);
+	struct b67_watch *w = &wl->watch;
+	unsigned int sent = READ_ONCE(wl->ap.beacon_tbtts) - w->tbtts;
+	u64 now64 = get_jiffies_64();
+
+	if (!w->busy) {
+		w->busy = true;
+		w->busy_at = w->since;
+		w->busies++;
+		if (__ratelimit(&rs))
+			dev_warn(&wl->core->dev, "the medium is busy: %u TX statuses and the beacons of %u TBTTs in %u ms\n",
+				 p->status - w->status, sent,
+				 jiffies_to_msecs(now - w->since));
+	}
+	w->since = now;
+	w->status = p->status;
+	w->tbtts += sent;
+	if (time_after_eq(now, w->busy_at + msecs_to_jiffies(B67_TX_HOLD_MS)) &&
+	    now64 >= w->busy_next) {
+		w->busy_next = now64 + msecs_to_jiffies(B67_TX_BUSY_MS);
+		b67_restart(wl, B67_RESTART_MEDIUM);
+	}
+}
+
+/*
  * Each B67_TX_WATCH_MS while started, with the wiphy lock: between mac80211's
  * ops, and not in its replay, which holds the lock to its reconfig_complete.
  * A sample is progress if the count of TX statuses moved, or if no frame is
@@ -4877,12 +4946,12 @@ static void b67_watch_beacons(struct b67_wl *wl, unsigned long now)
  * long (b67_watch_queue()); if none may go out: on a visit or in a switch's
  * pause; and at the end of a fault (b67_watch_fault()), but not while there
  * is one. Frames that wait from the last progress for ax_tx_watch_ms are a
- * stall, and so is a fault that lasts that long. A TX status since the
- * replay, with none of the reasons for a stall, ends the row: the last
- * restart has worked. In a restart it is the alarm, a line in the log alone:
- * mac80211 has the wiphy lock from its start to its reconfig_complete, so its
- * start is still to come, or its replay failed and it stops the interfaces
- * next.
+ * stall, if not for a busy medium (b67_watch_busy()), and so is a fault that
+ * lasts that long. A TX status since the replay, with none of the reasons for
+ * a stall, ends the row: the last restart has worked. In a restart it is the
+ * alarm, a line in the log alone: mac80211 has the wiphy lock from its start
+ * to its reconfig_complete, so its start is still to come, or its replay
+ * failed and it stops the interfaces next.
  */
 static void b67_tx_watch(struct wiphy *wiphy, struct wiphy_work *work)
 {
@@ -4920,10 +4989,15 @@ static void b67_tx_watch(struct wiphy *wiphy, struct wiphy_work *work)
 	    (!fault && (w->fault || READ_ONCE(wl->visit) || p.paused))) {
 		w->status = p.status;
 		w->since = now;
+		w->tbtts = READ_ONCE(wl->ap.beacon_tbtts);
 		w->stalled = false;
 		w->held = false;
+		w->busy = false;
 	} else if (time_after_eq(now, w->since + msecs_to_jiffies(ms))) {
-		b67_watch_stall(wl, &p, why, now);
+		if (!fault && b67_watch_busy(wl, &p, now))
+			b67_watch_medium(wl, &p, now);
+		else
+			b67_watch_stall(wl, &p, why, now);
 	}
 	w->fault = fault;
 	if (w->state == B67_WATCH_ON)
@@ -5017,10 +5091,11 @@ void b67_watch_dump(struct b67_wl *wl, struct seq_file *m)
 	};
 	const struct b67_watch *w = &wl->watch;
 
-	seq_printf(m, "a stall after %u ms of frames posted without a TX status (ax_tx_watch_ms, 0 off), sampled each %u ms\n",
+	seq_printf(m, "a stall after %u ms of frames posted without a TX status, if not for a busy medium (ax_tx_watch_ms, 0 off), sampled each %u ms\n",
 		   READ_ONCE(modparam_ax_tx_watch_ms), B67_TX_WATCH_MS);
 	seq_printf(m, "state %s\n", states[w->state]);
 	seq_printf(m, "stalls %u\n", w->stalls);
+	seq_printf(m, "busy medium %u\n", w->busies);
 	seq_printf(m, "restarts %u\n", w->restarts);
 	seq_printf(m, "replayed %u\n", w->replayed);
 	seq_printf(m, "holds %u\n", w->holds);
@@ -5071,9 +5146,10 @@ static void b67_op_reconfig_complete(struct ieee80211_hw *hw,
 		return;
 	w->state = B67_WATCH_ON;
 	w->replayed++;
-	if (w->why == B67_RESTART_STALL) {
-		dev_info(&wl->core->dev, "TX stall: restart %u replayed in %u ms\n",
-			 w->restarts, jiffies_to_msecs(jiffies - w->last));
+	if (w->why == B67_RESTART_STALL || w->why == B67_RESTART_MEDIUM) {
+		dev_info(&wl->core->dev, "%s: restart %u replayed in %u ms\n",
+			 b67_restart_names[w->why], w->restarts,
+			 jiffies_to_msecs(jiffies - w->last));
 	} else {
 		spin_lock_irq(&wl->irq_lock);
 		at = w->fatal.at;

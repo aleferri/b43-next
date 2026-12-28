@@ -1293,6 +1293,7 @@ struct b67_ap {
 	u64 start;			/* Of the AP's start */
 	u64 sent;			/* The TBTT of the last BEACON_TX_OK */
 	unsigned int acks;		/* Passes with one for it */
+	unsigned int beacon_tbtts;	/* TBTTs with one, since the probe */
 	u16 bsses;			/* SHM N_BSS: beacons of a TBTT */
 	u64 free;			/* The TSF from which templates are free */
 	bool quiet;			/* AP is clear: no beacons (b67_ap_hold()) */
@@ -1565,6 +1566,8 @@ struct b67_survey_at {
 #define B67_TX_REPLAY_MS		2000
 #define B67_TX_RESTARTS_HOLD		3
 #define B67_TX_HOLD_MS			60000
+/* From one to the next while the medium is busy (b67_watch_medium()) */
+#define B67_TX_BUSY_MS			600000
 
 /*
  * Of the fast restart at a microcode fatal error (ax_fatal), policy values:
@@ -1577,6 +1580,7 @@ struct b67_survey_at {
 /* Why the watch restarts the core */
 enum b67_restart_why {
 	B67_RESTART_STALL,		/* A TX stall */
+	B67_RESTART_MEDIUM,		/* A medium that stays busy */
 	B67_RESTART_FATAL,		/* A fatal error, in a stall's form */
 	B67_RESTART_FATAL_FAST,		/* A fatal error, at once */
 };
@@ -1626,17 +1630,26 @@ struct b67_watch {
 	struct wiphy_work replay_work;	/* At a replay's end: RX and TX go on */
 	bool replay;			/* From a restart's start on: TSF goes on */
 	enum b67_watch_state state;
-	unsigned int status;		/* The TX statuses of the last sample */
-	unsigned long since;		/* Its last progress, in jiffies */
+	/*
+	 * The last progress, or the last look at a busy medium since: when, in
+	 * jiffies, and the TX statuses and ap.beacon_tbtts at it
+	 */
+	unsigned long since;
+	unsigned int status;
+	unsigned int tbtts;
 	unsigned long last;		/* The last restart, in jiffies */
-	unsigned int beacons;		/* ap.beacons at it */
+	unsigned int beacons;		/* ap.beacons at the last sample */
 	unsigned long beacon_at;	/* Their last progress, in jiffies */
-	bool fault;			/* A fault at it (b67_watch_fault()) */
-	bool stalled;			/* Since then, and counted */
+	bool busy;			/* The medium, since busy_at, counted */
+	unsigned long busy_at;		/* The last progress before it */
+	u64 busy_next;			/* No restart for it before that */
+	bool fault;			/* At the last sample (b67_watch_fault()) */
+	bool stalled;			/* Since the last progress, counted */
 	bool held;			/* Its restart waits, and is counted */
 	unsigned int row;		/* Restarts that did not help */
 	/* Since the probe */
 	unsigned int stalls;
+	unsigned int busies;		/* Times that the medium was busy */
 	unsigned int restarts;
 	unsigned int replayed;		/* Restarts that mac80211 completed */
 	unsigned int holds;
