@@ -93,8 +93,8 @@ static void b43_phy_ac_radar_work(struct work_struct *work);
 
 /*
  * BCM43602: b43_phy_versioning() lets rev 18 through so that the
- * microcode loads. Nothing here is written for it yet, so the ops that
- * write PHY or radio registers stop on it.
+ * microcode loads. Its ops are b43_phyops_ac_rev18, so those of b43_phyops_ac
+ * that write PHY or radio registers stop on it.
  */
 static bool b43_phy_ac_rev_supported(struct b43_wldev *dev)
 {

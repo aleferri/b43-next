@@ -2025,7 +2025,7 @@ int b43_phy_ac_rev18_op_switch_channel(struct b43_wldev *dev, unsigned int new_c
 			b43_actab_read_log(dev, tb, 0x0070, 8);
 		}
 
-		/* wl writes back the value read, pmap #90 */
+		/* The value read goes back, as on rev 1. */
 		b43_phy_write(dev, 0x016c, r016c);
 		b43_phy_ac_rev18_gate_unlock(dev, saved);
 	}
@@ -2070,19 +2070,12 @@ int b43_phy_ac_rev18_op_switch_channel(struct b43_wldev *dev, unsigned int new_c
 				       B43_PHY_AC_STATE_MAC_EN, -EINVAL);
 		b43_phy_ac_rev18_idle_tssi_meas(dev);
 
-		/*
-		 * Settle before txpwrctrl reads the idle-TSSI result. The trace
-		 * gap is about 35 ms, read as the stock driver's scheduling
-		 * since idle_tssi_meas() polls its own busy bit. If the base
-		 * index comes out wrong on hardware, mdelay(35) is the first
-		 * thing to try.
-		 */
+		/* The settle time of rev 1, before the TX power control. */
 		udelay(35);
 
 		/*
 		 * The close of the bracket txpwrctrl_enable() opened: 0x0339
-		 * back to 0x0fff, with the measurement for the same reason as
-		 * the arm (cold05: two accesses, both from the channel setup).
+		 * back to 0x0fff, with the measurement as the arm is.
 		 */
 		b43_phy_write(dev, 0x0339, 0x0fff);
 
