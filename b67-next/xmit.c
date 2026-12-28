@@ -1879,7 +1879,8 @@ static bool b67_txq_waits(const struct b67_tx *tx, const struct b67_txq *q)
 /*
  * A sample of the TX-stall watchdog (b67_tx_watch()): the TX statuses read
  * since the up, the frames posted that have none yet, of all queues but the
- * group queue 0x24, whose frames wait for a DTIM, and the pause of a switch.
+ * group queue 0x24, whose frames wait for a DTIM, and those of TWT members,
+ * which wait for a service period; and the pause of a switch.
  * Held frames are not in the rings: they wait for their station, not for the
  * hardware. Then the longest of the queues that wait for a status of their own
  * (b67_txq_waits()), in samples in which frames could go out; those of 0x24 go
@@ -1892,7 +1893,7 @@ void b67_tx_progress(struct b67_tx *tx, bool beacons,
 	unsigned int i;
 	bool group;
 
-	p->posted = b67_tx_posted(tx, B67_TX_WAIT_UNICAST);
+	p->posted = 0;
 	p->still = 0;
 	p->group_still = 0;
 	spin_lock_bh(&tx->lock);
@@ -1901,6 +1902,8 @@ void b67_tx_progress(struct b67_tx *tx, bool beacons,
 	for (i = 0; i < B67_TXQS_ALL; i++) {
 		q = &tx->q[i];
 		group = i == B67_TXQ_GROUP;
+		if (!group && i < B67_TXQ_TWT)
+			p->posted += b67_txq_len(q);
 		if (q->done != q->seen || !b67_txq_waits(tx, q))
 			q->still = 0;
 		else if (tx->allowed && (!group || beacons))
