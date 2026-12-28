@@ -71,9 +71,11 @@ struct bcmn_host_ops {
 	/* Agent ops */
 	u32 (*aread32)(struct bcmn_device *core, u16 offset);
 	void (*awrite32)(struct bcmn_device *core, u16 offset, u32 value);
-	/* Agent ops on the second master wrapper, for hosts that reach it */
+	/* Agent ops on the other master wrappers, for hosts that reach them */
 	u32 (*aread32_wrap2)(struct bcmn_device *core, u16 offset);
 	void (*awrite32_wrap2)(struct bcmn_device *core, u16 offset, u32 value);
+	u32 (*aread32_wrap3)(struct bcmn_device *core, u16 offset);
+	void (*awrite32_wrap3)(struct bcmn_device *core, u16 offset, u32 value);
 };
 
 /* Core manufacturers */
@@ -174,10 +176,13 @@ struct bcmn_host_ops {
 #define BCMN_CORE_USB30_DEV		0x83D
 #define BCMN_CORE_ARM_CR4		0x83E
 #define BCMN_CORE_GCI			0x840
+#define BCMN_CORE_SR			0x841	/* Save and restore */
 #define BCMN_CORE_M2MDMA		0x844	/* Memory to memory DMA */
 #define BCMN_CORE_CMEM			0x846	/* CNDS DDR2/3 memory controller */
 #define BCMN_CORE_ARM_CA7		0x847
 #define BCMN_CORE_SYS_MEM		0x849
+#define BCMN_CORE_RADIODIG		0x84A	/* Digital part of the radio */
+#define BCMN_CORE_MLC			0x895	/* The rings' indexes of the 802.11be cores */
 #define BCMN_CORE_DEFAULT		0xFFF
 
 #define BCMN_MAX_NR_CORES		16
@@ -233,6 +238,9 @@ struct bcmn_host_ops {
 #define  BCMN_PKG_ID_BCM47189	1
 /* The WLAN of the BCM63178 and of the BCM47622 (BCM6755) */
 #define BCMN_CHIP_ID_BCM63178	63178
+/* The two WLANs of the BCM6764: 5 GHz and 2.4 GHz */
+#define BCMN_CHIP_ID_BCM6764_5G	0x603b
+#define BCMN_CHIP_ID_BCM6764_2G	0x6038
 
 /* Board types (on PCI usually equals to the subsystem dev id) */
 /* BCM4313 */
@@ -305,10 +313,12 @@ struct bcmn_device {
 	u32 addr_s[8];
 	u32 wrap;
 	u32 wrap2;		/* Second master wrapper, 0 without */
+	u32 wrap3;		/* Third master wrapper, 0 without */
 
 	void __iomem *io_addr;
 	void __iomem *io_wrap;
 	void __iomem *io_wrap2;
+	void __iomem *io_wrap3;
 
 	void *drvdata;
 	struct list_head list;
