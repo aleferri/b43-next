@@ -102,6 +102,27 @@ extern uint b67_modparam_ax_ultrig;
 extern bool b67_modparam_ax_bcnprot;
 extern bool b67_modparam_ax_staps;
 
+/* A switch of the module's, and what it switches on in the chip */
+static inline bool b67_dlofdma(const struct b67_wl *wl)
+{
+	return b67_modparam_ax_dlofdma && wl->chip->max_dl_users;
+}
+
+static inline bool b67_ulofdma(const struct b67_wl *wl)
+{
+	return b67_modparam_ax_ulofdma && b67_cap(wl, B67_CAP_UL_OFDMA);
+}
+
+static inline bool b67_bcnprot_on(const struct b67_wl *wl)
+{
+	return b67_modparam_ax_bcnprot && b67_cap(wl, B67_CAP_BCNPROT);
+}
+
+static inline bool b67_dfs(const struct b67_wl *wl)
+{
+	return b67_modparam_ax_dfs && b67_cap(wl, B67_CAP_DFS);
+}
+
 const struct b67_chip *b67_chip_find(struct bcmn_device *core);
 int b67_prepare(struct b67_wl *wl);
 void b67_unprepare(struct b67_wl *wl);

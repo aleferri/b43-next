@@ -639,6 +639,25 @@ struct b67_qt {
 	u16 unk_100;		/* Of the entry 0x100 */
 };
 
+/* What the driver can do on a chip besides its base, b67_chip.caps */
+#define B67_CAP_UL_OFDMA		BIT(0)
+#define B67_CAP_TXBF			BIT(1)	/* SU beamforming */
+#define B67_CAP_STBC			BIT(2)
+#define B67_CAP_SR			BIT(3)	/* HE spatial reuse */
+#define B67_CAP_AMSDU_TX		BIT(4)
+#define B67_CAP_MBSSID			BIT(5)	/* Multiple BSSID sets */
+#define B67_CAP_DFS			BIT(6)
+#define B67_CAP_GAPDUMP			BIT(7)	/* bfgap.c */
+#define B67_CAP_SP1			BIT(8)	/* debugfs sp1 */
+#define B67_CAP_NOISE			BIT(9)	/* Background noise samples */
+#define B67_CAP_STA			BIT(10)	/* A station interface */
+#define B67_CAP_TWT			BIT(11)	/* Individual TWT */
+#define B67_CAP_OM			BIT(12)	/* OM Controls followed */
+#define B67_CAP_ER_SU_106		BIT(13)	/* Takes HE ER SU of 106 tones */
+#define B67_CAP_BCNPROT			BIT(14)	/* Beacon protection */
+#define B67_CAP_DTIMC			BIT(15)	/* DTIM count written, TSF kept */
+#define B67_CAP_MESH			BIT(16)	/* Mesh points */
+
 /* A chip that b67 drives: its IDs, firmware files, limits and data */
 struct b67_chip {
 	u16 chip_id;
@@ -654,6 +673,7 @@ struct b67_chip {
 	const char *smc;
 	u16 chanspec[2];	/* Default, and with it the band, per bus */
 	u8 max_dl_users;	/* Of DL OFDMA, up to B67_DL_USERS_MAX */
+	u32 caps;		/* B67_CAP_* */
 	u16 amt_entries;	/* Of the address match table, two words each */
 	u16 pmq_words;		/* Of the PMQ station table */
 	u16 keys;		/* Entries of the key table */
@@ -1910,6 +1930,12 @@ static inline u32 b67_read32(struct b67_wl *wl, u16 offset)
 static inline void b67_write32(struct b67_wl *wl, u16 offset, u32 value)
 {
 	bcmn_write32(wl->core, offset, value);
+}
+
+/* Whether the driver can do @cap, B67_CAP_*, on the chip */
+static inline bool b67_cap(const struct b67_wl *wl, u32 cap)
+{
+	return wl->chip->caps & cap;
 }
 
 /* The shared memory word that goes with an entry of the match table */

@@ -294,6 +294,8 @@ void b67_sr_update(struct b67_wl *wl)
 	struct b67_sr *sr = &wl->sr;
 	struct b67_sr_want w;
 
+	if (!b67_cap(wl, B67_CAP_SR))
+		return;
 	b67_sr_want(wl, &w);
 	if (!wl->up)
 		return;

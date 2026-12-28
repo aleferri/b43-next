@@ -1368,7 +1368,7 @@ static void b67_tbtt_room(struct b67_wl *wl)
  */
 static void b67_dtim_room(struct b67_wl *wl)
 {
-	if (wl->ap.dtim_period > 1)
+	if (wl->ap.dtim_period > 1 && b67_cap(wl, B67_CAP_DTIMC))
 		b67_tbtt_room(wl);
 }
 
@@ -1382,6 +1382,8 @@ static void b67_dtim_room(struct b67_wl *wl)
  */
 static void b67_dtim_again(struct b67_wl *wl, u64 last)
 {
+	if (!b67_cap(wl, B67_CAP_DTIMC))
+		return;
 	b67_dtim_last(wl, last);
 	if (b67_dtim_count(last + 1, wl->ap.dtim_period))
 		b67_shm_write16(wl, B67_SHM_SHARED, B67_SHM_SH_GROUP, 0);
@@ -1396,24 +1398,26 @@ static void b67_dtim_again(struct b67_wl *wl, u64 last)
  * suspended, after b67_bss_set() has cleared the DTIM count.
  *
  * The DTIM count goes on with the TSF's (b67_dtim_last()); from TSF 0 on it is
- * the cleared one. Returns the last TBTT's number, whose beacon may still come
+ * the cleared one. So always where the count is not known to take a write
+ * (B67_CAP_DTIMC). Returns the last TBTT's number, whose beacon may still come
  * (b67_beacon_last()).
  */
 static u64 b67_beacon_first(struct b67_wl *wl)
 {
+	bool on = wl->watch.replay && b67_cap(wl, B67_CAP_DTIMC);
 	struct b67_ap *ap = &wl->ap;
 	u32 us = b67_beacon_int_us(ap), pos;
 	u32 room = min_t(u32, us / 2, B67_FIRST_TBTT_US);
 	u64 now, tsf, last;
 
-	if (wl->watch.replay) {
+	if (on) {
 		div_u64_rem(b67_clock_us() + ap->tsf_off, us, &pos);
 		if (us - pos < room)
 			fsleep(us - pos);
 	}
 	b67_time_lock(wl);
 	now = b67_clock_us();
-	if (!wl->watch.replay)
+	if (!on)
 		ap->tsf_off = -now;
 	tsf = now + ap->tsf_off;
 	last = div_u64(tsf, us);
@@ -1422,7 +1426,7 @@ static u64 b67_beacon_first(struct b67_wl *wl)
 	b67_write32(wl, B67_MMIO_TSF_CFP_START,
 		    lower_32_bits((last + 1) * us));
 	b67_time_unlock(wl);
-	if (wl->watch.replay)
+	if (on)
 		b67_dtim_last(wl, last);
 	return last;
 }
@@ -2039,7 +2043,7 @@ void b67_ap_bigtk(struct b67_wl *wl, struct ieee80211_vif *vif, bool set)
 {
 	struct b67_bss *bss = b67_vif_bss(vif);
 
-	if (!b67_modparam_ax_bcnprot || vif->type != NL80211_IFTYPE_AP)
+	if (!b67_bcnprot_on(wl) || vif->type != NL80211_IFTYPE_AP)
 		return;
 	mutex_lock(&wl->mutex);
 	bss->beacon.bigtk = set;
@@ -3787,6 +3791,8 @@ int b67_mgd_add(struct b67_wl *wl, struct ieee80211_vif *vif)
 	const char *refusal;
 	int err = -EBUSY;
 
+	if (!b67_cap(wl, B67_CAP_STA))
+		return -EOPNOTSUPP;
 	mutex_lock(&wl->mutex);
 	if (mgd->vif)
 		goto out;
@@ -5344,7 +5350,7 @@ static void b67_mbss_dump(struct b67_wl *wl, struct seq_file *s,
 		   ", to be updated" : "",
 		   bss->updates, bss->late, bss->counts, bss->groups,
 		   bss->key);
-	if (b67_modparam_ax_bcnprot && !bss->tx)
+	if (b67_bcnprot_on(wl) && !bss->tx)
 		b67_bcnprot_dump(s, bss);
 	if (bss->on && b67_ema(bss->vif))
 		b67_ema_dump(s, bss);
@@ -5355,7 +5361,7 @@ static void b67_mbss_dump(struct b67_wl *wl, struct seq_file *s,
 			   bss->group_armed ?
 			   ", in the TIM of the next DTIM beacon" : "",
 			   bss->group_frames, bss->groups);
-	if (bss->tx && b67_modparam_ax_bcnprot)
+	if (bss->tx && b67_bcnprot_on(wl))
 		seq_printf(s, "BSS %u: %u group frames from mac80211; beacons of its DTIMs: %u with its bit in the TIM and none held, %u without and some\n",
 			   bss->idx, bss->beacon.drained,
 			   bss->beacon.group_none, bss->beacon.group_wait);
@@ -5456,7 +5462,7 @@ void b67_ap_dump(struct b67_wl *wl, struct seq_file *s)
 		   ap->release_unsent, ap->release_nulls, ap->released,
 		   ap->release_awake);
 	seq_printf(s, "key word of the group frames: %04x\n", first->key);
-	if (b67_modparam_ax_bcnprot)
+	if (b67_bcnprot_on(wl))
 		b67_bcnprot_dump(s, first);
 	seq_printf(s, "pre-TBTT interrupts of another DTIM count than the TSF's: %u\n",
 		   ap->dtim_off);

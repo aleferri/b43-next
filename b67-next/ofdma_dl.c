@@ -203,7 +203,7 @@ bool b67_ofdma_narrow(const struct b67_wl *wl, const struct b67_sta *s)
  */
 bool b67_ofdma_on(const struct b67_wl *wl)
 {
-	return b67_modparam_ax_dlofdma && b67_ofdma_bss(wl);
+	return b67_dlofdma(wl) && b67_ofdma_bss(wl);
 }
 
 /*
