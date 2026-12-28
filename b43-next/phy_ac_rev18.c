@@ -1223,57 +1223,6 @@ static void b43_phy_ac_rev18_channel_setup(struct b43_wldev *dev,
 }
 
 /*
- * As b43_phy_ac_post_switch_calibrations(), but macOS on the BCM43602 does not
- * calibrate in the attach. It calibrates after the scan.
- * [capture-ref: bcm43602-rev1/macbook-pro-2015 vfio-sta-2g6-20;
- *   attach 2-17939, calibration 506389 onward]
- */
-static void b43_phy_ac_rev18_post_switch_calibrations(struct b43_wldev *dev)
-{
-	B43_AC_FN();
-	/*
-	 * Entered with the MAC enabled and the classifier in WAITED mode
-	 * (MAC_EN | RX_OFDM | RX_WAITED); cal_idle_tssi() sets CLIP_ALL_DIS
-	 * and suspends the MAC itself. RX_WAITED is the minimum precondition,
-	 * and CCA_RESET is incompatible with any radio operation.
-	 */
-	B43_PHY_AC_REQUIRE(dev,
-			   B43_PHY_AC_STATE_RX_WAITED,
-			   B43_PHY_AC_STATE_CCA_RESET);
-
-	if (dev->phy.ac->status_mask & B43_PHY_AC_STATE_FIRST_BRINGUP ||
-	    !b43_phy_ac_may_calibrate_tx(dev)) {
-		b43_phy_ac_post_bringup_tail(dev);
-		return;
-	}
-
-	if (!b43_phy_ac_calibrate(dev))
-		return;
-	b43_phy_ac_post_bringup_tail(dev);
-}
-
-/* As b43_phy_ac_op_channel_calibrate(), for the rev 18 functions it calls. */
-void b43_phy_ac_rev18_op_channel_calibrate(struct b43_wldev *dev,
-					   bool cac_done)
-{
-	if (cac_done) {
-		b43_phy_ac_bss_up(dev);
-		return;
-	}
-	B43_AC_FN();
-	if (dev->radar_arm)
-		ieee80211_queue_delayed_work(dev->wl->hw, &dev->phy.work,
-				msecs_to_jiffies(B43_RADAR_POLL_MS));
-	if (b43_phy_ac_cal_reads_temp(dev)) {
-		B43_AC_BLOCK(dev, "tempsense");
-		b43_phy_ac_tempsense(dev);
-	}
-	b43_mac_enable(dev);
-	B43_AC_BLOCK(dev, "post_switch_calibrations");
-	b43_phy_ac_rev18_post_switch_calibrations(dev);
-}
-
-/*
  * As b43_phy_ac_pre_init_frontend(), without the per-core part:
  * b43_phy_ac_rev18_afe_stage() has done it. The registers written after the
  * power detector are not known, so they have the values of the capture. The

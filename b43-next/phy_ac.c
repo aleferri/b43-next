@@ -11236,7 +11236,7 @@ const struct b43_phy_operations b43_phyops_ac_rev18 = {
 	.adjust_txpower		= b43_phy_ac_op_adjust_txpower,
 	.pwork_1sec		= b43_phy_ac_op_pwork_1sec,
 	.pwork_60sec		= b43_phy_ac_op_pwork_60sec,
-	.channel_calibrate	= b43_phy_ac_rev18_op_channel_calibrate,
+	.channel_calibrate	= b43_phy_ac_op_channel_calibrate,
 	.noise_sample_done	= b43_phy_ac_noise_sample_done,
 	.beacon_rate_set	= b43_phy_ac_op_beacon_rate_set,
 	B43_CAL_OPS(b43_phy_ac_cal_entries)
