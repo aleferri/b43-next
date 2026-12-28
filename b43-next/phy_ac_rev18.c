@@ -923,6 +923,16 @@ static void b43_phy_ac_rev18_farrow_setup(struct b43_wldev *dev,
 }
 
 /*
+ * b43_phy_ac_crs_regs in the order of macOS
+ * [capture-ref: bcm43602-rev1/macbook-pro-2015 vfio-sta-2g6-20;
+ *   10693-10708]
+ */
+static const u16 b43_phy_ac_rev18_crs_regs[8] = {
+	0x0324, 0x0321, 0x032a, 0x0327,
+	0x0330, 0x032d, 0x0333, 0x0336,
+};
+
+/*
  * The high byte of the CRS registers: 0x20 at every width, 0x36 on rev 1.
  * [capture-ref: bcm43602-rev1/macbook-pro-2015 vfio-sta-2g6-20; 10741-10756]
  */
@@ -933,77 +943,6 @@ static void b43_phy_ac_rev18_crs_regs_write_high(struct b43_wldev *dev, u16 val)
 	for (i = 0; i < ARRAY_SIZE(b43_phy_ac_crs_regs); i++)
 		b43_phy_maskset(dev, b43_phy_ac_crs_regs[i],
 				(u16)~0xff00, val);
-}
-
-/*
- * The CRS threshold of ladder entry @idx, always with the 4 that
- * b43_phy_ac_crs_min_pwr() adds when cold or on rev 0 and 1: macOS goes to 0x54
- * at 20 MHz and 0x43 at 40 and 80 MHz. Neither is in its row of the ladder, and
- * both are an entry plus 4.
- */
-static u8 b43_phy_ac_rev18_crs_min_pwr(struct b43_wldev *dev, unsigned int idx)
-{
-	return (u8)(b43_phy_ac_crs_ladder[b43_ppr_bw(dev->phy.ac->cal_width)][idx] + 4);
-}
-
-/* As b43_phy_ac_crs_write(), for the rev 18 functions it calls. */
-static void b43_phy_ac_rev18_crs_write(struct b43_wldev *dev, unsigned int idx,
-				       bool cold, bool bank)
-{
-	/*
-	 * b43_phy_ac_crs_regs in the order of macOS
-	 * [capture-ref: bcm43602-rev1/macbook-pro-2015 vfio-sta-2g6-20;
-	 *   10693-10708]
-	 */
-	static const u16 regs[8] = {
-		0x0324, 0x0321, 0x032a, 0x0327,
-		0x0330, 0x032d, 0x0333, 0x0336,
-	};
-	u8 crs = b43_phy_ac_rev18_crs_min_pwr(dev, idx);
-	unsigned int i;
-
-	for (i = 0; i < ARRAY_SIZE(regs); i++)
-		b43_phy_maskset(dev, regs[i], (u16)~0x00ff, crs);
-	dev->phy.ac->crs_low = crs;
-
-	if (bank) {
-		b43_phy_ac_prog_bank_0910(dev);
-		b43_phy_ac_crs_note_prog(dev, idx);
-	} else {
-		dev->phy.ac->crs_prog[0] = (u8)idx;
-	}
-
-	b43_cal_begin(dev, B43_CAL_CRS);
-	b43_cal_report(dev, AC_CAL_CRS_WRITTEN, idx, crs);
-}
-
-/* As b43_phy_ac_op_pwork_60sec(), for the rev 18 functions it calls. */
-void b43_phy_ac_rev18_op_pwork_60sec(struct b43_wldev *dev)
-{
-	bool cold = (dev->phy.ac->cal_cycles < 2);
-	unsigned int idx;
-	u8 crs;
-
-	B43_AC_FN();
-	B43_AC_BLOCK(dev, "pwork_60sec");
-
-	idx = b43_phy_ac_crs_index(dev, 0);
-	crs = b43_phy_ac_rev18_crs_min_pwr(dev, idx);
-
-	if (dev->phy.ac->cal_cycles < 2)
-		dev->phy.ac->cal_cycles++;
-
-	/*
-	 * Only when the threshold changes. The core calls this every minute,
-	 * and the stock driver does not rewrite on a cadence: over the 43 cold
-	 * segments the CRS writes are chanspec_tail() and block E, plus at most
-	 * one or two at bss-up, never at a multiple of 60 s (none of the six
-	 * segments past 120 turns has one at turn 121).
-	 */
-	if (crs == dev->phy.ac->crs_low)
-		return;
-
-	b43_phy_ac_rev18_crs_write(dev, idx, cold, false);
 }
 
 /*
@@ -1049,7 +988,7 @@ static void b43_phy_ac_rev18_chanspec_tail(struct b43_wldev *dev)
 	b43_phy_write(dev, 0x031e, gain);
 	b43_phy_write(dev, 0x031f, gain);
 
-	b43_phy_ac_rev18_crs_write(dev, crs_idx, true, true);
+	b43_phy_ac_crs_write(dev, crs_idx, true, true);
 	b43_phy_ac_rev18_crs_regs_write_high(dev, 0x2000);
 
 	/* One access here, two on rev 1. No bit of it changes in the capture. */
@@ -1875,170 +1814,6 @@ void b43_phy_ac_rev18_op_software_rfkill(struct b43_wldev *dev, bool blocked)
 	b43_radio_2069_rev18_afe_lpf_stage(dev, 0x3800);
 }
 
-/* As b43_phy_ac_wd_peek(), but macOS never writes 0x0554 and 0x0555. */
-static bool b43_phy_ac_rev18_wd_peek(struct b43_wldev *dev)
-{
-	if (!b43_mac_try_suspend(dev))
-		return false;
-	b43_phy_ac_probe_peek(dev);
-	b43_mac_enable(dev);
-	return true;
-}
-
-/* As b43_phy_ac_wd_sample_phase_opt(), for b43_phy_ac_rev18_wd_peek(). */
-static bool b43_phy_ac_rev18_wd_sample_phase_opt(struct b43_wldev *dev, bool peek)
-{
-	struct b43_phy_ac *ac = dev->phy.ac;
-	B43_AC_FN();
-
-	if (peek && !b43_phy_ac_rev18_wd_peek(dev))
-		return false;
-
-	/*
-	 * The window clear arms the next sample (in brcmsmac the four
-	 * M_PWRIND_MAP are cleared and MCMD_BG_NOISE issued together), so it
-	 * is not done over a sample in flight, as brcmsmac's
-	 * sampling_in_progress does.
-	 */
-	if (!ac->noise_pending) {
-		b43_phy_ac_wd_stats_clear(dev);
-		b43_phy_ac_noise_sample_request(dev);
-	}
-	return b43_phy_ac_wd_mode_next(dev);
-}
-
-/* As b43_phy_ac_watchdog(), for the rev 18 functions it calls. */
-void b43_phy_ac_rev18_watchdog(struct b43_wldev *dev)
-{
-	struct b43_phy_ac *ac = dev->phy.ac;
-	unsigned int k = ac->wd_switch_turns;
-	bool half_turn = false;
-
-	B43_AC_FN();
-
-	if (k == 0 && ac->wd_entry_turn) {
-		/*
-		 * The entry turn has the full shape: the four scattered cells,
-		 * the peek with the tone, the mode change, then the whole
-		 * sweep; the sample armed at the end of the bring-up has not
-		 * arrived and the window has counted. See b43_phy_ac_wd_peek().
-		 */
-		b43_phy_ac_wd_head_words(dev, true);
-		if (!b43_phy_ac_rev18_wd_peek(dev))
-			return;
-		/*
-		 * The entry turn did the tone peek that turn 1 does in steady
-		 * state: the next turn is 2.
-		 */
-		ac->wd_switch_turns = 1;
-		/*
-		 * After the entry turn there are three turns without a peek,
-		 * not two: the stock driver resumes peeking one turn later.
-		 * Extending the k rule to k == 4 would also hit cycles without
-		 * an entry turn.
-		 */
-		ac->peek_skip_one = true;
-		/*
-		 * This is half of a stock callback: the mode change and the
-		 * body come together with the next event, so the turn counter
-		 * does not advance, or it would run one turn ahead of the stock
-		 * driver's.
-		 */
-		half_turn = true;
-	} else if (k == 0) {
-		b43_phy_ac_wd_stats_poll(dev);
-	} else {
-		bool peek = k != 2 && k != 3;
-
-		if (peek && ac->peek_skip_one) {
-			peek = false;
-			ac->peek_skip_one = false;
-		}
-		if (!b43_phy_ac_rev18_wd_sample_phase_opt(dev, peek))
-			return;
-
-		/*
-		 * On the 43 cold segments the stock driver emits it at turns
-		 * 29, 59, 89 and 119 of the phase, and never on the 22 with
-		 * fewer than 30 turns. On the 44 up segments the period is the
-		 * same and the phase is not, since the counter survives channel
-		 * changes.
-		 */
-		if (ac->wd_turns % 30 == 29)
-			b43_phy_ac_wd_region_dump(dev);
-
-		if (!b43_phy_ac_wd_body(dev,
-					ac->wd_turns % b43_phy_ac_temps_period(dev) ==
-					b43_phy_ac_temps_period(dev) - 1u,
-					false))
-			return;
-	}
-
-	if (!half_turn)
-		ac->wd_turns++;
-	if (ac->wd_switch_turns < 0xffff)
-		ac->wd_switch_turns++;
-}
-
-/* As b43_phy_ac_op_pwork_1sec(), for the rev 18 functions it calls. */
-void b43_phy_ac_rev18_op_pwork_1sec(struct b43_wldev *dev)
-{
-	u16 sm = dev->phy.ac->status_mask;
-	static const u16 want = B43_PHY_AC_STATE_RX_WAITED |
-				B43_PHY_AC_STATE_RX_OFDM;
-	static const u16 forbid = B43_PHY_AC_STATE_RX_CCK |
-				  B43_PHY_AC_STATE_CLIP_ALL_DIS |
-				  B43_PHY_AC_STATE_CCA_RESET;
-
-	/*
-	 * The first round of the periodic work runs with zero delay from
-	 * b43_periodic_tasks_setup(), before switch_channel() has released the
-	 * PHY. The stock driver runs the tick only in its run window, and
-	 * outside that state the skip must be silent: reaching the tempsense's
-	 * REQUIRE would set FAULTED, which is sticky and disables every gated
-	 * function. MAC_EN is not forbidden: the watchdog suspends the MAC
-	 * itself.
-	 */
-	if (sm & B43_PHY_AC_STATE_FAULTED)
-		return;
-	if ((sm & want) != want || (sm & forbid))
-		return;
-
-	B43_AC_BLOCK(dev, "watchdog");
-	b43_phy_ac_rev18_watchdog(dev);
-}
-
-/* As b43_phy_ac_crs_block_e(), for the rev 18 functions it calls. */
-static void b43_phy_ac_rev18_crs_block_e(struct b43_wldev *dev)
-{
-	b43_mac_suspend(dev);
-
-	b43_phy_ac_rev18_crs_write(dev, b43_phy_ac_crs_index(dev, 0), true, true);
-
-	/*
-	 * The MAC goes back up and stays up: what follows (the tick's
-	 * statistics poll, or CAC turns) runs with the MAC active, each user
-	 * suspending it itself. cold01 has a single enable here.
-	 */
-	b43_mac_enable(dev);
-}
-
-/* As b43_phy_ac_noise_sample_done(), for the rev 18 functions it calls. */
-void b43_phy_ac_rev18_noise_sample_done(struct b43_wldev *dev)
-{
-	struct b43_phy_ac *ac = dev->phy.ac;
-
-	B43_AC_FN();
-	b43_phy_ac_wd_stats_tail(dev);
-
-	if (ac->crs_update_pending || b43_phy_ac_crs_moved(dev)) {
-		ac->crs_update_pending = false;
-		b43_phy_ac_rev18_crs_block_e(dev);
-	}
-
-	ac->noise_pending = false;
-}
-
 /*
  * As b43_actab_nshp_2g, whose first entry of each row differs. Rev 18 does not
  * write the noise variance.
@@ -2500,6 +2275,7 @@ const struct b43_phy_ac_rev b43_phy_ac_rev18 = {
 	.tx_limits		= b43_phy_ac_rev18_tx_limits,
 	.txpwrctrl_0071		= 0x0096,
 	.txpwrctrl_0070		= 0x0000,
+	.crs_regs		= b43_phy_ac_rev18_crs_regs,
 	.cca_pulse		= b43_phy_ac_rev18_reset_cca,
 	.idle_tssi_meas		= b43_phy_ac_rev18_idle_tssi_meas,
 	.txpwr_index		= b43_phy_ac_rev18_txpwr_index,

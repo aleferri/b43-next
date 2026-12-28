@@ -126,6 +126,8 @@ void b43_phy_ac_clip_det(struct b43_wldev *dev, bool enable);
 void b43_phy_ac_classctl_write(struct b43_wldev *dev, bool arm);
 void b43_phy_ac_radar_arm(struct b43_wldev *dev, bool on);
 void b43_phy_ac_crs_note_channel(struct b43_wldev *dev);
+void b43_phy_ac_crs_write(struct b43_wldev *dev, unsigned int idx,
+			  bool cold, bool bank);
 unsigned int b43_phy_ac_crs_index(struct b43_wldev *dev,
 				  unsigned int core);
 void b43_phy_ac_crs_note_prog(struct b43_wldev *dev, unsigned int idx0);
@@ -172,11 +174,7 @@ int b43_phy_ac_rev18_op_init(struct b43_wldev *dev);
 void b43_phy_ac_rev18_op_software_rfkill(struct b43_wldev *dev, bool blocked);
 void b43_phy_ac_rev18_op_switch_analog(struct b43_wldev *dev, bool on);
 int b43_phy_ac_rev18_op_switch_channel(struct b43_wldev *dev, unsigned int new_channel);
-void b43_phy_ac_rev18_op_pwork_1sec(struct b43_wldev *dev);
-void b43_phy_ac_rev18_op_pwork_60sec(struct b43_wldev *dev);
 void b43_phy_ac_rev18_op_channel_calibrate(struct b43_wldev *dev,
 					   bool cac_done);
-void b43_phy_ac_rev18_watchdog(struct b43_wldev *dev);
-void b43_phy_ac_rev18_noise_sample_done(struct b43_wldev *dev);
 
 #endif /* B43_PHY_AC_COMMON_H_ */

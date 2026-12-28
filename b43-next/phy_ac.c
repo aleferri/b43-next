@@ -5524,7 +5524,7 @@ static void b43_phy_ac_crs_regs_write(struct b43_wldev *dev, u16 val)
 	unsigned int i;
 
 	for (i = 0; i < ARRAY_SIZE(b43_phy_ac_crs_regs); i++)
-		b43_phy_maskset(dev, b43_phy_ac_crs_regs[i],
+		b43_phy_maskset(dev, dev->phy.ac->rev->crs_regs[i],
 				(u16)~0x00ff, val);
 
 	dev->phy.ac->crs_low = val;
@@ -5532,12 +5532,14 @@ static void b43_phy_ac_crs_regs_write(struct b43_wldev *dev, u16 val)
 
 /*
  * CRS min-power threshold, the low byte of 0x0321 through 0x0336: an entry of
- * the current width's row, plus 4 when cold or on PHY revs 0 and 1.
+ * the current width's row, plus 4 when cold or on PHY revs 0, 1 and 18.
  *
  * wl 7.14.164 (wlc_phy_crs_min_pwr_cal_acphy) adds 4 to all three rows
  * whenever pi->pubpi.phy_rev <= 1, not only when cold: the RT-AC66U B1
  * (BCM4360, PHY rev 1) reads 58/61, 64 and 59 at 20, 40 and 80 MHz, every
- * one a ladder entry plus 4, in every capture.
+ * one a ladder entry plus 4, in every capture. So does macOS on the BCM43602
+ * (rev 18): it goes to 0x54 at 20 MHz and 0x43 at 40 and 80 MHz, which are in
+ * no row, and both are an entry plus 4.
  *
  * The ladder is the D6220's: three zero-terminated rows of fifteen u8, from
  * the .rodata of the 7.14.89 blob at +0x40e84, +0x40e94 and +0x40ea4; see
@@ -5697,7 +5699,7 @@ static u8 b43_phy_ac_crs_min_pwr(struct b43_wldev *dev, unsigned int idx,
 {
 	u8 crs = b43_phy_ac_crs_ladder[b43_ppr_bw(dev->phy.ac->cal_width)][idx];
 
-	if (cold || dev->phy.rev <= 1)
+	if (cold || dev->phy.rev <= 1 || dev->phy.rev == 18)
 		crs = (u8)(crs + 4);	/* cold bump */
 
 	return crs;
@@ -5747,8 +5749,8 @@ void b43_phy_ac_prog_bank_0910(struct b43_wldev *dev)
  * eight registers at ladder entry @idx, then with @bank the 0x0910 bank of
  * the other chains. pwork_60sec() writes the common threshold alone.
  */
-static void b43_phy_ac_crs_write(struct b43_wldev *dev, unsigned int idx,
-				 bool cold, bool bank)
+void b43_phy_ac_crs_write(struct b43_wldev *dev, unsigned int idx,
+			  bool cold, bool bank)
 {
 	u8 crs = b43_phy_ac_crs_min_pwr(dev, idx, cold);
 
@@ -9443,7 +9445,7 @@ static bool b43_phy_ac_wd_peek(struct b43_wldev *dev, bool arm_tone)
 	if (!b43_mac_try_suspend(dev))
 		return false;
 	b43_phy_ac_probe_peek(dev);
-	if (arm_tone) {
+	if (arm_tone && dev->phy.ac->rev->wd_tone) {
 		b43_phy_write(dev, 0x0554, 0x0bb8);
 		b43_phy_write(dev, 0x0555, 0x0bb8);
 	}
@@ -11183,6 +11185,8 @@ const struct b43_phy_ac_rev b43_phy_ac_rev1 = {
 	.txgain_2g		= b43_actab_txgain_2g_rev1,
 	.txpwrctrl_0071		= 0x00c8,
 	.txpwrctrl_0070		= 0x0400,
+	.crs_regs		= b43_phy_ac_crs_regs,
+	.wd_tone		= true,
 	.cca_pulse		= b43_phy_ac_rev1_cca_pulse,
 	.idle_tssi_meas		= b43_phy_ac_idle_tssi_meas,
 	.txpwr_index		= b43_phy_ac_rev1_txpwr_index,
@@ -11230,10 +11234,10 @@ const struct b43_phy_operations b43_phyops_ac_rev18 = {
 	.get_default_chan	= b43_phy_ac_op_get_default_chan,
 	.recalc_txpower		= b43_phy_ac_op_recalc_txpower,
 	.adjust_txpower		= b43_phy_ac_op_adjust_txpower,
-	.pwork_1sec		= b43_phy_ac_rev18_op_pwork_1sec,
-	.pwork_60sec		= b43_phy_ac_rev18_op_pwork_60sec,
+	.pwork_1sec		= b43_phy_ac_op_pwork_1sec,
+	.pwork_60sec		= b43_phy_ac_op_pwork_60sec,
 	.channel_calibrate	= b43_phy_ac_rev18_op_channel_calibrate,
-	.noise_sample_done	= b43_phy_ac_rev18_noise_sample_done,
+	.noise_sample_done	= b43_phy_ac_noise_sample_done,
 	.beacon_rate_set	= b43_phy_ac_op_beacon_rate_set,
 	B43_CAL_OPS(b43_phy_ac_cal_entries)
 };

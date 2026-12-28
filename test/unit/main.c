@@ -77,14 +77,6 @@ static struct b43_wldev        g_wldev;
 /* The ops of the board's PHY revision, as b43_phy_allocate() selects them */
 static const struct b43_phy_operations *g_ops = &b43_phyops_ac;
 
-static void run_watchdog(struct b43_wldev *dev)
-{
-	if (g_ops == &b43_phyops_ac_rev18)
-		b43_phy_ac_rev18_watchdog(dev);
-	else
-		b43_phy_ac_watchdog(dev);
-}
-
 /* The header geometries are in xmit.c, outside the link. */
 const struct b43_fw_hdr b43_hdr_351, b43_hdr_410, b43_hdr_598,
 			b43_ac_hdr_784, b43_ac_hdr_937;
@@ -2404,7 +2396,7 @@ int main(int argc, char **argv)
 			g_ac.temp_cal_valid = true;
 			g_wldev.dev->bus_sprom->phycal_tempdelta = 1;
 			b43_test_fail_suspend_at = site;
-			run_watchdog(&g_wldev);
+			b43_phy_ac_watchdog(&g_wldev);
 			if (b43_test_fail_suspend_at || g_wldev.mac_suspended ||
 			    g_ac.wd_turns != 9 || g_ac.wd_switch_turns != 9 ||
 			    g_ac.temp_cal != -100 || b43_test_restarts != (site == 4)) {
@@ -2453,7 +2445,7 @@ int main(int argc, char **argv)
 		 */
 		seed_crs_rings(1);
 		seed_crs_chain(1, 3);
-		run_watchdog(&g_wldev);
+		b43_phy_ac_watchdog(&g_wldev);
 		/*
 		 * The window's latch is not the tail of the round: it comes with
 		 * the noise sample, 2 ms later and on another CPU, and in the cold

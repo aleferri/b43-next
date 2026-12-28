@@ -366,6 +366,10 @@ struct b43_phy_ac_rev {
 	/* The low byte of 0x0071 and bit 10 of 0x0070 with the TX power control on */
 	u16 txpwrctrl_0071;
 	u16 txpwrctrl_0070;
+	/* The CRS threshold registers, in the order of the stock driver */
+	const u16 *crs_regs;
+	/* The watchdog's peek writes the tone pair 0x0554/0x0555 */
+	bool wd_tone;
 	void (*cca_pulse)(struct b43_wldev *dev);
 	void (*idle_tssi_meas)(struct b43_wldev *dev);
 	/* The TX power index of each core, 0x0644 */
