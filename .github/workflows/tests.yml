@@ -72,6 +72,18 @@ jobs:
           make -j4 -C test/phy_ht ht-trace
           test/phy_ht/check.sh
           test/phy_ht/gates.sh --min-block 8 --gap-tol 2
+      - name: phy_lp
+        run: |
+          test/linked.sh TRACES bcm4312-rev1/hp-550
+          test/linked.sh TRACE_TOOLS src
+          make -j4 -C test/phy_lp lp-trace
+          test/phy_lp/gates.sh --min-block 8 --gap-tol 2
+      - name: phy_lcn40
+        run: |
+          test/linked.sh TRACES bcm43142-rev1/hp-2230
+          test/linked.sh TRACE_TOOLS src
+          make -j4 -C test/phy_lcn40 lcn40-trace
+          test/phy_lcn40/gates.sh --min-block 8 --gap-tol 2
       - name: phy_n
         run: |
           test/linked.sh TRACES bcm43217-rev0/rt-ac56u
@@ -84,4 +96,9 @@ jobs:
           test/linked.sh TRACE_TOOLS src
           make -j4 -C test/phy_lcn lcn-trace
           test/phy_lcn/gates.sh --min-block 8 --gap-tol 2
+      - name: phy_ac
+        run: |
+          test/linked.sh TRACES bcm4360-rev3/r7000/traces
+          test/linked.sh TRACE_TOOLS src
+          make -j4 -O -C test/unit gate-ac-rev1
       - run: make -j4 -C test/integration b43-trace

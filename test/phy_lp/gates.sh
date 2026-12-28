@@ -37,7 +37,7 @@ mkdir -p "$T"
 ops=$T/attach.ops
 zcat "$BOARD/traces/mmio-attach/attach.txt.gz" > "$T/attach.txt"
 PYTHONPATH=$TRACE_TOOLS/src python3 -m b43trace.bus.mmio2ops "$T/attach.txt" \
-	-o "$ops" 2>/dev/null
+	-o "$ops" 2>/dev/null || exit 2
 first=$(awk '/MAC\.MCTRL val=0x44020402$/ { u = 1; next } u && / PHY\./ { print substr($2, 2); exit }' "$ops")
 last=$(awk -v f="$first" 'substr($2, 2) + 0 > f && /MAC\.MCTRL val=0x[0-9a-f]*[13579bdf]$/ { print substr($2, 2) - 1; exit }' "$ops")
 # score_phy TRACE FIRST LAST: the PHY's and radio's operations only
@@ -50,7 +50,7 @@ score_phy() {
 grep -E ' (PHY|RAD)\.' "$ops" > "$ops.phy"
 
 echo "== attach, ops $first:$last, channel 1"
-LP_CHANNEL=1 ./lp-trace full "$ops" "$first" "$last" -o "$T/attach.trace"
+LP_CHANNEL=1 ./lp-trace full "$ops" "$first" "$last" -o "$T/attach.trace" || exit 1
 python3 ../unit/cmp_skip.py "$ops" "$T/attach.trace" "$first:$last" \
 	--board hp-550 --bus --rmw $B | grep -A2 '^raw '
 score_phy "$T/attach.trace" "$first" "$last"
@@ -95,7 +95,7 @@ end_run=$(awk 'END { print $3 }' "$T/steps.run")
 steps=$(awk '{ printf "%s%d", sep, $2; sep = "," }' "$T/steps.run")
 LP_CHANNEL=1 LP_SCAN=$scan LP_STEPS=$steps \
 	./lp-trace station "$ops" "$first" "$end_run" \
-	-o "$T/station.trace" 2>/dev/null
+	-o "$T/station.trace" 2>/dev/null || exit 1
 
 # score_steps NAME KIND MARKER: wl's windows of KIND, b43's steps after MARKER
 score_steps() {
