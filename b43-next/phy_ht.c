@@ -1919,6 +1919,14 @@ static int b43_phy_ht_op_init(struct b43_wldev *dev)
 	b43_phy_write(dev, B43_PHY_EXTG(0x14f), 0xc8);
 	b43_phy_write(dev, 0x70, 0x50);
 	b43_phy_write(dev, 0x1ff, 0x30);
+
+	/*
+	 * wl 6.30/7.14: wlc_phy_init_htphy() calls
+	 * wlc_phy_update_rxldpc_htphy(pi, true), setting bit 0x40 of PHY
+	 * register 0x217.  The HT capabilities advertise LDPC reception.
+	 */
+	b43_phy_set(dev, B43_PHY_HT_RX_LDPC, B43_PHY_HT_RX_LDPC_EN);
+
 	b43_phy_ht_tx_dig_filters(dev);
 	b43_phy_write(dev, B43_PHY_EXTG(0x18f), 0);
 
