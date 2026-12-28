@@ -217,7 +217,6 @@ static const char * const b67_rec_names[B67_REC_TYPES] = {
 #define B67_LINK_KEPT			11
 
 /* Written when a slot starts and ends; what it does is not known */
-#define B67_MMIO_UNK_874		0x874
 #define  B67_UNK_874_SLOT(slot)		(0x5000 | (slot))
 
 /*
@@ -538,14 +537,14 @@ static int b67_txrec_copy_unk256(struct b67_txrec *txrec)
 	for (i = 0; i < 2 * ARRAY_SIZE(b67_unk256_order) && !err; i++) {
 		n = b67_unk256_order[i / 2];
 		if (i % 2 == 0)
-			b67_write16(wl, B67_MMIO_UNK_878,
+			b67_write16(wl, wl->chip->regs->unk_878,
 				    B67_UNK_878_COPY);
 		b67_txrec_fill(txrec, b67_unk256[n],
 			       B67_REC_UNK256_WORDS);
 		err = b67_txrec_copy(txrec, B67_SP1_UNK256 + 0x100 * n,
 				     B67_REC_UNK256_WORDS);
 		if (i % 2 || err)
-			b67_write16(wl, B67_MMIO_UNK_878,
+			b67_write16(wl, wl->chip->regs->unk_878,
 				    B67_UNK_878_IDLE);
 	}
 	return err;
@@ -664,7 +663,7 @@ static int b67_txrec_copy_link(struct b67_txrec *txrec, u8 slot,
 /* At the start and the end of a slot, with the MAC suspended */
 void b67_txrec_slot(struct b67_txrec *txrec, u8 slot)
 {
-	b67_write16(txrec->wl, B67_MMIO_UNK_874,
+	b67_write16(txrec->wl, txrec->wl->chip->regs->unk_874,
 		    B67_UNK_874_SLOT(slot));
 }
 

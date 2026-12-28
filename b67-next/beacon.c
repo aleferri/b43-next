@@ -62,9 +62,6 @@
 #define  B67_TXLMT			0x2637	/* Long 6 and 2, short 7 and 3 */
 #define B67_SHM_SH_BSS_ADDR		0x0308	/* Three halfwords */
 #define B67_SHM_SH_N_BSS		0x030E
-#define B67_SHM_SH_BSS_MASK		0x0314	/* Inferred */
-#define B67_SHM_SH_UNK_31A		0x031A
-#define  B67_UNK_31A			0x1388	/* Before a BSS (ap.md 3.1) */
 #define B67_SHM_SH_N_BSS2		0x0320
 #define B67_SHM_SH_GROUP		0x0322	/* A bit a BSS with group frames */
 #define B67_SHM_SH_TPL_END		0x0324	/* Inferred */
@@ -72,7 +69,6 @@
 #define  B67_MCASTCOOKIE_NONE		0xFFFF
 #define B67_SHM_SH_SSIDLEN(idx)		(0x0368 + (idx))	/* A byte */
 #define  B67_SSIDLEN_HIDDEN		0x80
-#define B67_SHM_SH_BSSID		0x0456	/* Three halfwords */
 /*
  * 32-bit words that the stock driver zeroes as a STA enters PM 1, objects
  * 0xec-0xee and 0x6fb (sta-mode.md 6.2 "Stock session 6d" [M]); what they
@@ -94,14 +90,12 @@ static void b67_bss_block(u8 *block, const u8 *addr)
 }
 
 /*
- * The power in the response blocks of the legacy rates at 20 MHz, +0xe of each
- * block (ap.md 3.4): of OFDM 6, 9, 12, 18, 24, 36, 48 and 54 MBit/s, and of
- * CCK 1, 2, 5.5 and 11 MBit/s, in that order
+ * From the power in the response block of a legacy rate (b67_regs.shm_pwr_*) to
+ * that of the next: OFDM 6, 9, 12, 18, 24, 36, 48 and 54 MBit/s, and CCK 1, 2,
+ * 5.5 and 11 MBit/s, in that order
  */
-#define B67_SHM_SH_PWR_OFDM6		0x0512
-#define  B67_SHM_SH_PWR_OFDM_STEP	0x20
-#define B67_SHM_SH_PWR_CCK1		0x0612
-#define  B67_SHM_SH_PWR_CCK_STEP	0x22	/* To that of 2 MBit/s, ... */
+#define B67_SHM_SH_PWR_OFDM_STEP	0x20
+#define B67_SHM_SH_PWR_CCK_STEP		0x22
 
 #define B67_HOSTF1_BSS			0x0004	/* Without it no DTIM_TBTT, no beacon */
 /*
@@ -190,7 +184,7 @@ static void b67_bssid_write(struct b67_wl *wl, const u8 *bssid)
 
 	b67_amt_write(wl, B67_AMT_BSSID, bssid,
 		      bssid ? B67_AMT_F_BSSID : 0);
-	b67_write_addr(wl, B67_SHM_SH_BSSID, bssid ?: none);
+	b67_write_addr(wl, wl->chip->regs->shm_bssid, bssid ?: none);
 }
 
 /* The table of the SSIDs, by the BSS index */
@@ -1148,8 +1142,9 @@ static u16 b67_beacon_pwr(const struct b67_wl *wl,
 	for (r = wl->sband.bitrates; r < rate; r++)
 		k += b67_rate_cck(r) == cck;
 	if (cck)
-		return B67_SHM_SH_PWR_CCK1 + k * B67_SHM_SH_PWR_CCK_STEP;
-	return B67_SHM_SH_PWR_OFDM6 + k * B67_SHM_SH_PWR_OFDM_STEP;
+		return wl->chip->regs->shm_pwr_cck1 +
+		       k * B67_SHM_SH_PWR_CCK_STEP;
+	return wl->chip->regs->shm_pwr_ofdm6 + k * B67_SHM_SH_PWR_OFDM_STEP;
 }
 
 static u16 b67_beacon_btsfoff(const struct b67_wl *wl)
@@ -1515,7 +1510,7 @@ static void b67_cookie_write(struct b67_wl *wl, unsigned int idx, u16 id)
 static void b67_bss_words(struct b67_wl *wl, unsigned int idx,
 			  const u8 *addr)
 {
-	b67_shm_write16(wl, B67_SHM_SHARED, B67_SHM_SH_BSS_MASK,
+	b67_shm_write16(wl, B67_SHM_SHARED, wl->chip->regs->shm_bss_mask,
 			B67_BSSES - 1);
 	b67_cookie_write(wl, idx, B67_MCASTCOOKIE_NONE);
 	b67_write_addr(wl, B67_SHM_SH_BSS_ADDR, addr);
@@ -1551,7 +1546,8 @@ static void b67_txlmt_words(struct b67_wl *wl)
  */
 void b67_up_words(struct b67_wl *wl)
 {
-	b67_shm_write16(wl, B67_SHM_SHARED, B67_SHM_SH_UNK_31A, B67_UNK_31A);
+	b67_shm_write16(wl, B67_SHM_SHARED, wl->chip->regs->shm_pretbtt2,
+			B67_PRETBTT_US);
 	b67_shm_write16(wl, B67_SHM_SHARED, B67_SHM_SH_TPL_END,
 			B67_TPL(B67_BSSES));
 	b67_bss_words(wl, b67_bss_idx(wl->addr), wl->addr);
@@ -1590,7 +1586,8 @@ static int b67_bss_begin(struct b67_wl *wl)
 	int err;
 
 	b67_write_addr(wl, B67_SHM_SH_MACADDR, vif->addr);
-	b67_shm_write16(wl, B67_SHM_SHARED, B67_SHM_SH_UNK_31A, B67_UNK_31A);
+	b67_shm_write16(wl, B67_SHM_SHARED, wl->chip->regs->shm_pretbtt2,
+			B67_PRETBTT_US);
 	b67_write_ssid(wl, bss->idx, vif->cfg.ssid, vif->cfg.ssid_len);
 	b67_shm_write16(wl, B67_SHM_SHARED, B67_SHM_SH_TPL_END,
 			B67_TPL(B67_BSSES));
@@ -1720,7 +1717,7 @@ static void b67_mbss_end(struct b67_wl *wl, struct b67_bss *bss)
 	}
 	b67_cookie_write(wl, bss->idx, B67_MCASTCOOKIE_NONE);
 	b67_ssid_len(wl, bss->idx, 0, 0);
-	b67_shm_write16(wl, B67_SHM_SHARED, B67_SHM_SH_BSS_MASK,
+	b67_shm_write16(wl, B67_SHM_SHARED, wl->chip->regs->shm_bss_mask,
 			B67_BSSES - 1);
 	if (wl->tuned)
 		err = b67_mac_suspend(wl);
@@ -3072,11 +3069,11 @@ static void b67_mgd_bssid(struct b67_wl *wl, const u8 *bssid)
 		bssid = NULL;
 	if (bssid && wl->mgd.on) {
 		b67_shm_write16(wl, B67_SHM_SHARED,
-				B67_SHM_SH_STA_UNK(B67_AMT_BSSID), 4);
+				b67_shm_amt_info(wl, B67_AMT_BSSID), 4);
 		b67_amt_write(wl, B67_AMT_BSSID,
 			      b67_mgd_beacon_bssid(&wl->mgd.vif->bss_conf),
 			      B67_AMT_F_BSSID_STA);
-		b67_write_addr(wl, B67_SHM_SH_BSSID, bssid);
+		b67_write_addr(wl, wl->chip->regs->shm_bssid, bssid);
 		return;
 	}
 	b67_bssid_write(wl, bssid);
@@ -5395,9 +5392,8 @@ static void b67_slots_dump(struct b67_wl *wl, struct seq_file *s)
 			   test_bit(slot, ap->rows) ? "" :
 			   ", its address in another slot's AMT row");
 		b67_dump_amt(wl, s, slot);
-		b67_dump_shm(wl, s, "", B67_SHM_SH_STA_UNK(slot), 1);
-		b67_dump_shm(wl, s, "key word",
-			     B67_SHM_SH_KEYW_STA(slot), 1);
+		b67_dump_shm(wl, s, "", b67_shm_amt_info(wl, slot), 1);
+		b67_dump_shm(wl, s, "key word", b67_shm_keyw(wl, slot), 1);
 	}
 }
 
@@ -5543,12 +5539,12 @@ void b67_ap_dump(struct b67_wl *wl, struct seq_file *s)
 	b67_dump_shm(wl, s, "basic CCK rates", B67_SHM_SH_CCKBASIC, 16);
 	for (i = 0; i < B67_RATES_CCK; i++)
 		b67_dump_shm(wl, s, "power of a CCK response",
-			     B67_SHM_SH_PWR_CCK1 +
+			     wl->chip->regs->shm_pwr_cck1 +
 			     i * B67_SHM_SH_PWR_CCK_STEP, 1);
 	b67_dump_shm(wl, s, "retry limits", B67_SHM_SH_TXLMT, 4);
 	b67_dump_shm(wl, s, "address", B67_SHM_SH_BSS_ADDR, 3);
 	b67_dump_shm(wl, s, "BSSes", B67_SHM_SH_N_BSS, 1);
-	b67_dump_shm(wl, s, "BSS mask", B67_SHM_SH_BSS_MASK, 1);
+	b67_dump_shm(wl, s, "BSS mask", wl->chip->regs->shm_bss_mask, 1);
 	b67_dump_shm(wl, s, "BSSes, group bits, template end",
 		     B67_SHM_SH_N_BSS2, 3);
 	b67_dump_shm(wl, s, "group frame ID",
@@ -5556,7 +5552,7 @@ void b67_ap_dump(struct b67_wl *wl, struct seq_file *s)
 	b67_dump_shm(wl, s, "SSID lengths",
 		     B67_SHM_SH_SSIDLEN(first->idx) & ~1, 1);
 	b67_dump_shm(wl, s, "interface", B67_SHM_SH_MACADDR, 3);
-	b67_dump_shm(wl, s, "BSSID", B67_SHM_SH_BSSID, 3);
+	b67_dump_shm(wl, s, "BSSID", wl->chip->regs->shm_bssid, 3);
 	seq_printf(s, "DTIM count: %04x\nSSID entry:",
 		   b67_shm_read16(wl, B67_SHM_SCRATCH, B67_SHM_SC_DTIMC));
 	for (i = 0; i < B67_SRCHM_STRIDE; i++)
