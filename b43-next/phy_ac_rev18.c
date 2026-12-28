@@ -394,7 +394,8 @@ static void b43_phy_ac_rev18_idle_tssi_meas(struct b43_wldev *dev)
 
 /*
  * The kernel's bcma does not read the words that SROM rev 12 adds, and its
- * struct ssb_sprom has no field for them. They read as absent there.
+ * struct ssb_sprom has no field for them. They read as absent there, and
+ * b43_phy_ac_rev18_op_allocate() refuses the card.
  */
 static const u16 *b43_phy_ac_rev18_pa2ga(struct b43_wldev *dev,
 					 unsigned int core)
@@ -409,7 +410,9 @@ static const u16 *b43_phy_ac_rev18_pa2ga(struct b43_wldev *dev,
 /*
  * The board values come from SROM rev 12, and the FEM control table is that of
  * femctrl 2, sub-type 4, the MacBook Pro 2015. No capture shows the table of
- * another front end, so other boards do not start.
+ * another front end, so other boards do not start. Neither does one without
+ * its power amplifier words: the defaults of b43_phy_ac_est_pwr_lut() are those
+ * of 5 GHz, and the TX power would follow a wrong curve.
  */
 int b43_phy_ac_rev18_op_allocate(struct b43_wldev *dev)
 {
@@ -431,7 +434,13 @@ int b43_phy_ac_rev18_op_allocate(struct b43_wldev *dev)
 	for (core = 0; core < B43_PHY_AC_MAX_CORES; core++) {
 		const u16 *pa = b43_phy_ac_rev18_pa2ga(dev, core);
 
-		if (pa && pa[2])
+		if (!pa || !(pa[0] || pa[1])) {
+			b43err(dev->wl,
+			       "AC-PHY rev 18: no 2.4 GHz power amplifier words for core %u\n",
+			       core);
+			return -EOPNOTSUPP;
+		}
+		if (pa[2])
 			b43warn(dev->wl,
 				"AC-PHY: core %u has a third pa2ga word, not applied\n",
 				core);
@@ -1302,8 +1311,7 @@ static void b43_phy_ac_rev18_est_pwr_lut(struct b43_wldev *dev,
 	s32 w0, w1, w3;
 	s32 i;
 
-	if (!pa || b43_current_band(dev->wl) != NL80211_BAND_2GHZ ||
-	    !(pa[0] || pa[1])) {
+	if (!pa || b43_current_band(dev->wl) != NL80211_BAND_2GHZ) {
 		b43_phy_ac_est_pwr_lut(dev, core, grp, lut);
 		return;
 	}
