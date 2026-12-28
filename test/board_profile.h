@@ -696,11 +696,10 @@ static const struct board_profile PROFILE_BCM43602 = {
 	.pci_device = 0x43ba, .radio_ver = 0x2069, .radio_rev = 7,
 	.phy_rev = 18, .core_rev = 49,
 	/*
-	 * AC-PHY on a PCIe2 host core. phy_type 0 selects the AC-PHY type and
-	 * host_core 0 selects PCIe2. The boot phase reads core 0x83c from the
-	 * EROM.
+	 * txchain=0x7 and rxchain=0x7 (srom.txt). phy_type 0 selects the AC-PHY
+	 * type and host_core 0 a PCIe2 host core: the boot phase reads core
+	 * 0x83c from the EROM.
 	 */
-	/* txchain=0x7 and rxchain=0x7 (srom.txt) */
 	.num_cores = 3, .coremask = 0x7, .rxchain = 7,
 	/* ledbh0-3=0xff (srom.txt), so b43 uses its defaults */
 	.ledbh = { [0 ... 15] = 0xff },

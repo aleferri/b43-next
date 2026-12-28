@@ -225,6 +225,10 @@ PHY+radio+MAC 8197/8573 = 95.61%. "199 queues exhausted" counts the reads that
 the port makes of a register after the capture's values for it have run out.
 They get the last value written, or that of a read plan.
 
+The score covers the chip start alone. The script cuts both streams at the
+first MAC enable, so the calibrations, the watchdog, `adjust_txpower` and the
+down are not in it.
+
 Reads of the table write gate, PHY 0x019e, of
 0x0070 and of the registers that the temperature and idle-TSSI readings save do
 not come from the oracle but from the port's own writes (`AC_READ_MIRROR` of
