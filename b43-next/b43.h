@@ -803,6 +803,18 @@ struct b43_fw_header {
 	__be32 size;
 } __packed;
 
+/*
+ * Microcode with metadata (ver 2): size counts the code alone, then records
+ * of a big-endian u16 tag, a u16 length and the value, padded to 4 bytes, run
+ * to the end of the file. Unknown tags are skipped. b43-asm writes them from
+ * %cap, %equiv and %log.
+ */
+#define B43_FW_HDR_VER_META	2
+#define B43_FW_META_CAPS	1	/* u32: B43_FW_CAP_* */
+#define  B43_FW_CAP_NO_AMPDU_TX	BIT(0)	/* sends no A-MPDU: no TX block ack sessions */
+#define B43_FW_META_EQUIV	2	/* u16 major, u16 minor: the proprietary build it stands in for */
+#define B43_FW_META_LOG		3	/* u16 shared memory byte offset, u16 bytes: its log mailbox */
+
 /* Initial Value file format */
 #define B43_IV_OFFSET_MASK	0x7FFF
 #define B43_IV_32BIT		0x8000
@@ -1008,6 +1020,8 @@ struct b43_firmware {
 	/* Set to true, if we are using an opensource firmware.
 	 * Use this to check for proprietary vs opensource. */
 	bool opensource;
+	/* The microcode sends no A-MPDU (B43_FW_CAP_NO_AMPDU_TX). */
+	bool no_ampdu_tx;
 	/* Set to true, if the core needs a PCM firmware, but
 	 * we failed to load one. This is always false for
 	 * core rev > 10, as these don't need PCM firmware. */
