@@ -172,8 +172,6 @@ static unsigned int b43_phy_ac_op_get_default_chan(struct b43_wldev *dev)
 	return 36;
 }
 
-static void b43_phy_ac_txpwrctrl_setup(struct b43_wldev *dev, u16 freq);
-
 /*
  * The periodic work, split the way the b43 core splits it:
  *
@@ -1013,6 +1011,7 @@ static void b43_phy_ac_wd_flat_sweep(struct b43_wldev *dev)
 		b43_shm_read16(dev, B43_SHM_SHARED, off);
 }
 
+static void b43_phy_ac_txpwr_target_write(struct b43_wldev *dev);
 static void b43_phy_ac_farrow_setup(struct b43_wldev *dev,
 				    struct ieee80211_channel *channel);
 
@@ -2512,7 +2511,7 @@ bool b43_phy_ac_txpwr_recalc(struct b43_wldev *dev)
  * stock driver does (0x0846 before 0x0646). Called from the channel setup at
  * its two sites and from adjust_txpower().
  */
-void b43_phy_ac_txpwr_target_write(struct b43_wldev *dev)
+static void b43_phy_ac_txpwr_target_write(struct b43_wldev *dev)
 {
 	struct b43_phy_ac *ac = dev->phy.ac;
 	unsigned int cr;
@@ -2565,6 +2564,28 @@ void b43_phy_ac_est_pwr_lut(struct b43_wldev *dev, unsigned int core,
 }
 
 /*
+ * The CCK word that SROM rev 12 adds: zero from an older SROM, 0xffff where it
+ * is blank. The kernel's bcma does not read it.
+ */
+static u16 b43_phy_ac_pdoffsetcck(struct b43_wldev *dev)
+{
+#ifdef CONFIG_B43_NEXT_KERNEL_BUS
+	return 0xffff;
+#else
+	return dev->dev->bus_sprom->pdoffsetcck;
+#endif
+}
+
+static void b43_phy_ac_rev1_txpwr_index(struct b43_wldev *dev)
+{
+	struct b43_phy_ac *ac = dev->phy.ac;
+	unsigned int c;
+
+	for_each_set_bit(c, &ac->coremask, ac->num_cores)
+		b43_phy_maskset(dev, 0x0644 + c * 0x200, (u16)~0x007f, 0x0014);
+}
+
+/*
  * The programming half of txpwrctrl_setup(), for sub-band @grp: current
  * index, target power, the est_pwr LUT of every active core and table 0x21.
  * Separate because b43_phy_ac_down() issues the same sequence again, on the
@@ -2578,7 +2599,9 @@ static void b43_phy_ac_txpwrctrl_program(struct b43_wldev *dev,
 					 unsigned int grp)
 {
 	B43_AC_FN();
+	const struct b43_phy_ac_rev *rev = dev->phy.ac->rev;
 	u8 num_cores = dev->phy.ac->num_cores;
+	u16 cck = b43_phy_ac_pdoffsetcck(dev);
 	u32 ppr[24] = { 0 };
 	u8 core;
 
@@ -2599,7 +2622,17 @@ static void b43_phy_ac_txpwrctrl_program(struct b43_wldev *dev,
 	 * has 8 on every core and reads 0x00f8f8f8 on ch1, ch6 and ch11 at 20
 	 * MHz and ch6 at 40; the MacBookAir6,1 and the archer-t5e write zeros
 	 * (blank field).
+	 *
+	 * SROM rev 12 fills entry 17 as well, on 2.4 GHz. The MacBook Pro 2015
+	 * writes 7, 8 and 7 there for cores 0, 1 and 2, and its pdoffsetcck,
+	 * 0x1d07, has them as five bits per core. The layout rests on that one
+	 * card, and whether the bits are signed is not known.
+	 * [capture-ref: bcm43602-rev1/macbook-pro-2015 vfio-sta-2g6-20]
 	 */
+	if (b43_current_band(dev->wl) == NL80211_BAND_2GHZ && cck != 0xffff)
+		for_each_set_bit(core, &dev->phy.ac->coremask, num_cores)
+			ppr[17] |= (u32)((cck >> (5 * core)) & 0x1f) <<
+				   (8 * core);
 	for_each_set_bit(core, &dev->phy.ac->coremask, num_cores) {
 		const struct ssbn_sprom *sp = dev->dev->bus_sprom;
 		u32 o40, o80;
@@ -2627,16 +2660,12 @@ static void b43_phy_ac_txpwrctrl_program(struct b43_wldev *dev,
 	b43_phy_maskset(dev, 0x0072, (u16)~(0x4000), (0x4000));
 	b43_phy_maskset(dev, 0x0070, (u16)~0x8000, 0);
 
-	/* Per-core current index: 0x14. */
-	for_each_set_bit(core, &dev->phy.ac->coremask, num_cores) {
-		b43_phy_maskset(dev, 0x0644 + core * 0x0200, (u16)~0x007f, 0x0014);
-	}
+	rev->txpwr_index(dev);
 
-	/* Target power and control bits: 0xc8. */
-	b43_phy_maskset(dev, 0x0071, (u16)~0x00ff, 0x00c8);
+	b43_phy_maskset(dev, 0x0071, (u16)~0x00ff, rev->txpwrctrl_0071);
 	b43_phy_maskset(dev, 0x0071, (u16)~0x0700, 0x0400);
 	b43_phy_maskset(dev, 0x0070, (u16)~0x0800, 0);
-	b43_phy_maskset(dev, 0x0070, (u16)~(0x0400), (0x0400));
+	b43_phy_maskset(dev, 0x0070, (u16)~0x0400, rev->txpwrctrl_0070);
 
 	/*
 	 * Per-core target power, high core to low as the stock driver does. The
@@ -2654,13 +2683,13 @@ static void b43_phy_ac_txpwrctrl_program(struct b43_wldev *dev,
 		u16 lut[128];
 
 
-		b43_phy_ac_est_pwr_lut(dev, core, grp, lut);
+		rev->est_pwr_lut(dev, core, grp, lut);
 		b43_actab_write_bulk(dev, B43_ACTAB_ESTPWR(core), 0, 16, 128, lut);
 	}
 	b43_actab_write_bulk(dev, 0x21, 0, 32, 24, ppr);
 }
 
-static void b43_phy_ac_txpwrctrl_setup(struct b43_wldev *dev, u16 freq)
+void b43_phy_ac_txpwrctrl_setup(struct b43_wldev *dev, u16 freq)
 {
 	B43_AC_FN();
 	unsigned int grp = b43_phy_ac_pa5g_group(dev, freq);
@@ -2838,7 +2867,7 @@ static void b43_phy_ac_run_samples(struct b43_wldev *dev, u16 nsamp,
  *   24165-24166, 24425-24426, 24541-24542, 24750-24751, 24866-24867,
  *   24973-24974, 25290-25291, 25397-25398, 25662-25663]
  */
-static void b43_phy_ac_cca_pulse(struct b43_wldev *dev)
+static void b43_phy_ac_rev1_cca_pulse(struct b43_wldev *dev)
 {
 	B43_AC_FN();
 	struct b43_phy_ac *phy_ac = dev->phy.ac;
@@ -2854,6 +2883,11 @@ static void b43_phy_ac_cca_pulse(struct b43_wldev *dev)
 	phy_ac->status_mask &= ~B43_PHY_AC_STATE_CCA_RESET;
 	b43_phy_ac_force_clock(dev, false);
 	udelay(2);
+}
+
+static void b43_phy_ac_cca_pulse(struct b43_wldev *dev)
+{
+	dev->phy.ac->rev->cca_pulse(dev);
 }
 
 /*
@@ -5387,12 +5421,8 @@ static void b43_phy_ac_txpwrctrl_enable(struct b43_wldev *dev)
 	 * The 0x0644 pair is absent on a first bring-up. The 0x14 is not
 	 * derivable from the SROM; see docs/retrace-todo.md.
 	 */
-	if (!(dev->phy.ac->status_mask & B43_PHY_AC_STATE_FIRST_BRINGUP)) {
-		for_each_set_bit(c, &dev->phy.ac->coremask, num_cores) {
-			b43_phy_maskset(dev, 0x0644 + c * 0x200,
-					(u16)~0x007f, 0x0014);
-		}
-	}
+	if (!(dev->phy.ac->status_mask & B43_PHY_AC_STATE_FIRST_BRINGUP))
+		b43_phy_ac_rev1_txpwr_index(dev);
 
 	for_each_set_bit(c, &dev->phy.ac->coremask, num_cores) {
 		b43_phy_maskset(dev, 0x0678 + c * 0x200, (u16)~0x0004, 0x0000);
@@ -5780,7 +5810,7 @@ static void b43_phy_ac_op_pwork_60sec(struct b43_wldev *dev)
  * [capture-ref: router-data/d6220/hot-sweep.zip!segmenti/01-up-ch36-bw20.txt;
  *   26010-26014, 29004-29008]
  */
-static void b43_phy_ac_afe_gain_regs(struct b43_wldev *dev, bool gain_word)
+void b43_phy_ac_afe_gain_regs(struct b43_wldev *dev, bool gain_word)
 {
 	struct b43_phy_ac *ac = dev->phy.ac;
 	unsigned int c;
@@ -5788,9 +5818,7 @@ static void b43_phy_ac_afe_gain_regs(struct b43_wldev *dev, bool gain_word)
 	B43_AC_FN();
 	b43_phy_maskset(dev, 0x0070, (u16)~0xe000, 0xe000);
 	if (gain_word)
-		for_each_set_bit(c, &ac->coremask, ac->num_cores)
-			b43_phy_maskset(dev, 0x0644 + c * 0x200, (u16)~0x007f,
-					0x0014);
+		ac->rev->txpwr_index(dev);
 	for_each_set_bit(c, &ac->coremask, ac->num_cores)
 		b43_phy_maskset(dev, 0x0678 + c * 0x200, (u16)~0x0004, 0);
 }
@@ -6023,7 +6051,7 @@ void b43_phy_ac_pwr_report(struct b43_wldev *dev)
 		const u16 *pa = g ? pi->pa2ga : &pi->pa5ga[ac->pa5g_grp * 3];
 		u16 lut[128], sub[9];
 
-		b43_phy_ac_est_pwr_lut(dev, c, ac->pa5g_grp, lut);
+		ac->rev->est_pwr_lut(dev, c, ac->pa5g_grp, lut);
 		for (i = 0; i < 8; i++)
 			sub[i] = lut[i * 16];
 		sub[8] = lut[127];
@@ -11153,7 +11181,12 @@ B43_CAL_TABLE(b43_phy_ac_cal_entries) = {
 
 const struct b43_phy_ac_rev b43_phy_ac_rev1 = {
 	.txgain_2g		= b43_actab_txgain_2g_rev1,
+	.txpwrctrl_0071		= 0x00c8,
+	.txpwrctrl_0070		= 0x0400,
+	.cca_pulse		= b43_phy_ac_rev1_cca_pulse,
 	.idle_tssi_meas		= b43_phy_ac_idle_tssi_meas,
+	.txpwr_index		= b43_phy_ac_rev1_txpwr_index,
+	.est_pwr_lut		= b43_phy_ac_est_pwr_lut,
 };
 
 const struct b43_phy_operations b43_phyops_ac = {
@@ -11196,7 +11229,7 @@ const struct b43_phy_operations b43_phyops_ac_rev18 = {
 	.switch_channel		= b43_phy_ac_rev18_op_switch_channel,
 	.get_default_chan	= b43_phy_ac_op_get_default_chan,
 	.recalc_txpower		= b43_phy_ac_op_recalc_txpower,
-	.adjust_txpower		= b43_phy_ac_rev18_op_adjust_txpower,
+	.adjust_txpower		= b43_phy_ac_op_adjust_txpower,
 	.pwork_1sec		= b43_phy_ac_rev18_op_pwork_1sec,
 	.pwork_60sec		= b43_phy_ac_rev18_op_pwork_60sec,
 	.channel_calibrate	= b43_phy_ac_rev18_op_channel_calibrate,

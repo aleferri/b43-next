@@ -454,12 +454,6 @@ static const struct b43_phy_ac_tx_limit b43_phy_ac_rev18_tx_limits[] = {
 	{ }
 };
 
-const struct b43_phy_ac_rev b43_phy_ac_rev18 = {
-	.txgain_2g		= b43_actab_txgain_2g_rev18,
-	.tx_limits		= b43_phy_ac_rev18_tx_limits,
-	.idle_tssi_meas		= b43_phy_ac_rev18_idle_tssi_meas,
-};
-
 /*
  * PHY half of the AFE stage on rev 18. macOS clears bit 0 of 0x05a0 here.
  * b43_phy_ac_rev18_set_pdet() sets it again.
@@ -1400,16 +1394,6 @@ static void b43_phy_ac_rev18_txpwr_index(struct b43_wldev *dev)
 	}
 }
 
-/* As b43_phy_ac_rev18_pa2ga(), 0xffff where absent. */
-static u16 b43_phy_ac_rev18_pdoffsetcck(struct b43_wldev *dev)
-{
-#ifdef CONFIG_B43_NEXT_KERNEL_BUS
-	return 0xffff;
-#else
-	return dev->dev->bus_sprom->pdoffsetcck;
-#endif
-}
-
 /*
  * The est_pwr table of one core on 2.4 GHz. SROM rev 12 has four words where
  * rev 11 has three, and the function differs from b43_ppr_est_pwr(): it rounds
@@ -1444,137 +1428,6 @@ static void b43_phy_ac_rev18_est_pwr_lut(struct b43_wldev *dev,
 
 		lut[i] = num > 0 ? min(num / (16384 * (128 - i)), 0x7f) : 0;
 	}
-}
-
-/*
- * As b43_phy_ac_txpwrctrl_setup(), but 0x0071 gets 0x96 and not 0xc8, bit 10
- * of 0x0070 stays clear, and the index write is that of rev 18. All four sta
- * captures, 2.4 and 5 GHz, have these values. macOS also writes 0x0643 of each
- * core here, 0x39, 0x3f and 0x39. They differ by core and may belong to the
- * board, so the port leaves them out.
- * [capture-ref: bcm43602-rev1/macbook-pro-2015 vfio-sta-2g6-20]
- */
-static void b43_phy_ac_rev18_txpwrctrl_setup(struct b43_wldev *dev, u16 freq)
-{
-	B43_AC_FN();
-	struct b43_phy_ac *ac = dev->phy.ac;
-	unsigned int grp = b43_phy_ac_pa5g_group(dev, freq);
-	u32 ppr[24] = { 0 };
-	unsigned int core;
-	u16 cck = b43_phy_ac_rev18_pdoffsetcck(dev);
-
-	ac->pa5g_grp = (u8)grp;
-
-	B43_PHY_AC_REQUIRE(dev,
-			   B43_PHY_AC_STATE_RX_WAITED |
-			   B43_PHY_AC_STATE_RX_OFDM,
-			   B43_PHY_AC_STATE_RX_CCK |
-			   B43_PHY_AC_STATE_CLIP_ALL_DIS |
-			   B43_PHY_AC_STATE_CCA_RESET |
-			   B43_PHY_AC_STATE_MAC_EN);
-
-	/*
-	 * Table 0x21, see b43_phy_ac_txpwrctrl_program(). On 2.4 GHz macOS also
-	 * fills entry 17, with 7, 8 and 7 for cores 0, 1 and 2. The pdoffsetcck
-	 * word of the card, 0x1d07, has them as five bits per core. That layout
-	 * was worked out from this one card, and whether the bits are signed is
-	 * not known.
-	 */
-	if (b43_current_band(dev->wl) == NL80211_BAND_2GHZ && cck != 0xffff)
-		for_each_set_bit(core, &ac->coremask, ac->num_cores)
-			ppr[17] |= (u32)((cck >> (5 * core)) & 0x1f) <<
-				   (8 * core);
-	for_each_set_bit(core, &ac->coremask, ac->num_cores) {
-		const struct ssbn_sprom *sp = dev->dev->bus_sprom;
-		u32 o40, o80;
-
-		if (b43_current_band(dev->wl) == NL80211_BAND_2GHZ) {
-			if (sp->pdoffset2g40mvalid)
-				break;
-			ppr[5] |= (u32)(u8)sign_extend32(sp->pdoffset2g40ma[core],
-							 3) << (8 * core);
-			continue;
-		}
-		o40 = (sp->pdoffset40ma[core] >> (4 * grp)) & 0xf;
-		o80 = (sp->pdoffset80ma[core] >> (4 * grp)) & 0xf;
-		ppr[1] |= o40 << (8 * core);
-		ppr[5] |= o40 << (8 * core);
-		ppr[6] |= o40 << (8 * core);
-		ppr[10] |= o80 << (8 * core);
-	}
-
-	b43_phy_maskset(dev, 0x0072, (u16)~0x0001, 0x0001);
-	b43_phy_maskset(dev, 0x0070, (u16)~0x8000, 0x0000);
-	b43_phy_maskset(dev, 0x0070, (u16)~0x0100, 0x0100);
-	b43_phy_maskset(dev, 0x0072, (u16)~0x4000, 0x0000);
-	b43_phy_maskset(dev, 0x0072, (u16)~0x4000, 0x4000);
-	b43_phy_maskset(dev, 0x0070, (u16)~0x8000, 0x0000);
-
-	b43_phy_ac_rev18_txpwr_index(dev);
-
-	b43_phy_maskset(dev, 0x0071, (u16)~0x00ff, 0x0096);
-	b43_phy_maskset(dev, 0x0071, (u16)~0x0700, 0x0400);
-	b43_phy_maskset(dev, 0x0070, (u16)~0x0800, 0x0000);
-	b43_phy_maskset(dev, 0x0070, (u16)~0x0400, 0x0000);
-
-	b43_phy_ac_txpwr_target_write(dev);
-
-	for_each_set_bit(core, &ac->coremask, ac->num_cores) {
-		u16 lut[128];
-
-		b43_phy_ac_rev18_est_pwr_lut(dev, core, grp, lut);
-		b43_actab_write_bulk(dev, B43_ACTAB_ESTPWR(core), 0, 16, 128,
-				     lut);
-	}
-	b43_actab_write_bulk(dev, 0x21, 0, 32, 24, ppr);
-}
-
-/* As b43_phy_ac_afe_gain_regs(), with the index write of rev 18. */
-static void b43_phy_ac_rev18_afe_gain_regs(struct b43_wldev *dev,
-					   bool gain_word)
-{
-	B43_AC_FN();
-	struct b43_phy_ac *ac = dev->phy.ac;
-	unsigned int c;
-
-	b43_phy_maskset(dev, 0x0070, (u16)~0xe000, 0xe000);
-	if (gain_word)
-		b43_phy_ac_rev18_txpwr_index(dev);
-	for_each_set_bit(c, &ac->coremask, ac->num_cores)
-		b43_phy_maskset(dev, 0x0678 + c * 0x200, (u16)~0x0004, 0);
-}
-
-/*
- * As b43_phy_ac_op_adjust_txpower(), for the rev 18 functions it calls: the
- * shared one puts the est_pwr tables and 0x0070 back to what rev 1 has. The
- * port has 20 MHz only, so there is no pass for a 20 MHz cap in a wider
- * channel.
- */
-void b43_phy_ac_rev18_op_adjust_txpower(struct b43_wldev *dev)
-{
-	B43_AC_FN();
-	struct b43_phy_ac *ac = dev->phy.ac;
-	u16 gate;
-
-	b43_mac_suspend(dev);
-	b43_cal_begin(dev, B43_CAL_TXPWR);
-
-	b43_phy_ac_bss_cc_update(dev, B43_PHY_AC_CHAIN_TXPWR);
-	b43_shm_write16(dev, B43_SHM_SHARED, B43_SHM_SH_BEACPWROFF_AC,
-			b43_phy_ac_beacon_phyctl1(dev, B43_PHY_AC_CHAIN_TXPWR));
-	b43_shm_write16(dev, B43_SHM_SHARED, 0x00d0, 0x0000);
-	b43_phy_ac_chainmask_block(dev, B43_PHY_AC_CHAIN_TXPWR);
-	b43_phy_ac_prb_rsp_rate_po(dev, B43_PHY_AC_CHAIN_TXPWR);
-
-	gate = b43_phy_ac_rev18_gate_lock(dev);
-	b43_phy_ac_rev18_txpwrctrl_setup(dev, ac->cal_freq);
-	b43_phy_ac_rev18_gate_unlock(dev, gate);
-	b43_phy_ac_rev18_afe_gain_regs(dev, !(ac->status_mask &
-					      B43_PHY_AC_STATE_FIRST_BRINGUP));
-
-	b43_phy_ac_pwr_report(dev);
-	b43_mac_enable(dev);
-	ac->txpwr_adjust_due = false;
 }
 
 /*
@@ -2545,7 +2398,7 @@ int b43_phy_ac_rev18_op_switch_channel(struct b43_wldev *dev, unsigned int new_c
 	gate = b43_phy_ac_rev18_gate_lock(dev);
 
 	B43_AC_BLOCK(dev, "txpwrctrl_setup");
-	b43_phy_ac_rev18_txpwrctrl_setup(dev, channel->center_freq);
+	b43_phy_ac_txpwrctrl_setup(dev, channel->center_freq);
 
 	b43_phy_ac_rev18_gate_unlock(dev, gate);
 	/*
@@ -2553,8 +2406,8 @@ int b43_phy_ac_rev18_op_switch_channel(struct b43_wldev *dev, unsigned int new_c
 	 * cal_restore() has it wherever block D ran.
 	 */
 	B43_AC_BLOCK(dev, "afe_gain");
-	b43_phy_ac_rev18_afe_gain_regs(dev, !(dev->phy.ac->status_mask &
-					     B43_PHY_AC_STATE_FIRST_BRINGUP));
+	b43_phy_ac_afe_gain_regs(dev, !(dev->phy.ac->status_mask &
+				       B43_PHY_AC_STATE_FIRST_BRINGUP));
 	b43_mhf_maskset(dev, 3, (u16)~0x0040, 0x0040);
 	b43_ofdm_pctl1_update(dev);
 	/*
@@ -2634,3 +2487,21 @@ int b43_phy_ac_rev18_op_switch_channel(struct b43_wldev *dev, unsigned int new_c
 	dev->phy.ac->tuned = true;
 	return 0;
 }
+
+/*
+ * macOS writes 0x96 to the low byte of 0x0071 and keeps bit 10 of 0x0070 clear
+ * in all four sta captures, on 2.4 and 5 GHz. It also writes 0x0643 of each
+ * core with the TX power control. The values differ by core, 0x39, 0x3f and
+ * 0x39 at the chip starts, and may belong to the board, so they are left out.
+ * [capture-ref: bcm43602-rev1/macbook-pro-2015 vfio-sta-2g6-20]
+ */
+const struct b43_phy_ac_rev b43_phy_ac_rev18 = {
+	.txgain_2g		= b43_actab_txgain_2g_rev18,
+	.tx_limits		= b43_phy_ac_rev18_tx_limits,
+	.txpwrctrl_0071		= 0x0096,
+	.txpwrctrl_0070		= 0x0000,
+	.cca_pulse		= b43_phy_ac_rev18_reset_cca,
+	.idle_tssi_meas		= b43_phy_ac_rev18_idle_tssi_meas,
+	.txpwr_index		= b43_phy_ac_rev18_txpwr_index,
+	.est_pwr_lut		= b43_phy_ac_rev18_est_pwr_lut,
+};

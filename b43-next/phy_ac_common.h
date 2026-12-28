@@ -68,7 +68,8 @@ unsigned int b43_phy_ac_idle_tssi_passes(struct b43_wldev *dev);
 bool b43_phy_ac_rfseq_wait_done(struct b43_wldev *dev, u16 busy,
 				unsigned int turns);
 bool b43_phy_ac_txpwr_recalc(struct b43_wldev *dev);
-void b43_phy_ac_txpwr_target_write(struct b43_wldev *dev);
+void b43_phy_ac_txpwrctrl_setup(struct b43_wldev *dev, u16 freq);
+void b43_phy_ac_afe_gain_regs(struct b43_wldev *dev, bool gain_word);
 void b43_phy_ac_bss_cc_update(struct b43_wldev *dev,
 			      enum b43_phy_ac_chain_site site);
 u16 b43_phy_ac_beacon_phyctl1(struct b43_wldev *dev,
@@ -171,7 +172,6 @@ int b43_phy_ac_rev18_op_init(struct b43_wldev *dev);
 void b43_phy_ac_rev18_op_software_rfkill(struct b43_wldev *dev, bool blocked);
 void b43_phy_ac_rev18_op_switch_analog(struct b43_wldev *dev, bool on);
 int b43_phy_ac_rev18_op_switch_channel(struct b43_wldev *dev, unsigned int new_channel);
-void b43_phy_ac_rev18_op_adjust_txpower(struct b43_wldev *dev);
 void b43_phy_ac_rev18_op_pwork_1sec(struct b43_wldev *dev);
 void b43_phy_ac_rev18_op_pwork_60sec(struct b43_wldev *dev);
 void b43_phy_ac_rev18_op_channel_calibrate(struct b43_wldev *dev,

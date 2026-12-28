@@ -363,7 +363,15 @@ struct b43_phy_ac_rev {
 	const u16 (*txgain_2g)[3];
 	/* NULL where the limits are those of the locale tables */
 	const struct b43_phy_ac_tx_limit *tx_limits;
+	/* The low byte of 0x0071 and bit 10 of 0x0070 with the TX power control on */
+	u16 txpwrctrl_0071;
+	u16 txpwrctrl_0070;
+	void (*cca_pulse)(struct b43_wldev *dev);
 	void (*idle_tssi_meas)(struct b43_wldev *dev);
+	/* The TX power index of each core, 0x0644 */
+	void (*txpwr_index)(struct b43_wldev *dev);
+	void (*est_pwr_lut)(struct b43_wldev *dev, unsigned int core,
+			    unsigned int grp, u16 *lut);
 };
 
 struct b43_phy_ac {
