@@ -5028,7 +5028,8 @@ static void b43_ps_release(struct b43_wl *wl)
 }
 
 /* Send a null frame or a PS-Poll to the AP at the lowest rate. */
-static void b43_ps_send(struct b43_wl *wl, struct sk_buff *skb, bool pm)
+static void b43_ps_send(struct b43_wl *wl, struct ieee80211_vif *vif,
+			struct sk_buff *skb, bool pm)
 {
 	if (!skb)
 		return;
@@ -5038,7 +5039,7 @@ static void b43_ps_send(struct b43_wl *wl, struct sk_buff *skb, bool pm)
 	skb_set_queue_mapping(skb, IEEE80211_AC_VO);
 	IEEE80211_SKB_CB(skb)->flags |= IEEE80211_TX_CTL_USE_MINRATE;
 	rcu_read_lock();
-	if (ieee80211_tx_prepare_skb(wl->hw, wl->vif, skb,
+	if (ieee80211_tx_prepare_skb(wl->hw, vif, skb,
 				     b43_current_band(wl), NULL))
 		b43_op_tx(wl->hw, NULL, skb);
 	rcu_read_unlock();
@@ -5046,7 +5047,29 @@ static void b43_ps_send(struct b43_wl *wl, struct sk_buff *skb, bool pm)
 
 static void b43_ps_send_null(struct b43_wl *wl, bool pm)
 {
-	b43_ps_send(wl, ieee80211_nullfunc_get(wl->hw, wl->vif, -1, true), pm);
+	b43_ps_send(wl, wl->vif,
+		    ieee80211_nullfunc_get(wl->hw, wl->vif, -1, true), pm);
+}
+
+/* A null frame on VO from the AP of @vif to its station @sta */
+void b43_ap_send_null(struct b43_wl *wl, struct ieee80211_vif *vif,
+		      struct ieee80211_sta *sta)
+{
+	struct ieee80211_hdr_3addr *hdr;
+	struct sk_buff *skb;
+
+	skb = dev_alloc_skb(wl->hw->extra_tx_headroom + sizeof(*hdr));
+	if (!skb)
+		return;
+	skb_reserve(skb, wl->hw->extra_tx_headroom);
+	hdr = skb_put_zero(skb, sizeof(*hdr));
+	hdr->frame_control = cpu_to_le16(IEEE80211_FTYPE_DATA |
+					 IEEE80211_STYPE_NULLFUNC |
+					 IEEE80211_FCTL_FROMDS);
+	memcpy(hdr->addr1, sta->addr, ETH_ALEN);
+	memcpy(hdr->addr2, vif->addr, ETH_ALEN);
+	memcpy(hdr->addr3, vif->addr, ETH_ALEN);
+	b43_ps_send(wl, vif, skb, false);
 }
 
 /*
@@ -5055,14 +5078,17 @@ static void b43_ps_send_null(struct b43_wl *wl, bool pm)
  * on another FIFO. The cause is not known.
  *
  * So while an A-MPDU is out, check every B43_AMPDU_KICK_MS whether any
- * A-MPDU TX status came; if one is pending and none came, send the AP a
- * null frame on VO. Not while dozing (the null frame would wake the station
- * at the AP) and not as an AP, where no stall was seen.
+ * A-MPDU TX status came; if one is pending and none came, send a null frame
+ * on VO: a station to its AP, unless it dozes (the null frame would wake it
+ * there), and an AP to the stations its A-MPDUs are out for.
  */
 static bool b43_ampdu_kick_wanted(struct b43_wl *wl)
 {
-	return wl->vif && wl->vif->type == NL80211_IFTYPE_STATION &&
-	       wl->vif->cfg.assoc;
+	if (!wl->vif)
+		return false;
+	if (wl->vif->type == NL80211_IFTYPE_STATION)
+		return wl->vif->cfg.assoc;
+	return b43_is_mode(wl, NL80211_IFTYPE_AP);
 }
 
 void b43_ampdu_kick_arm(struct b43_wldev *dev)
@@ -5103,7 +5129,10 @@ static void b43_ampdu_kick_work(struct work_struct *work)
 	}
 	if (stuck && !dev->ps) {
 		b43dbg(wl, "A-MPDU TX status overdue, a null frame on VO\n");
-		b43_ps_send_null(wl, false);
+		if (b43_is_mode(wl, NL80211_IFTYPE_AP))
+			b43_ampdu_tx_kick(wl);
+		else
+			b43_ps_send_null(wl, false);
 	}
 	if (pending)
 		b43_ampdu_kick_arm(dev);
@@ -5242,7 +5271,7 @@ void b43_ps_rx(struct b43_wldev *dev, struct sk_buff *skb)
 	if (held != (!dev->ps_tbtt || dev->ps_poll))
 		b43_power_saving_ctl_bits(dev, 0);
 	if (poll)
-		b43_ps_send(wl, ieee80211_pspoll_get(wl->hw, vif), true);
+		b43_ps_send(wl, vif, ieee80211_pspoll_get(wl->hw, vif), true);
 }
 
 /* mac80211 allows power save while associated, with power save enabled. */

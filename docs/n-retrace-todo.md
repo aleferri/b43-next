@@ -13,6 +13,10 @@ are from `cold-2g6-20`.
   uploads. It does not end the RT-AC56U's BCM43217's: about 90 a load, reason
   6, PHY error 0x0004 (Flatstik, #165). To find: their MPDUs and bytes against
   the preload, in the function's debug line, there and on the HP.
+- The BCM4331's check for an overdue A-MPDU (`b43_ampdu_kick_work()`) on the
+  N-PHY and as an AP, for the RT-AC56U's BCM43217's TCP downloads, about 95
+  Mbit/s or about 5 at random (Flatstik, #165). To confirm: `A-MPDU TX status
+  overdue` in the debug log of a slow one, and the downloads with it.
 - A-MPDU members at least 4 us apart (`b43_ampdu_tx_density()`), from
   reverbd's A/B of wl and b43-next on the virtual 43217 only (#54). To
   confirm: a two-stream client's HT40 upload on the RT-AC56U, and wl's null

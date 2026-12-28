@@ -2351,7 +2351,7 @@ unsigned int b43_dma_tx_ampdu(struct b43_wldev *dev, u8 queue_prio,
 		}
 	}
 	ring->ampdu_pending++;
-	if (dev->phy.type == B43_PHYTYPE_HT)
+	if (dev->phy.type == B43_PHYTYPE_HT || dev->phy.type == B43_PHYTYPE_N)
 		b43_ampdu_kick_arm(dev);
 	if (free_slots(ring) < TX_SLOTS_MAX) {
 		b43_stop_queue(dev, queue_prio);
