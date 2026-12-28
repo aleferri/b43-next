@@ -244,7 +244,7 @@ static u16 b43_phy_ac_rev18_idle_tssi_sample(struct b43_wldev *dev,
  * and in 0x040f, of which it puts back bit 0x0200 only.
  * [capture-ref: bcm43602-rev1/macbook-pro-2015 vfio-sta-2g6-20]
  */
-void b43_phy_ac_rev18_idle_tssi_meas(struct b43_wldev *dev)
+static void b43_phy_ac_rev18_idle_tssi_meas(struct b43_wldev *dev)
 {
 	static const u16 saved_regs[] = {
 		0x0747, 0x0732, 0x0733, 0x0734, 0x0722, 0x0727, 0x073c,
@@ -436,7 +436,7 @@ int b43_phy_ac_rev18_op_allocate(struct b43_wldev *dev)
 				"AC-PHY: core %u has a third pa2ga word, not applied\n",
 				core);
 	}
-	return b43_phy_ac_op_allocate(dev);
+	return b43_phy_ac_allocate(dev, &b43_phy_ac_rev18);
 }
 
 /*
@@ -446,7 +446,7 @@ int b43_phy_ac_rev18_op_allocate(struct b43_wldev *dev)
  * sometimes takes the masks 2 and 2, for a reason not known.
  * [capture-ref: bcm43602-rev1/macbook-pro-2015 vfio-sta-2g6-20]
  */
-const struct b43_phy_ac_tx_limit b43_phy_ac_rev18_tx_limits[] = {
+static const struct b43_phy_ac_tx_limit b43_phy_ac_rev18_tx_limits[] = {
 	{  1,  1, 76, 72, 0x1, 0x1 },
 	{  2, 11, 78, 74, 0x5, 0x5 },
 	{ 12, 12, 74, 64, 0x7, 0x7 },
@@ -454,14 +454,11 @@ const struct b43_phy_ac_tx_limit b43_phy_ac_rev18_tx_limits[] = {
 	{ }
 };
 
-/* The state of phy_ac.c, with the 2.4 GHz tables of this revision. */
-void b43_phy_ac_rev18_op_prepare_structs(struct b43_wldev *dev)
-{
-	b43_phy_ac_op_prepare_structs(dev);
-	dev->phy.ac->txgain_2g = b43_actab_txgain_2g_rev18;
-	dev->phy.ac->idle_tssi_meas = b43_phy_ac_rev18_idle_tssi_meas;
-	dev->phy.ac->tx_limits = b43_phy_ac_rev18_tx_limits;
-}
+const struct b43_phy_ac_rev b43_phy_ac_rev18 = {
+	.txgain_2g		= b43_actab_txgain_2g_rev18,
+	.tx_limits		= b43_phy_ac_rev18_tx_limits,
+	.idle_tssi_meas		= b43_phy_ac_rev18_idle_tssi_meas,
+};
 
 /*
  * PHY half of the AFE stage on rev 18. macOS clears bit 0 of 0x05a0 here.

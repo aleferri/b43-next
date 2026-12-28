@@ -354,19 +354,21 @@ struct b43_phy_ac_tx_limit {
 	u8 nsts1;
 };
 
-struct b43_phy_ac {
-	/*
-	 * The 2.4 GHz TX gain table where it is not the usual one, set by
-	 * the prepare_structs op of the PHY revision; NULL otherwise.
-	 */
+/*
+ * What the code shared by the PHY revisions takes from each of them. The steps
+ * of the bring-up and of the channel switch that a revision does in its own way
+ * are in its ops table.
+ */
+struct b43_phy_ac_rev {
 	const u16 (*txgain_2g)[3];
-	/*
-	 * The idle-TSSI measurement of the calibration where it is not the
-	 * usual one, set as the tables above; NULL otherwise.
-	 */
-	void (*idle_tssi_meas)(struct b43_wldev *dev);
-	/* The board's own TX limits, set as the tables above; NULL otherwise. */
+	/* NULL where the limits are those of the locale tables */
 	const struct b43_phy_ac_tx_limit *tx_limits;
+	void (*idle_tssi_meas)(struct b43_wldev *dev);
+};
+
+struct b43_phy_ac {
+	/* Set by the allocate op, never NULL */
+	const struct b43_phy_ac_rev *rev;
 	/* physical core count (PHY reg 0x0b & 0x07), set by probe_cores */
 	u8 num_cores;
 	/*
@@ -708,6 +710,8 @@ bool b43_phy_ac_require_failed(struct b43_wldev *dev, u16 want, u16 forbid,
 	B43_PHY_AC_REQUIRE(dev, B43_PHY_AC_STATE_HELD,			\
 			   B43_PHY_AC_STATE_HELD_FORBID | (forbid))
 
+extern const struct b43_phy_ac_rev b43_phy_ac_rev1;
+extern const struct b43_phy_ac_rev b43_phy_ac_rev18;
 extern const struct b43_phy_operations b43_phyops_ac;
 extern const struct b43_phy_operations b43_phyops_ac_rev18;
 

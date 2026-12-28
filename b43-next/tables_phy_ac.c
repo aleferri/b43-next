@@ -384,7 +384,7 @@ static const u16 acphy_txgain_epa_5g_2069rev4[128][3] = {
  * 2.4 GHz, 384 of 384 words on both. The symbol of the same name in
  * wlD6220.o (7.14.89, .data + 0x5c7b0) holds the same 384 words.
  */
-static const u16 acphy_txgain_epa_2g_2069rev4[128][3] = {
+const u16 b43_actab_txgain_2g_rev1[128][3] = {
 	{ 0x0044, 0xffff, 0xa7ff },
 	{ 0x0040, 0xffff, 0xa7ff },
 	{ 0x003f, 0xffff, 0xa7ef },
@@ -656,7 +656,7 @@ const u16 b43_actab_txgain_2g_rev18[128][3] = {
 const u16 (*b43_actab_get_tx_gain_table(struct b43_wldev *dev))[3]
 {
 	if (b43_current_band(dev->wl) == NL80211_BAND_2GHZ)
-		return dev->phy.ac->txgain_2g ?: acphy_txgain_epa_2g_2069rev4;
+		return dev->phy.ac->rev->txgain_2g;
 	return acphy_txgain_epa_5g_2069rev4;
 }
 

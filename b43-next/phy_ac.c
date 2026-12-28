@@ -101,19 +101,25 @@ static bool b43_phy_ac_rev_supported(struct b43_wldev *dev)
 	return dev->phy.rev <= 1;
 }
 
-int b43_phy_ac_op_allocate(struct b43_wldev *dev)
+int b43_phy_ac_allocate(struct b43_wldev *dev, const struct b43_phy_ac_rev *rev)
 {
 	struct b43_phy_ac *phy_ac;
 
 	phy_ac = devm_kzalloc(dev->dev->dev, sizeof(*phy_ac), GFP_KERNEL);
 	if (!phy_ac)
 		return -ENOMEM;
+	phy_ac->rev = rev;
 	dev->phy.ac = phy_ac;
 	/* The host flags reach the cells only from the bring-up's point */
 	dev->mhf_hold = true;
 	INIT_DELAYED_WORK(&dev->phy.work, b43_phy_ac_radar_work);
 
 	return 0;
+}
+
+static int b43_phy_ac_op_allocate(struct b43_wldev *dev)
+{
+	return b43_phy_ac_allocate(dev, &b43_phy_ac_rev1);
 }
 
 /*
@@ -225,9 +231,10 @@ static void b43_phy_ac_op_adjust_txpower(struct b43_wldev *dev)
 /*
  * prepare_structs is called by the b43 core after allocate and before init.
  */
-void b43_phy_ac_op_prepare_structs(struct b43_wldev *dev)
+static void b43_phy_ac_op_prepare_structs(struct b43_wldev *dev)
 {
 	struct b43_phy_ac *phy_ac = dev->phy.ac;
+	const struct b43_phy_ac_rev *rev = phy_ac->rev;
 	bool attached;
 	u16 pmu_req;
 	unsigned int i;
@@ -247,6 +254,7 @@ void b43_phy_ac_op_prepare_structs(struct b43_wldev *dev)
 
 	memset(phy_ac, 0, sizeof(*phy_ac));
 
+	phy_ac->rev = rev;
 	phy_ac->attach_preamble_done = attached;
 	phy_ac->status_mask = pmu_req;
 	/* 0x?678 as every capture reads it, until the first save */
@@ -1406,7 +1414,7 @@ b43_phy_ac_tx_limit(const struct b43_phy_ac *ac)
 {
 	const struct b43_phy_ac_tx_limit *l;
 
-	for (l = ac->tx_limits; l && l->first; l++)
+	for (l = ac->rev->tx_limits; l && l->first; l++)
 		if (ac->cal_channel >= l->first && ac->cal_channel <= l->last)
 			return l;
 	return NULL;
@@ -1577,9 +1585,9 @@ static const struct b43_ppr *b43_phy_ac_rate_dist(struct b43_wldev *dev)
 {
 	const struct b43_phy_ac *ac = dev->phy.ac;
 
-	if (dev->dev->chip_id == 0x4360 || ac->tx_limits)
-		return &ac->txpwr_dist;
-	return &ac->txpwr_spacing_dist;
+	if (dev->dev->chip_id == 0x4352)
+		return &ac->txpwr_spacing_dist;
+	return &ac->txpwr_dist;
 }
 
 /*
@@ -7044,14 +7052,6 @@ static void b43_phy_ac_cal_rx_gate(struct b43_wldev *dev)
 	b43_phy_ac_cca_pulse(dev);
 }
 
-static void b43_phy_ac_cal_idle_tssi_meas(struct b43_wldev *dev)
-{
-	if (dev->phy.ac->idle_tssi_meas)
-		dev->phy.ac->idle_tssi_meas(dev);
-	else
-		b43_phy_ac_idle_tssi_meas(dev);
-}
-
 /*
  * Post-cal finalize: the second idle-TSSI iteration, with the MAC up
  * (enabled at the end of op_switch_channel()). The base index is measured
@@ -7068,7 +7068,7 @@ static void b43_phy_ac_cal_idle_tssi(struct b43_wldev *dev)
 
 
 	b43_phy_ac_cal_rx_gate(dev);
-	b43_phy_ac_cal_idle_tssi_meas(dev);
+	dev->phy.ac->rev->idle_tssi_meas(dev);
 }
 
 /*
@@ -7155,7 +7155,7 @@ static bool b43_phy_ac_cal_idle_tssi_suspended(struct b43_wldev *dev)
 	b43_phy_maskset(dev, 0x0070, (u16)~0xe000, 0);
 
 	b43_phy_ac_cal_rx_gate(dev);
-	b43_phy_ac_cal_idle_tssi_meas(dev);
+	dev->phy.ac->rev->idle_tssi_meas(dev);
 	return true;
 }
 
@@ -11151,6 +11151,11 @@ B43_CAL_TABLE(b43_phy_ac_cal_entries) = {
 		      B43_CAL_U(idx), B43_CAL_X(crs, 2)),
 };
 
+const struct b43_phy_ac_rev b43_phy_ac_rev1 = {
+	.txgain_2g		= b43_actab_txgain_2g_rev1,
+	.idle_tssi_meas		= b43_phy_ac_idle_tssi_meas,
+};
+
 const struct b43_phy_operations b43_phyops_ac = {
 	.allocate		= b43_phy_ac_op_allocate,
 	.free			= b43_phy_ac_op_free,
@@ -11179,7 +11184,7 @@ const struct b43_phy_operations b43_phyops_ac = {
 const struct b43_phy_operations b43_phyops_ac_rev18 = {
 	.allocate		= b43_phy_ac_rev18_op_allocate,
 	.free			= b43_phy_ac_op_free,
-	.prepare_structs	= b43_phy_ac_rev18_op_prepare_structs,
+	.prepare_structs	= b43_phy_ac_op_prepare_structs,
 	.init			= b43_phy_ac_rev18_op_init,
 	.phy_read		= b43_phy_ac_op_read,
 	.phy_write		= b43_phy_ac_op_write,
