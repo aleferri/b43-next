@@ -3856,10 +3856,13 @@ static int b67_key_sta_clear(struct b67_wl *wl, struct ieee80211_sta *sta)
 /*
  * Frames in flight go out with the key and its numbers. Until they are done its
  * entry and the words that name it stay, and there is no other for the station.
+ * After a switch that failed there is none to keep (b67_key_sta_switch()).
  */
 static void b67_key_sta_keep(struct b67_wl *wl, u8 slot,
 			     unsigned int frames)
 {
+	if (!wl->ap.key_entry[slot])
+		return;
 	clear_bit(wl->ap.key_entry[slot], wl->rx_keys);
 	__set_bit(slot, wl->ap.key_kept);
 	wl->ap.kept_keys++;
