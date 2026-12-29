@@ -113,12 +113,8 @@ bool bcmn_wait_value(struct bcmn_device *core, u16 reg, u32 mask, u32 value,
 static void bcmn_release_core_dev(struct device *dev)
 {
 	struct bcmn_device *core = container_of(dev, struct bcmn_device, dev);
-	if (core->io_addr)
-		iounmap(core->io_addr);
-	if (core->io_wrap)
-		iounmap(core->io_wrap);
-	if (core->io_wrap2)
-		iounmap(core->io_wrap2);
+
+	bcmn_unmap_core(core);
 	kfree(core);
 }
 
