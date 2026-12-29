@@ -4907,8 +4907,13 @@ static void b67_tx_watch(struct wiphy *wiphy, struct wiphy_work *work)
 	}
 	if (!wl->started)
 		return;
-	/* The starts of sessions that wait, also when no status comes */
+	/*
+	 * The starts of sessions that wait, and the frames that came back, also
+	 * when no status comes
+	 */
 	b67_agg_held(wl);
+	if (b67_tx_held(wl->tx))
+		b67_ctl_kick(wl, B67_CTL_HELD);
 	if (ms)
 		b67_watch_beacons(wl, now);
 	b67_tx_progress(wl->tx, wl->ap.on && !wl->ap.moved, &p);
