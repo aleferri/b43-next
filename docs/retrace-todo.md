@@ -744,13 +744,6 @@ under 832.127). On the boards HT20, HT40 and VHT20/40/80 carry traffic
   zero above it, and the low half of the fourth reads `0xdead` on a status
   with no acknowledgement. The MPDUs of one status carry consecutive frame
   IDs: the next status starts its ID that many frames on.
-- **Scratch and shared memory look alike to the comparison.**
-  `tracelib.normalize()` drops `sel=`, and wl-diag prints a scratch word at
-  four times its index, so scratch word 3 and shared `0x000c` are the same op
-  to `cmp_skip`. `test/unit` traces scratch in the wl-diag form;
-  `test/integration` traces it at the bus, in words, so against a wl-diag
-  capture its scratch writes do not pair up. Keeping `sel=` and folding the
-  wl-diag form would fix both.
 - **Not classified:** the read-modify-writes on `0x6b4`/`0x6b8` (BT coex),
   `0x6c6`, `0x6f0`/`0x6f2`, the `clk_ctl_st` pass on every hop, the `gptimer`
   writes.
