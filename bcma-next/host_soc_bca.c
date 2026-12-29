@@ -45,15 +45,6 @@ struct bcmn_host_soc_bca {
 	int			irqs[BCMN_HOST_SOC_BCA_IRQS];
 };
 
-/*
- * Several drivers can share the WLANs of a BCM6764: the nodes left out here
- * stay free for another one.
- */
-static uint bcmn_host_soc_bca_buses = 0x3;
-module_param_named(buses, bcmn_host_soc_bca_buses, uint, 0444);
-MODULE_PARM_DESC(buses,
-		 "WLANs of the BCM6764 to take, a mask: 1 for 5 GHz, 2 for 2.4 GHz (3)");
-
 static u8 bcmn_host_soc_bca_read8(struct bcmn_device *core, u16 offset)
 {
 	return readb(core->io_addr + offset);
@@ -273,25 +264,6 @@ static const struct dev_pm_domain_attach_data bcmn_host_soc_bca_pd_data = {
 	.pd_flags = PD_FLAG_DEV_LINK_ON,
 };
 
-/*
- * The BCM6764's nodes: which of the WLANs it is, and its chip ID. The node
- * says both, so that nothing of a WLAN that is not wanted is touched.
- */
-static int bcmn_host_soc_bca_node_chip(struct device *dev, u32 *chip_id)
-{
-	u32 unit;
-	int err;
-
-	err = of_property_read_u32(dev->of_node, "brcm,coreid", &unit);
-	if (!err)
-		err = of_property_read_u32(dev->of_node, "brcm,devid", chip_id);
-	if (err)
-		return dev_err_probe(dev, err, "no brcm,coreid or brcm,devid\n");
-	if (unit >= 2 || !(bcmn_host_soc_bca_buses & BIT(unit)))
-		return -ENODEV;
-	return 0;
-}
-
 static int bcmn_host_soc_bca_get_irqs(struct platform_device *pdev,
 				      const struct bcmn_host_soc_bca_data *data,
 				      struct bcmn_host_soc_bca *host)
@@ -323,11 +295,12 @@ static int bcmn_host_soc_bca_probe(struct platform_device *pdev)
 	data = of_device_get_match_data(dev);
 	if (!data)
 		return -ENODEV;
+	/* The two WLANs of a BCM6764 differ in it, and the node says which */
 	chip_id = data->chip_id;
 	if (!chip_id) {
-		err = bcmn_host_soc_bca_node_chip(dev, &chip_id);
+		err = of_property_read_u32(dev->of_node, "brcm,devid", &chip_id);
 		if (err)
-			return err;
+			return dev_err_probe(dev, err, "no brcm,devid\n");
 	}
 
 	host = devm_kzalloc(dev, sizeof(*host), GFP_KERNEL);
