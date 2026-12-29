@@ -6177,7 +6177,8 @@ static void b67_agg_steer(struct b67_wl *wl, struct ieee80211_vif *vif,
 	if (!s->client)
 		return;
 	mutex_lock(&wl->mutex);
-	if (s->rates && b67_rc_steer(&s->rc, sta, &vif->bss_conf)) {
+	if (s->rates && b67_cap(wl, B67_CAP_TXBF) &&
+	    b67_rc_steer(&s->rc, sta, &vif->bss_conf)) {
 		if (wl->tuned)
 			err = b67_sta_rates(wl, s);
 		if (err) {
@@ -6772,9 +6773,11 @@ static void b67_band_one(struct b67_wl *wl)
 {
 	unsigned int i;
 
-	b67_band_no_stbc(wl, true);
+	/* With TX off those of VHT stay as they are */
+	wl->sband.ht_cap.cap &= ~IEEE80211_HT_CAP_TX_STBC;
 	if (!b67_tx_enabled())
 		return;
+	b67_band_no_stbc(wl, true);
 	b67_band_no_bf(wl);
 	if (!b67_band_2g(wl))
 		wl->sband.vht_cap.vht_mcs.tx_mcs_map = cpu_to_le16(0xFFFE);
