@@ -605,7 +605,7 @@ void b43dbg(struct b43_wl *wl, const char *fmt, ...)
 	va_end(args);
 }
 
-static void b43_ram_write(struct b43_wldev *dev, u16 offset, u32 val)
+static void b43_ram_write(struct b43_wldev *dev, u32 offset, u32 val)
 {
 	u32 macctl;
 
@@ -620,7 +620,7 @@ static void b43_ram_write(struct b43_wldev *dev, u16 offset, u32 val)
 }
 
 static void b43_ram_seq_write(struct b43_wldev *dev, struct b43_ram_seq *seq,
-			      u16 offset, u32 val)
+			      u32 offset, u32 val)
 {
 	B43_WARN_ON(offset % 4 != 0);
 
@@ -655,7 +655,7 @@ static void b43_ram_write_buf(struct b43_wldev *dev, u16 offset,
 
 /* A template word: in sequence where wl writes so, one by one elsewhere. */
 void b43_tpl_write(struct b43_wldev *dev, struct b43_ram_seq *seq,
-		   u16 offset, u32 val)
+		   u32 offset, u32 val)
 {
 	if (seq)
 		b43_ram_seq_write(dev, seq, offset, val);
@@ -966,7 +966,7 @@ void b43_macfilter_set(struct b43_wldev *dev, u16 offset, const u8 *mac)
 static void b43_write_macaddr_template_ac(struct b43_wldev *dev, const u8 *mac)
 {
 	struct b43_ram_seq seq = {
-		.next = U16_MAX,
+		.next = U32_MAX,
 		.swap = !!(b43_read32(dev, B43_MMIO_MACCTL) & B43_MACCTL_BE),
 	};
 
