@@ -1496,6 +1496,16 @@ static void b43_phy_ac_rev18_est_pwr_lut(struct b43_wldev *dev,
 	}
 }
 
+static void b43_phy_ac_rev18_adc_config(struct b43_wldev *dev, u16 hi, u16 lo)
+{
+	unsigned int i;
+
+	for (i = 0; i < ARRAY_SIZE(b43_phy_ac_adc_hi); i++)
+		b43_phy_write(dev, b43_phy_ac_adc_hi[i], hi);
+	for (i = 0; i < ARRAY_SIZE(b43_phy_ac_adc_lo); i++)
+		b43_phy_write(dev, b43_phy_ac_adc_lo[i], lo);
+}
+
 /*
  * As b43_phy_ac_init_regs(), but a later bring-up has one pass and does not
  * cycle the table gate. macOS sets bit 9 of 0x040a and writes the TX power
@@ -1508,15 +1518,14 @@ static void b43_phy_ac_rev18_init_regs(struct b43_wldev *dev)
 {
 	B43_AC_FN();
 	bool first = dev->phy.do_full_init;
-	unsigned int i;
 
 	b43_phy_write(dev, 0x1645, 0x025c);
 	b43_phy_maskset(dev, 0x040a, (u16)~0x0200, 0x0200);
 	b43_phy_ac_rev18_txpwr_index(dev);
-	for (i = 0; i < ARRAY_SIZE(b43_phy_ac_adc_hi); i++)
-		b43_phy_write(dev, b43_phy_ac_adc_hi[i], first ? 0x097a : 0x03bf);
-	for (i = 0; i < ARRAY_SIZE(b43_phy_ac_adc_lo); i++)
-		b43_phy_write(dev, b43_phy_ac_adc_lo[i], first ? 0x08fa : 0x0340);
+	if (first)
+		b43_phy_ac_rev18_adc_config(dev, 0x097a, 0x08fa);
+	else
+		b43_phy_ac_rev18_adc_config(dev, 0x03bf, 0x0340);
 }
 
 /*
@@ -1601,12 +1610,18 @@ static void b43_phy_ac_rev18_adc_reset(struct b43_wldev *dev)
  * has one round. b43_phy_ac_rev18_channel_setup() left bit 0 of 0x05a0 clear,
  * and the power detector sets it.
  * [capture-ref: bcm43602-rev1/macbook-pro-2015 vfio-sta-2g6-20; from 323099]
+ *
+ * macOS writes the ADC config here only on the first channel after a chip start.
+ * That is channel 1 in the sta captures and channel 36 in the ap capture, with
+ * the same values.
+ * [capture-ref: bcm43602-rev1/macbook-pro-2015 vfio-ap-5g36-80 vfio-ap;
+ *   13061-13076]
  */
-static void b43_phy_ac_rev18_txpwrctrl_enable(struct b43_wldev *dev)
+static void b43_phy_ac_rev18_txpwrctrl_enable(struct b43_wldev *dev,
+					      bool after_init)
 {
 	B43_AC_FN();
 	u8 c, num_cores = dev->phy.ac->num_cores;
-	unsigned int i;
 	u16 stat;
 
 	b43_phy_read_log(dev, 0x0070);
@@ -1638,10 +1653,8 @@ static void b43_phy_ac_rev18_txpwrctrl_enable(struct b43_wldev *dev)
 	b43_phy_ac_rev18_set_pdet(dev, false);
 	b43_phy_ac_rev18_rxgain_readback(dev);
 
-	for (i = 0; i < ARRAY_SIZE(b43_phy_ac_adc_hi); i++)
-		b43_phy_write(dev, b43_phy_ac_adc_hi[i], 0x03ac);
-	for (i = 0; i < ARRAY_SIZE(b43_phy_ac_adc_lo); i++)
-		b43_phy_write(dev, b43_phy_ac_adc_lo[i], 0x032c);
+	if (after_init)
+		b43_phy_ac_rev18_adc_config(dev, 0x03ac, 0x032c);
 
 	b43_phy_maskset(dev, 0x016e, (u16)~0x0002, 0x0002);
 	b43_phy_maskset(dev, 0x016e, (u16)~0x0001, 0x0001);
@@ -2073,7 +2086,7 @@ int b43_phy_ac_rev18_op_switch_channel(struct b43_wldev *dev, unsigned int new_c
 	struct b43_phy_ac_channeltab_e_radio2069 row;
 	struct b43_phy *phy = &dev->phy;
 	u16 off, ifs, gate, freq, seccrs;
-	bool stale;
+	bool stale, after_init, band_moved;
 
 	/*
 	 * b43 keeps the MAC active between channel switches, and this runs with
@@ -2144,6 +2157,11 @@ int b43_phy_ac_rev18_op_switch_channel(struct b43_wldev *dev, unsigned int new_c
 	if (dev->phy.ac->chanspec != b43_phy_ac_chanspec(chandef))
 		b43_phy_ac_write_chanspec(dev);
 
+	/* op_init() clears tuned, and no init runs at a band change. */
+	after_init = !dev->phy.ac->tuned;
+	band_moved = !after_init && (dev->phy.ac->cal_channel <= 14) !=
+				    (channel->hw_value <= 14);
+
 	dev->phy.ac->cac_pending = dev->cac_pending;
 	dev->phy.ac->tuned = false;
 	dev->phy.ac->cal_channel = channel->hw_value;
@@ -2170,6 +2188,15 @@ int b43_phy_ac_rev18_op_switch_channel(struct b43_wldev *dev, unsigned int new_c
 	 */
 	if (dev->phy.ac->status_mask & B43_PHY_AC_STATE_PMU_REQ)
 		b43_phy_ac_pmu_req(dev, false);
+
+	/*
+	 * At every band change, to 5 GHz and back, and at no other switch. What
+	 * the values do is not known.
+	 * [capture-ref: bcm43602-rev1/macbook-pro-2015 vfio-sta-5g36-80;
+	 *   398735-398750]
+	 */
+	if (band_moved)
+		b43_phy_ac_rev18_adc_config(dev, 0x03bf, 0x0340);
 
 	B43_AC_BLOCK(dev, "switch_prep");
 	b43_phy_ac_rev18_channel_switch_prep(dev);
@@ -2264,7 +2291,7 @@ int b43_phy_ac_rev18_op_switch_channel(struct b43_wldev *dev, unsigned int new_c
 
 	B43_AC_BLOCK(dev, "adc_reset_txpwrctrl");
 	b43_phy_ac_rev18_adc_reset(dev);
-	b43_phy_ac_rev18_txpwrctrl_enable(dev);
+	b43_phy_ac_rev18_txpwrctrl_enable(dev, after_init);
 
 	/*
 	 * The preconditions are per call: iterations 2 and 3 run with different
