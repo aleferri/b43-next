@@ -6708,7 +6708,7 @@ static int b43_phy_versioning(struct b43_wldev *dev)
 		 */
 		if (core_rev == 49)
 			unsupported = phy_rev != 18 ||
-				      dev->dev->chip_id != 0xaa52;
+				      dev->dev->chip_id != BCMN_CHIP_ID_BCM43602;
 		else
 			unsupported = phy_rev > 1;
 		break;

@@ -13,6 +13,7 @@
 #define BCMA_CHIPCTL_4331_EXTPA_ANA_EN	BIT(24)	/* bcma-next's bcmn_driver_chipcommon.h */
 #endif
 #define BCMN_CHIPCTL_4331_EXTPA_ANA_EN	BCMA_CHIPCTL_4331_EXTPA_ANA_EN
+#define BCMN_CHIP_ID_BCM43602	0xaa52	/* bcma-next's bcmn.h */
 
 #define BCMN_ANY_CLASS BCMA_ANY_CLASS
 #define bcmn_aread32 bcma_aread32
