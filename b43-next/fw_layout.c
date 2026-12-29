@@ -14,7 +14,8 @@
 #define B43_SHM_SH_BT_BASE1_AC832	0x0480	/* AC ucode 832 on, beacon 1 */
 #define B43_SHM_SH_TXERR_AC784		0x16C8	/* AC ucode 784, latch */
 #define B43_SHM_SH_TXERR_AC928		0x17F4	/* AC ucode 832 and 928, latch */
-#define B43_SHM_SH_MACCFG_AC784		0x0894	/* AC ucode 784 */
+#define B43_SHM_SH_MACCFG_AC784		0x088C	/* AC ucode 784 */
+#define B43_SHM_SH_MACCFG_AC802		0x0894	/* AC ucode 802 */
 #define B43_SHM_SH_MACCFG_AC832		0x08F4	/* AC ucode 832 */
 #define B43_SHM_SH_MACCFG_AC928		0x08EC	/* AC ucode 928 */
 #define B43_SHM_SH_MACCFG_LCN832	0x00E4	/* LCN ucode 832 */
@@ -49,6 +50,12 @@ static const struct b43_tpl_layout b43_tpl_layout_ac_832 = {
  * 784 is the microcode of 6.30 on the DSL-3580L, 832 of the x86 hybrid
  * 6.30.223, 928 of 7.14; each layout is what that driver writes
  * (router-data/dsl3580l, router-data/archer-t5e, router-data/d6220).
+ *
+ * mac_cfg is where the microcode itself has the block: it tests the first
+ * cell against 0xffff, at [0x446] in 784.2, [0x44A] in 802.208 and [0x47A]
+ * in 832.127, and 784.2's initvals have 0xffff, 0x80c2, 0x80c3 and the
+ * sixteen words at 0x088c, 0x0894, 0x08b0 and 0x08cc, eight bytes before
+ * 802.208's.
  */
 static const struct b43_shm_layout b43_shm_layout_ac_784 = {
 	.mac_cfg	= B43_SHM_SH_MACCFG_AC784,
@@ -64,7 +71,7 @@ static const struct b43_shm_layout b43_shm_layout_ac_784 = {
  * CTS duration is written before MAC suspend. No TX fault was captured.
  */
 static const struct b43_shm_layout b43_shm_layout_ac_802 = {
-	.mac_cfg	= B43_SHM_SH_MACCFG_AC784,
+	.mac_cfg	= B43_SHM_SH_MACCFG_AC802,
 	.mac_cfg_val	= 0x186a,
 	.cts_duration	= 20000,
 };
@@ -394,12 +401,12 @@ const struct b43_fw_layout *b43_fw_layout_get(const struct b43_fw_family *family
  *
  * The cells are at fixed distances from the block's first one, which each
  * microcode keeps at its own offset (struct b43_shm_layout): 0x08ec on 928,
- * 0x08f4 on 832, 0x0894 on 784. Their drivers write them in the same order
- * and with the same values, but 0x0020 only on 928 and the block at +0x16
- * not on 784 (router-data/dsl3580l/cold01-ch36-bw20.txt, 9248-9292;
- * router-data/archer-t5e/mmiotrace.zip, #13998-14054). With no layout
- * nothing is written: at another microcode's offsets the block can land on
- * live cells, as 928's does on 784's CTS-to-self.
+ * 0x08f4 on 832, 0x0894 on 802, 0x088c on 784. Their drivers write them
+ * in the same order and with the same values, but 0x0020 only on 928 and
+ * the block at +0x16 not on 784 (router-data/dsl3580l/cold01-ch36-bw20.txt,
+ * 9248-9292; router-data/archer-t5e/mmiotrace.zip, #13998-14054). With no
+ * layout nothing is written: at another microcode's offsets the block can
+ * land on live cells, as 928's does on 784's CTS-to-self.
  *
  * Not here yet: the fifteen cells at stride 0x14 that follow the width, the
  * twelve at stride 0x1c that follow the centre frequency, the read of 0x00b0

@@ -59,7 +59,7 @@ int main(void)
 		dev.fw.layout = *b43_fw_layout_get(family, 784);
 		if (dev.fw.layout.hdr != &b43_ac_hdr_784 ||
 		    !dev.fw.layout.ampdu || !dev.fw.layout.shm ||
-		    dev.fw.layout.shm->mac_cfg != 0x894 ||
+		    dev.fw.layout.shm->mac_cfg != 0x88c ||
 		    dev.fw.layout.shm->txerr != 0x16c8 ||
 		    !dev.fw.layout.tpl || dev.fw.layout.tpl->hdr_len != 12)
 			return 8;
