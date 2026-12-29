@@ -488,7 +488,14 @@ void b43_beacon_set_interval(struct b43_wldev *dev, u16 beacon_int)
 	b43_time_lock(dev);
 	if (dev->dev->core_rev >= 3) {
 		b43_write32(dev, B43_MMIO_TSF_CFP_REP, (beacon_int << 16));
-		b43_write32(dev, B43_MMIO_TSF_CFP_START, (beacon_int << 10));
+		/*
+		 * The first beacon at the next TBTT. Beside a station the TSF
+		 * is its upstream AP's, so a fixed start would be long past,
+		 * and with the TSF's low half at 0x80000000 or above the
+		 * hardware waits for it and sends no beacon.
+		 */
+		b43_write32(dev, B43_MMIO_TSF_CFP_START,
+			    b43_next_tbtt(dev, beacon_int));
 	} else {
 		b43_write16(dev, 0x606, (beacon_int >> 6));
 		b43_write16(dev, 0x610, beacon_int);

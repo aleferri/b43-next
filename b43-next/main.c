@@ -2487,9 +2487,9 @@ u16 b43_antenna_to_phyctl(struct b43_wldev *dev, int antenna)
 }
 
 /* The TBTT after the current TSF: where the 64-bit TSF is a multiple of the
- * beacon interval.
+ * beacon interval. Beside a station the TSF is its upstream AP's.
  */
-static u32 b43_sta_next_tbtt(struct b43_wldev *dev, u16 beacon_int)
+u32 b43_next_tbtt(struct b43_wldev *dev, u16 beacon_int)
 {
 	u32 interval = ieee80211_tu_to_usec(beacon_int);
 	u32 rem;
@@ -2509,7 +2509,7 @@ static void b43_set_sta_tbtt(struct b43_wldev *dev, u16 beacon_int)
 	b43_time_lock(dev);
 	b43_write32(dev, B43_MMIO_TSF_CFP_REP, beacon_int << 16);
 	b43_write32(dev, B43_MMIO_TSF_CFP_START,
-		    b43_sta_next_tbtt(dev, beacon_int));
+		    b43_next_tbtt(dev, beacon_int));
 	b43_time_unlock(dev);
 }
 
@@ -5031,7 +5031,7 @@ void b43_ps_rx(struct b43_wldev *dev, struct sk_buff *skb)
 			return;
 		if (vif->bss_conf.beacon_int &&
 		    b43_read32(dev, B43_MMIO_TSF_CFP_START) !=
-		    b43_sta_next_tbtt(dev, vif->bss_conf.beacon_int))
+		    b43_next_tbtt(dev, vif->bss_conf.beacon_int))
 			b43_set_sta_tbtt(dev, vif->bss_conf.beacon_int);
 		dev->ps_tbtt = true;
 		dev->ps_poll = false;
@@ -5259,9 +5259,14 @@ static int b43_op_conf_tx(struct ieee80211_hw *hw,
 	if (unlikely(!dev || (b43_status(dev) < B43_STAT_INITIALIZED)))
 		return -ENODEV;
 
-	/* One set for the radio: the APs' while there is one. */
-	if (vif == wl->sta_vif)
+	/*
+	 * One set for the radio: the APs' while there is one. The station's
+	 * own is kept for when the last AP goes.
+	 */
+	if (vif == wl->sta_vif) {
+		wl->sta_qos_params[queue].p = *params;
 		return 0;
+	}
 
 	memcpy(&(wl->qos_params[queue].p), params, sizeof(*params));
 	b43_mac_suspend(dev);
@@ -5601,9 +5606,14 @@ static void b43_set_retry_limits(struct b43_wldev *dev,
 static bool b43_ac_cac_needed(struct b43_wl *wl,
 			      const struct ieee80211_conf *conf)
 {
+	/*
+	 * No availability check runs beside a station (its interface
+	 * combination has no radar_detect_widths), so nothing would open the
+	 * gate again: keep it open for the station's uplink.
+	 */
 	return (conf->chandef.chan->flags & IEEE80211_CHAN_RADAR) &&
 	       b43_is_mode(wl, NL80211_IFTYPE_AP) &&
-	       !b43_beaconing(wl);
+	       !wl->sta_vif && !b43_beaconing(wl);
 }
 
 /*
@@ -7498,6 +7508,7 @@ static void b43_sta_beside(struct b43_wldev *dev, struct ieee80211_vif *vif)
 
 	b43dbg(wl, "Station %pM beside the AP\n", vif->addr);
 	wl->sta_vif = vif;
+	memcpy(wl->sta_qos_params, wl->qos_params, sizeof(wl->sta_qos_params));
 	if (vif->bss_conf.bssid)
 		ether_addr_copy(wl->sta_bssid, vif->bss_conf.bssid);
 	else
@@ -7739,6 +7750,11 @@ static void b43_op_remove_interface(struct ieee80211_hw *hw,
 		b43_adjust_opmode(dev);
 		b43_set_pretbtt(dev);
 		b43_upload_card_macaddress(dev);
+		/* mac80211 does not send the station's EDCA again. */
+		memcpy(wl->qos_params, wl->sta_qos_params,
+		       sizeof(wl->qos_params));
+		if (b43_status(dev) >= B43_STAT_INITIALIZED)
+			b43_qos_upload_all(dev);
 		mutex_unlock(&wl->mutex);
 		b43_op_bss_info_changed(hw, next, &next->bss_conf, ~0);
 		return;

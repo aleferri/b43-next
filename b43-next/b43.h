@@ -1281,6 +1281,8 @@ struct b43_wl {
 
 	/* The current QOS parameters for the 4 queues. */
 	struct b43_qos_params qos_params[B43_QOS_QUEUE_NUM];
+	/* The station's own, set aside while it is beside an AP. */
+	struct b43_qos_params sta_qos_params[B43_QOS_QUEUE_NUM];
 
 	/* Work for adjustment of the transmission power.
 	 * This is scheduled when we determine that the actual TX output
