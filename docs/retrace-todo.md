@@ -982,6 +982,8 @@ which a station's scan triggers some fifteen times and which lost the keys;
 before it, the PHY reset was followed by the hot path, which keeps the other
 band's tables. gonsolo saw that on his port, 2.4 GHz after 5 GHz associating and
 receiving but sending nothing until he reloaded the 2.4 GHz tables.
+The BCM43602 does not reset the PHY here (`b43_tune_band()`): its channel
+setup writes what the band changes, as macOS does.
 
 On his MacBookAir6,1 the port faulted on every CCK frame and received
 nothing on 2.4 GHz. What the MacBook's wl does there and the port did not:
@@ -1346,8 +1348,6 @@ at 20 MHz, and any capture of a second board.
   offset of the OFDM rates is not tested. Next: a beacon at 6 Mbit/s.
 - **The station address goes to template RAM `0x0048`,** as on 784. macOS writes
   eight bytes at `0x14048`. What the microcode does with them is not known.
-- **A channel change takes the PHY and the radio down and up,** as on rev 1.
-  macOS only tunes. No loss was seen on channels 4, 6 and 10.
 - **Not tested as an access point:** more than two stations, a station that asks
   for its frames with PS-Poll, and more than two network names on the card.
 - **Not tested:** mesh and IBSS mode, which the template layout also allows,

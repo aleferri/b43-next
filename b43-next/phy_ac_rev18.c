@@ -2124,8 +2124,17 @@ int b43_phy_ac_rev18_op_switch_channel(struct b43_wldev *dev, unsigned int new_c
 	 * again while the PHY is reprogrammed. After a core reset it is held
 	 * already and tuned is clear.
 	 */
-	if (dev->phy.ac->tuned)
+	if (dev->phy.ac->tuned) {
 		bcmn_core_set_clockmode(dev->dev->bdev, BCMN_CLKMODE_FAST);
+		/*
+		 * No init runs between two channels (b43_tunes_only()), so the
+		 * first bring-up ends with the second channel. macOS
+		 * calibrates only on the channel it joins.
+		 * [capture-ref: bcm43602-rev1/macbook-pro-2015 vfio-sta-2g6-20;
+		 *   334211-489398, 489399 onward]
+		 */
+		dev->phy.ac->status_mask &= ~B43_PHY_AC_STATE_FIRST_BRINGUP;
+	}
 
 	/*
 	 * The chanspec heads a channel switch, right before its first PHY op.

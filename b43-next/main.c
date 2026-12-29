@@ -5632,6 +5632,43 @@ static int b43_ac_switch_band(struct b43_wldev *dev, bool gmode)
 	return 0;
 }
 
+/*
+ * macOS starts the radio of the BCM43602 once, with the interface. A channel
+ * change after that leaves the PHY and the radio on.
+ */
+static bool b43_tunes_only(struct b43_wldev *dev)
+{
+	return dev->phy.type == B43_PHYTYPE_AC && dev->phy.rev == 18;
+}
+
+/*
+ * A band change for b43_tunes_only(). macOS changes the core's GMODE bit and
+ * sets the channel up as within a band. It never writes the GMODE bit of
+ * MACCTL, which reads back as the core's.
+ * [capture-ref: bcm43602-rev1/macbook-pro-2015 vfio-sta-5g149-80,
+ *   vfio-sta-5g36-40, vfio-sta-5g36-80; 43 band changes]
+ */
+static int b43_tune_band(struct b43_wldev *dev, bool gmode)
+{
+	int err;
+
+	dev->phy.gmode = gmode;
+#ifdef CONFIG_B43_NEXT_BCMA
+	bcmn_awrite32(dev->dev->bdev, BCMN_IOCTL,
+		      (bcmn_aread32(dev->dev->bdev, BCMN_IOCTL) &
+		       ~B43_BCMA_IOCTL_GMODE) |
+		      (gmode ? B43_BCMA_IOCTL_GMODE : 0));
+#endif
+	err = b43_bsinit(dev);
+	if (err)
+		return err;
+	if (gmode)
+		b43_short_slot_timing_disable(dev);
+	else
+		b43_short_slot_timing_enable(dev);
+	return 0;
+}
+
 /* Expects wl->mutex locked */
 static int b43_switch_band(struct b43_wldev *dev,
 			   struct ieee80211_channel *chan)
@@ -5666,6 +5703,9 @@ static int b43_switch_band(struct b43_wldev *dev,
 
 	b43dbg(dev->wl, "Switching to %s GHz band\n",
 	       band_to_string(chan->band));
+
+	if (b43_tunes_only(dev))
+		return b43_tune_band(dev, gmode);
 
 	/* Some new devices don't need disabling radio for band switching */
 	if (!(phy->type == B43_PHYTYPE_N && phy->rev >= 3))
@@ -5980,6 +6020,9 @@ static int b43_phy_recycle(struct b43_wldev *dev)
 {
 	int err;
 
+	if (b43_tunes_only(dev))
+		return b43_switch_channel(dev, dev->phy.channel);
+
 	if (dev->phy.type != B43_PHYTYPE_HT)
 		b43_software_rfkill(dev, true);
 	err = b43_phy_init(dev);
@@ -6135,7 +6178,8 @@ static int b43_op_config(struct ieee80211_hw *hw, int radio_idx, u32 changed)
 		 * recycle, without the calibrations: only the init sets the
 		 * width up.
 		 */
-		if (phy->type == B43_PHYTYPE_HT && wl->cck_scanning &&
+		if ((phy->type == B43_PHYTYPE_HT || b43_tunes_only(dev)) &&
+		    wl->cck_scanning &&
 		    dev->tuned_chandef.chan &&
 		    (dev->scan_detuned ||
 		     !cfg80211_chandef_identical(&dev->tuned_chandef,

@@ -53,8 +53,7 @@ static const struct b43_tpl_layout b43_tpl_layout_ac_832 = {
  * vfio-sta-2g6-20/vfio-boot).
  * bcn_size: the distance between the two.
  * hdr_len, plcp_off, plcp_off_cck: as on 832. A receiver decoded the beacons
- * with the PLCP of 1 Mbit/s on channel 6. plcp_off is for the OFDM rates,
- * which were not tested with this code.
+ * with the PLCP of 1 Mbit/s on channel 6 and of 6 Mbit/s on channel 40.
  */
 static const struct b43_tpl_layout b43_tpl_layout_ac_937 = {
 	.bcn_base	= { B43_SHM_SH_BT_BASE0_AC937,
