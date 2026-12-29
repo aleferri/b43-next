@@ -1094,9 +1094,9 @@ static void b43_phy_ac_rev18_chanspec_tail(struct b43_wldev *dev)
 /*
  * As b43_phy_ac_avvmid_cell(). The MacBook Pro 2015 has pdgain2g and pdgain5g
  * 24, one more than the default sets go. macOS writes Av 2 and Vmid 120 for the
- * three chains on 2.4 GHz and on channels 36 to 48.
+ * three chains on 2.4 GHz and on channels 36 to 165.
  * [capture-ref: bcm43602-rev1/macbook-pro-2015 vfio-sta-2g6-20,
- *   vfio-sta-5g36-40]
+ *   vfio-sta-5g36-40, vfio-sta-5g149-80]
  */
 static u16 b43_phy_ac_rev18_avvmid_cell(struct b43_wldev *dev,
 					unsigned int core, bool band2g,
@@ -1478,6 +1478,8 @@ static void b43_phy_ac_rev18_est_pwr_lut(struct b43_wldev *dev,
 	s32 i;
 
 	if (!pa || !(pa[0] || pa[1])) {
+		/* The fifth group of rev 18 is past the end of pa5ga[]. */
+		grp = b43_phy_ac_pa5g_group(dev, 5000 + 5 * dev->phy.ac->cal_channel);
 		b43_phy_ac_est_pwr_lut(dev, core, grp, lut);
 		return;
 	}
@@ -2056,9 +2058,9 @@ static void b43_phy_ac_rev18_nshp_write(struct b43_wldev *dev, u16 off,
 
 /*
  * As b43_phy_ac_op_switch_channel(), for 2.4 GHz at 20 MHz and channels 36 to
- * 48, which were compared with the BCM43602 captures. macOS never selects
- * table 0x11, although the SROM carries rpcal, so b43_phy_ac_chan_tables() is
- * not called.
+ * 165. At 20 MHz all of them were compared with the BCM43602 captures. macOS
+ * never selects table 0x11, although the SROM carries rpcal, so
+ * b43_phy_ac_chan_tables() is not called.
  * [capture-ref: bcm43602-rev1/macbook-pro-2015, all four captures]
  */
 int b43_phy_ac_rev18_op_switch_channel(struct b43_wldev *dev, unsigned int new_channel)
@@ -2100,13 +2102,9 @@ int b43_phy_ac_rev18_op_switch_channel(struct b43_wldev *dev, unsigned int new_c
 	if (!e2069)
 		return -ESRCH;
 
-	/*
-	 * Compared with the BCM43602 captures on 2.4 GHz at 20 MHz and on
-	 * channels 36 to 48.
-	 */
-	if (channel->center_freq > 5240 ||
-	    (b43_current_band(dev->wl) == NL80211_BAND_2GHZ &&
-	     width != NL80211_CHAN_WIDTH_20)) {
+	/* No BCM43602 capture has 40 MHz on 2.4 GHz. */
+	if (b43_current_band(dev->wl) == NL80211_BAND_2GHZ &&
+	    width != NL80211_CHAN_WIDTH_20) {
 		b43warn(dev->wl,
 			"AC-PHY rev 18: chip 0x%04x not validated at %u MHz, width %u\n",
 			dev->dev->chip_id, channel->center_freq,

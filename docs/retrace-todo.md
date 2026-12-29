@@ -1297,6 +1297,21 @@ at 20 MHz, and any capture of a second board.
   80 MHz and channel 40 at 40 MHz. Bits 14 and 15 of `0x030f` for the
   primaries 40, 44 and 48 at 80 MHz, and `0x0d32` for channel 36 at 40 MHz,
   follow from these two. Next: a capture of one of them.
+- **Channels 149 to 165 at 40 MHz,** and the primaries 153, 157 and 161 at
+  80 MHz, follow from channels 36 to 48. The captures have the five channels at
+  20 MHz and channel 149 at 80 MHz. Next: a capture of one of them.
+- **Channels 52 to 144 at 40 and 80 MHz** follow from channels 36 to 48 and
+  149 to 165. The captures have the 16 channels at 20 MHz, in scans. Next: a
+  capture of a join on one of them.
+- **The TX power target of channel 140 is higher than that of macOS.** macOS
+  writes 59 to `0x0646` there in `sta` of `vfio-sta-5g149-80`, and 66 on the
+  other channels from 52 to 144, with 64 in two of the four writes on channel
+  100. The driver writes 66 when the kernel allows it. Next: a second capture
+  of channel 140.
+- **The radar detection on channels 52 to 144 was not tested.** With
+  `B43_NEXT_DFS=y` an access point arms the detector with the values of the
+  RT-AC66U B1. No radar pulses were sent to the card, and no capture shows the
+  detector of rev 18 armed. Next: a capture of an access point on one of them.
 - **The CRS threshold of a later setup at 80 MHz.** macOS writes `0x3d` at the
   first one and `0x43` at the others of `vfio-sta-5g36-80` and
   `vfio-sta-5g149-80`. The driver writes `0x3d` each time, as on rev 1, until

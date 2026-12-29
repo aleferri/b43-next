@@ -5321,7 +5321,8 @@ void b43_phy_ac_read_gaincurve(struct b43_wldev *dev, u16 offset,
 
 /*
  * Whether chain @c is calibrated with chain 0's settings: chain 0 itself,
- * and on the tg789vac chain 2 from ch149 up. There the stock driver reads
+ * and on the tg789vac and the BCM43602 (vfio-sta-5g149-80, 461369-461391
+ * and 463374) chain 2 from ch149 up. There the stock driver reads
  * chain 0's GAINCTRLBBMULT entry for chain 2's TX cal and loads chain 0's
  * ladder in table 0x000c, at every width, on all nine UNII-3 segments and
  * none of the others (the d6220's chain 2 is unwired, the agcombo has no
@@ -5330,7 +5331,7 @@ void b43_phy_ac_read_gaincurve(struct b43_wldev *dev, u16 offset,
  */
 static bool b43_phy_ac_cal_like_chain0(struct b43_wldev *dev, unsigned int c)
 {
-	return c == 0 || (c == 2 && dev->phy.ac->pa5g_grp == 3);
+	return c == 0 || (c == 2 && dev->phy.ac->cal_channel >= 149);
 }
 
 /*
@@ -6079,13 +6080,14 @@ static void b43_phy_ac_pwr_report(struct b43_wldev *dev)
 	const struct b43_ppr *ppr = &ac->txpwr_ppr;
 	bool g = b43_current_band(dev->wl) == NL80211_BAND_2GHZ;
 	u32 v[1 + B43_PPR_CCK_RATES + B43_PPR_OFDM_RATES + B43_PPR_MCS_RATES];
-	unsigned int bw, sb, c, i, n;
+	unsigned int bw, sb, grp, c, i, n;
 
 	if (!b43_cal_on(dev))
 		return;
 
 	bw = b43_ppr_bw(ac->cal_width);
 	sb = b43_ppr_sprom_r11_subband(ac->cal_channel, ac->cal_width);
+	grp = b43_phy_ac_pa5g_group(dev, 5000 + 5 * ac->cal_channel);
 
 	b43_cal_report(dev, AC_CAL_TXPWR_TARGET, ac->txpwr_calc_ceiling,
 		       ac->txpwr_maxp, b43_ppr_get_max(ppr), ac->pa5g_grp,
@@ -6094,7 +6096,7 @@ static void b43_phy_ac_pwr_report(struct b43_wldev *dev)
 	for_each_set_bit(c, &ac->coremask, ac->num_cores) {
 		const struct ssbn_sprom_core_pwr_info *pi =
 			&sprom->core_pwr_info[c];
-		const u16 *pa = g ? pi->pa2ga : &pi->pa5ga[ac->pa5g_grp * 3];
+		const u16 *pa = g ? pi->pa2ga : &pi->pa5ga[grp * 3];
 		u16 lut[128], sub[9];
 
 		ac->rev->est_pwr_lut(dev, c, ac->pa5g_grp, lut);

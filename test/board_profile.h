@@ -806,6 +806,9 @@ static const struct board_profile PROFILE_BCM43602 = {
 	 */
 	.rxgains_5gl_elnagain = { 2, 2, 2 },
 	.rxgains_5gl_triso    = { 6, 6, 6 },
+	.rxgains_5gh_elnagain = { 7, 7, 7 },
+	.rxgains_5gh_triso    = { 15, 15, 15 },
+	.rxgains_5gh_trelnabyp = { 1, 1, 1 },
 	.rxgains_2g_elnagain = { 3, 3, 3 },
 	.rxgains_2g_triso    = { 7, 7, 7 },
 	.rxgains_2g_trelnabyp = { 1, 1, 1 },

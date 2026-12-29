@@ -8823,13 +8823,6 @@ static int b43_setup_bands(struct b43_wldev *dev,
 
 			*band = b43_band_5GHz_acphy;
 			b43_ac_set_ht_vht_cap(dev, band);
-			/*
-			 * The BCM43602 offers channels 36 to 48. set_channel
-			 * refuses the others only after mac80211 has switched
-			 * the band, and then the init fails.
-			 */
-			if (phy->rev == 18)
-				band->n_channels = 4;
 			hw->wiphy->bands[NL80211_BAND_5GHZ] = band;
 		}
 	} else

@@ -577,8 +577,9 @@ struct b43_phy_ac {
 	 */
 	struct b43_phy_ac_txiqlo_res txiqlo_res_cal[6];
 	/*
-	 * pa5ga/maxp5ga sub-band group (0..3) of the current channel, cached by
-	 * txpwrctrl_setup for the later cal blocks.
+	 * Sub-band group of the current channel from rev->pwr_group(), cached
+	 * by txpwrctrl_setup for the later cal blocks. It goes up to 4 on
+	 * rev 18, past the end of pa5ga[].
 	 */
 	u8 pa5g_grp;
 	/*
