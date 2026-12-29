@@ -23,6 +23,7 @@
 
 #include "b67.h"
 #include "main.h"
+#include "beacon.h"
 #include "rx.h"
 #include "m2m.h"
 #include "phy_ax.h"
@@ -89,6 +90,21 @@ static const char * const b67_rec_names[B67_REC_TYPES] = {
 #define B67_SP1_LINK(slot)		(0xD0000 + 0x40 * (slot))
 #define B67_LINK_SLOTS			(B67_SLOT_MBSS + B67_MBSS)
 #define B67_SP1_UNK256			0xCFA00
+/*
+ * The schedule ring of individual TWT: LinkMem slots 252-255, past those of
+ * the stations and BSSes, 36 bytes each (records.md 3, mac/sr-twt.md 3.10.2
+ * [M]). A record names its service period's start: word 0 has bit 16 (valid,
+ * inferred) and bits 28:13 of the start's TSF; word 1 the trigger (bit 0)
+ * and announced (bit 1) bits; the other words are 0. 0 is an empty record.
+ */
+#define B67_TWT_RING_SLOT0		252
+#define B67_TWT_RING_WORDS		(36 / 4)
+#define B67_TWT_REC_W0_VALID		BIT(16)
+#define B67_TWT_REC_W0_START		GENMASK(15, 0)
+#define B67_TWT_REC_W1_TRIGGER		BIT(0)
+#define B67_TWT_REC_W1_ANNOUNCED	BIT(1)
+/* 0 of a member in slot 0, 1 of one in slot 1: its slot by these two [I] */
+#define B67_TWT_REC_W1_SLOT		GENMASK(15, 8)
 
 /*
  * The rate record: a word that counts the copies, from any start and modulo
@@ -133,7 +149,9 @@ static const char * const b67_rec_names[B67_REC_TYPES] = {
 #define  B67_LINK_W0_AID		GENMASK(23, 16)	/* Its low byte */
 /* Of HT too: 0x0008 of the upper half at 40 MHz */
 #define B67_LINK_W1_BW			GENMASK(20, 19)
-#define B67_LINK_W1_HE			0xF2410000	/* Unknown */
+/* HE: B67_OM_*, with the bandwidth (records.md 3 [M]); above it unknown */
+#define B67_LINK_W1_OM			GENMASK(27, 16)
+#define B67_LINK_W1_HE			0xF0000000
 /*
  * Of word 2: limits of a station's A-MPDUs (inferred). There are two: that of
  * the records with up to 97.5 MBit/s as the first rate, which would be 16
@@ -171,13 +189,27 @@ static const char * const b67_rec_names[B67_REC_TYPES] = {
 #define B67_LINK_W10_HE_5G		0xE026
 #define B67_LINK_W10_HE_2G		0xE022
 /*
+ * With those, of the HE AP of the station interface: stock's record of its AP
+ * had 0x1E026 on 5 GHz and 0x1E022 on 2.4 GHz (sta-mode.md 6.3.1 [M]). That
+ * it is of an AP that is an SU beamformer is inferred: that AP was one, and no
+ * client of stock's as an AP was, whose records have it clear. "Any HE AP"
+ * fits as well: no HE AP that is no SU beamformer was captured [U].
+ */
+#define B67_LINK_W10_BFER		BIT(16)
+/*
+ * Set from the activation of a TWT agreement of the station to its teardown:
+ * stock's 0xE026 became 0x8E026 (mac/sr-twt.md 3.10.2 [M]). What it means is
+ * not known (U-T7); with the other bits 0, as of one that is no beamformee,
+ * it is inferred.
+ */
+#define B67_LINK_W10_TWT		BIT(19)
+/*
  * 0x0200 and the primary 20 MHz of the channel at 80 MHz, 0 at 20 MHz. That
  * the 0x0200 is the bandwidth is inferred.
  */
 #define B67_LINK_W12_BW			GENMASK(9, 8)
 #define B67_LINK_W12_SUBBAND		GENMASK(15, 12)
-#define B67_LINK_W13_BW			GENMASK(20, 19)
-#define B67_LINK_W13_HE			0x02410000	/* Unknown */
+#define B67_LINK_W13_OM			GENMASK(27, 16)	/* HE: as word 1's */
 /*
  * Word 11 belongs to someone else: it is read from the record before every
  * copy and written back.
@@ -211,24 +243,38 @@ static const char * const b67_rec_names[B67_REC_TYPES] = {
  * bandwidth, LDPC and STBC (as in b67_rate), a bit for each MCS of a stream
  * with the long GI, with the short one and, of HE alone, with the longest; of
  * HE with the 2x LTF and a GI of 1.6 us and of 0.8 us, and with the 4x LTF and
- * one of 3.2 us. The first two are those of the captured entries of both
- * cores, of a station's rates or of a fixed one (rates-ax.md 11). The encoder
- * would give the others, but they were never seen, and what the hardware does
- * with them is not known. Of one stream, VHT without STBC was seen beamformed
- * only (+0 bit 7, rates-ax.md 9), as was HE but at MCS 0 and at 80 MHz MCS 1
- * to 9; they are inferred to do without it. VHT with LDPC at 80 MHz was seen
- * for a station that never passed data, or at a fixed rate. STBC is of one
- * stream of HT and VHT alone.
+ * one of 3.2 us. All that the encoder gives and the standard has are here, but
+ * for STBC: of one stream alone, and neither of HE nor of VHT at 40 MHz.
+ *
+ * Of HT 91 of the 192 were captured, of both cores, and of VHT 191 of the 308
+ * (rates-ax.md 11, rates-vht-he.md 6.1 to 6.3). In these each of the MCS, the
+ * streams, the bandwidth, the GI, LDPC and STBC changes the same bits whatever
+ * the others are: 13 of HT and 17 of VHT tell all others [M]. The power is of
+ * the channel, the bandwidth and the MCS alone. Every two of what a rate here
+ * is of were captured in one entry, but for MCS 1 of VHT with STBC, between 0
+ * and 2. So the others are inferred to do as those did. VHT at 40 MHz was
+ * never seen with STBC: a station that takes it has these rates without.
+ *
+ * Of one stream, VHT without STBC was seen beamformed only (+0 bit 7,
+ * rates-ax.md 9), as was HE but at MCS 0 and at 80 MHz MCS 1 to 9; they are
+ * inferred to do without it.
+ *
+ * Seven of HE with LDPC were never captured: with 0.8 us at 20 MHz MCS 0 of
+ * one stream and MCS 5, 8 and 9 of two, and with 1.6 us of one stream MCS 11
+ * at 40 MHz and MCS 0 and 11 at 80 MHz. The encoder gives them by the rule of
+ * every captured HE entry. They and all other HE rates here with LDPC, at 20,
+ * 40 and 80 MHz, and all of BCC, at 0.8, 1.6 and 3.2 us, reached a station on
+ * 5 GHz with the MCS, the streams and the GI of their entry [hw].
  *
  * HE without LDPC, of BCC, is of 20 MHz and MCS 0 to 9 alone [std]. The stock
  * driver's fixed rates of it, of one and two streams at MCS 0 to 9 with the GI
  * of 0.8 us, are of both cores, and were acked on both bands as far as the
  * link took them; its entries differ from those with LDPC in PLCP bit 33 alone
  * (rates-ax.md 2, its session 6d, and 11; rates-vht-he.md 5 [M]). Of 1.6 us
- * it was seen of one stream at MCS 7 alone, which is left out: a lone rate of
- * the long GI would be the first rate and each step down of rate control
- * (b67_rc_chain_mcs(), b67_rc_lower()). No station of it was captured, so the
- * stock driver's records of one are not known.
+ * one was captured, of one stream at MCS 7, which is the encoder's word for
+ * word; the other 19 are by its same rule. Every HE station takes that GI
+ * [std]. No station of BCC was captured, so the stock driver's records of one
+ * are not known.
  *
  * HE at 3.2 us with the 4x LTF, of the user's mask or with ax_he32
  * (b67_rc_he_gis()): the stock driver's forced entries of it, of one and two
@@ -238,8 +284,8 @@ static const char * const b67_rec_names[B67_REC_TYPES] = {
  * other write of the host depends on the GI: the encoding has no input of the
  * band. Their PPDUs were acked, with the time of the 4x LTF at all three
  * widths and on both bands (rates-ax.md 2, E16 and its session 6d [M]). A
- * station's record, of the same entries, is inferred to take that bit as well,
- * and so are the other rates of BCC (E16 [I]).
+ * station's record, of the same entries, takes that bit as well, and so do the
+ * other rates of BCC, as above [hw].
  */
 static const struct {
 	u8 format;
@@ -249,36 +295,40 @@ static const struct {
 	bool stbc;
 	u16 mcs[3];
 } b67_rates_known[] = {
-	{ B67_FORMAT_HT, 1, 0, false, false, { 0x089, 0x000 } },
-	{ B67_FORMAT_HT, 1, 0, false, true, { 0x03f, 0x000 } },
+	{ B67_FORMAT_HT, 1, 0, false, false, { 0x0ff, 0x0ff } },
+	{ B67_FORMAT_HT, 1, 0, false, true, { 0x0ff, 0x0ff } },
+	{ B67_FORMAT_HT, 1, 0, true, false, { 0x0ff, 0x0ff } },
 	{ B67_FORMAT_HT, 1, 0, true, true, { 0x0ff, 0x0ff } },
-	{ B67_FORMAT_HT, 1, 1, false, false, { 0x0ff, 0x080 } },
-	{ B67_FORMAT_HT, 1, 1, true, true, { 0x0fe, 0x03e } },
-	{ B67_FORMAT_HT, 2, 0, false, false, { 0x0ff, 0x09c } },
-	{ B67_FORMAT_HT, 2, 0, true, false, { 0x0ff, 0x07f } },
-	{ B67_FORMAT_HT, 2, 1, false, false, { 0x0ff, 0x000 } },
-	{ B67_FORMAT_HT, 2, 1, true, false, { 0x0fe, 0x016 } },
-	{ B67_FORMAT_VHT, 1, 0, false, false, { 0x1ff, 0x0dd } },
-	{ B67_FORMAT_VHT, 1, 0, false, true, { 0x001, 0x000 } },
-	{ B67_FORMAT_VHT, 1, 0, true, false, { 0x1ff, 0x0ff } },
-	{ B67_FORMAT_VHT, 1, 0, true, true, { 0x1fd, 0x1fd } },
-	{ B67_FORMAT_VHT, 1, 1, false, false, { 0x3ff, 0x000 } },
-	{ B67_FORMAT_VHT, 1, 1, true, false, { 0x1fe, 0x0fe } },
-	{ B67_FORMAT_VHT, 1, 2, false, false, { 0x3ff, 0x3fc } },
-	{ B67_FORMAT_VHT, 1, 2, false, true, { 0x2f0, 0x3f0 } },
-	{ B67_FORMAT_VHT, 1, 2, true, false, { 0x200, 0x200 } },
+	{ B67_FORMAT_HT, 1, 1, false, false, { 0x0ff, 0x0ff } },
+	{ B67_FORMAT_HT, 1, 1, false, true, { 0x0ff, 0x0ff } },
+	{ B67_FORMAT_HT, 1, 1, true, false, { 0x0ff, 0x0ff } },
+	{ B67_FORMAT_HT, 1, 1, true, true, { 0x0ff, 0x0ff } },
+	{ B67_FORMAT_HT, 2, 0, false, false, { 0x0ff, 0x0ff } },
+	{ B67_FORMAT_HT, 2, 0, true, false, { 0x0ff, 0x0ff } },
+	{ B67_FORMAT_HT, 2, 1, false, false, { 0x0ff, 0x0ff } },
+	{ B67_FORMAT_HT, 2, 1, true, false, { 0x0ff, 0x0ff } },
+	{ B67_FORMAT_VHT, 1, 0, false, false, { 0x1ff, 0x1ff } },
+	{ B67_FORMAT_VHT, 1, 0, false, true, { 0x1ff, 0x1ff } },
+	{ B67_FORMAT_VHT, 1, 0, true, false, { 0x1ff, 0x1ff } },
+	{ B67_FORMAT_VHT, 1, 0, true, true, { 0x1ff, 0x1ff } },
+	{ B67_FORMAT_VHT, 1, 1, false, false, { 0x3ff, 0x3ff } },
+	{ B67_FORMAT_VHT, 1, 1, true, false, { 0x3ff, 0x3ff } },
+	{ B67_FORMAT_VHT, 1, 2, false, false, { 0x3ff, 0x3ff } },
+	{ B67_FORMAT_VHT, 1, 2, false, true, { 0x3ff, 0x3ff } },
+	{ B67_FORMAT_VHT, 1, 2, true, false, { 0x3ff, 0x3ff } },
+	{ B67_FORMAT_VHT, 1, 2, true, true, { 0x3ff, 0x3ff } },
 	{ B67_FORMAT_VHT, 2, 0, false, false, { 0x1ff, 0x1ff } },
-	{ B67_FORMAT_VHT, 2, 0, true, false, { 0x1ff, 0x01f } },
-	{ B67_FORMAT_VHT, 2, 1, false, false, { 0x3ff, 0x000 } },
-	{ B67_FORMAT_VHT, 2, 1, true, false, { 0x3fe, 0x004 } },
-	{ B67_FORMAT_VHT, 2, 2, false, false, { 0x3ff, 0x2ff } },
-	{ B67_FORMAT_VHT, 2, 2, true, false, { 0x3ff, 0x200 } },
-	{ B67_FORMAT_HE, 1, 0, false, false, { 0x000, 0x3ff, 0x3ff } },
-	{ B67_FORMAT_HE, 1, 0, true, false, { 0xfff, 0xffe, 0xfff } },
-	{ B67_FORMAT_HE, 1, 1, true, false, { 0x7ff, 0xfff, 0xfff } },
-	{ B67_FORMAT_HE, 1, 2, true, false, { 0x7fe, 0xfff, 0xfff } },
-	{ B67_FORMAT_HE, 2, 0, false, false, { 0x000, 0x3ff, 0x3ff } },
-	{ B67_FORMAT_HE, 2, 0, true, false, { 0xfff, 0xcdf, 0xfff } },
+	{ B67_FORMAT_VHT, 2, 0, true, false, { 0x1ff, 0x1ff } },
+	{ B67_FORMAT_VHT, 2, 1, false, false, { 0x3ff, 0x3ff } },
+	{ B67_FORMAT_VHT, 2, 1, true, false, { 0x3ff, 0x3ff } },
+	{ B67_FORMAT_VHT, 2, 2, false, false, { 0x3ff, 0x3ff } },
+	{ B67_FORMAT_VHT, 2, 2, true, false, { 0x3ff, 0x3ff } },
+	{ B67_FORMAT_HE, 1, 0, false, false, { 0x3ff, 0x3ff, 0x3ff } },
+	{ B67_FORMAT_HE, 1, 0, true, false, { 0xfff, 0xfff, 0xfff } },
+	{ B67_FORMAT_HE, 1, 1, true, false, { 0xfff, 0xfff, 0xfff } },
+	{ B67_FORMAT_HE, 1, 2, true, false, { 0xfff, 0xfff, 0xfff } },
+	{ B67_FORMAT_HE, 2, 0, false, false, { 0x3ff, 0x3ff, 0x3ff } },
+	{ B67_FORMAT_HE, 2, 0, true, false, { 0xfff, 0xfff, 0xfff } },
 	{ B67_FORMAT_HE, 2, 1, true, false, { 0xfff, 0xfff, 0xfff } },
 	{ B67_FORMAT_HE, 2, 2, true, false, { 0xfff, 0xfff, 0xfff } },
 };
@@ -425,15 +475,16 @@ struct b67_txrec {
 	dma_addr_t buf_dma;
 };
 
-static const struct b67_rec *
-b67_txrec_find(const struct b67_txrec *txrec, u8 type, u8 slot)
+/* Whether debugfs set the fixed-rate slot's record of TYPE (b67_txrec_set()) */
+static bool b67_txrec_has(const struct b67_txrec *txrec, u8 type)
 {
 	unsigned int i;
 
 	for (i = 0; i < txrec->n_recs; i++)
-		if (txrec->recs[i].type == type && txrec->recs[i].slot == slot)
-			return &txrec->recs[i];
-	return NULL;
+		if (txrec->recs[i].type == type &&
+		    txrec->recs[i].slot == B67_TXH_SLOT_SELF)
+			return true;
+	return false;
 }
 
 static void b67_txrec_fill(struct b67_txrec *txrec, const u32 *words,
@@ -588,10 +639,9 @@ static int __b67_txrec_copy_link_cmd(struct b67_txrec *txrec, u8 slot,
 
 /* All 64 bytes after command 9, 48 after command 1 */
 static int __b67_txrec_copy_link(struct b67_txrec *txrec, u8 slot,
-				 u16 unk_1c2, const u32 *words,
-				 unsigned int n_words)
+				 const u32 *words, unsigned int n_words)
 {
-	return __b67_txrec_copy_link_cmd(txrec, slot, unk_1c2,
+	return __b67_txrec_copy_link_cmd(txrec, slot, 0,
 					 n_words == B67_REC_LINK_WORDS ?
 					 B67_CMD_LINK : B67_CMD_LINK_PART,
 					 words, n_words);
@@ -606,7 +656,7 @@ static int b67_txrec_copy_link(struct b67_txrec *txrec, u8 slot,
 	err = b67_mac_suspend(wl);
 	if (err)
 		return err;
-	err = __b67_txrec_copy_link(txrec, slot, 0, words, n_words);
+	err = __b67_txrec_copy_link(txrec, slot, words, n_words);
 	b67_mac_resume(wl);
 	return err;
 }
@@ -706,7 +756,7 @@ static u8 b67_rate_code(const struct b67_rate *rate)
  * RTS: the stock driver's HE entries had it, with the control bits of such an
  * RTS, and nothing else of the entry changed (mac/ap.md 12.3 [M]); every entry
  * with RTS has it, HT and VHT too (12.3 [I]). A station's entries of OFDM
- * have no RTS but by the threshold (ax_rtsth), and whether stock's have one
+ * have no RTS but by the threshold (SHM 0x54), and whether stock's have one
  * under protection is not known [U]: they keep their own. CCK's RTS is of CCK
  * already, which every station decodes [std].
  */
@@ -735,19 +785,13 @@ static u16 b67_rate_rts(const struct b67_rate *rate, u16 ctl)
  * went out with the short preamble, also where its BSS had the long one; never
  * on 1 MBit/s, nor on the fixed rates, whose frames went out with the long one
  * (rates-ax.md 13, s5-k1p and s5b-b10 [M]; that the bit is what does it is
- * inferred). With ax_cckshort, the default, as mac80211 has it for the
- * station's BSS (b67_sta_erp()); without, at 11 MBit/s with RTS, b67's old
- * rule.
+ * inferred). Here it is as mac80211 has it for the station's BSS
+ * (b67_sta_erp()), as with other upstream drivers.
  */
-static bool b67_rate_short(const struct b67_rate *rate, u16 ctl)
+static bool b67_rate_short(const struct b67_rate *rate)
 {
-	if (rate->format != B67_FORMAT_CCK ||
-	    rate->legacy == B67_CCK_RATE_1MB)
-		return false;
-	if (b67_modparam_ax_cckshort)
-		return rate->short_pre;
-	return rate->legacy == B67_CCK_RATE_11MB &&
-	       ctl & B67_RATE_CTL_USE_RTS;
+	return rate->short_pre && rate->format == B67_FORMAT_CCK &&
+	       rate->legacy != B67_CCK_RATE_1MB;
 }
 
 static u32 b67_rate_bytes(u8 b0, u8 b1, u8 b2, u8 b3)
@@ -766,7 +810,7 @@ static u32 b67_rate_bytes(u8 b0, u8 b1, u8 b2, u8 b3)
 static void b67_rate_entry(u32 *entry, const struct b67_rate *rate,
 			   u16 ctl, const u8 (*power)[2])
 {
-	bool short_pre = b67_rate_short(rate, ctl);
+	bool short_pre = b67_rate_short(rate);
 	u16 rts = b67_rate_rts(rate, ctl);
 	u64 plcp = b67_rate_plcp(rate);
 	u8 pwr[3][2], own;
@@ -887,24 +931,20 @@ bool b67_rate_he32(void)
 	return modparam_ax_he32;
 }
 
-/*
- * Which MCS has the power of a rate at a bandwidth, of OFDM by its modulation
- * and code rate
- */
+/* The power of a rate at a bandwidth, of CCK and OFDM at 20 MHz alone */
 static int b67_rate_power(u16 chanspec, unsigned int bw, int limit,
 			  const struct b67_rate *rate)
 {
-	/* By the OFDM rate's index: 6 and 9 Mbit/s that of MCS 0, then 1 to 6 */
-	static const u8 ofdm_mcs[8] = { 0, 0, 1, 2, 3, 4, 5, 6 };
-	unsigned int mcs = rate->mcs;
-
 	switch (rate->format) {
 	case B67_FORMAT_CCK:
-		return b67_phy_ax_power_cck(chanspec, limit);
+		return b67_phy_ax_power_cck(chanspec, limit, rate->cores);
 	case B67_FORMAT_OFDM:
-		mcs = ofdm_mcs[b67_ofdm_idx[rate->legacy & 7]];
+		return b67_phy_ax_power_ofdm(chanspec,
+					     b67_ofdm_idx[rate->legacy & 7],
+					     limit, rate->cores);
 	}
-	return b67_phy_ax_power_mcs(chanspec, bw, mcs, limit, rate->cores);
+	return b67_phy_ax_power_mcs(chanspec, bw, rate->mcs, limit, rate->cores,
+				    rate->format == B67_FORMAT_HT);
 }
 
 /*
@@ -957,6 +997,28 @@ void b67_rate_legacy(struct b67_rate *rate, u16 hw_value, u8 cores)
 	};
 }
 
+/* A record of one rate, but for a CCK one the last entry (below) */
+static int b67_txrec_fixed_rate(struct b67_txrec *txrec, u8 slot, u16 low,
+				u16 chanspec, int power)
+{
+	u16 last = FIELD_GET(B67_RATE_FORMAT, low) == B67_FORMAT_CCK ?
+		   B67_OFDM_RATE_6MB : low;
+	u32 words[B67_REC_RATE_WORDS] = { 1 };
+	struct b67_rate rate;
+	unsigned int i;
+	int err;
+
+	for (i = 0; i < B67_RATE_ENTRIES; i++) {
+		b67_rate_legacy(&rate, i < B67_RATE_ENTRIES - 1 ? low : last,
+				txrec->wl->ax.txchain);
+		err = b67_rate_fill(chanspec, power, &rate, B67_RATE_CTL_LAST,
+				    &words[1 + i * B67_RATE_ENTRY_WORDS]);
+		if (err)
+			return err;
+	}
+	return b67_txrec_copy_rate(txrec, slot, words);
+}
+
 /*
  * The fixed-rate slot's rate record, for a chanspec of the core's band at a
  * limit of the TX power: that of the channel, or of a visit of a scan
@@ -976,37 +1038,54 @@ void b67_rate_legacy(struct b67_rate *rate, u16 hw_value, u8 cores)
  */
 int b67_txrec_load_rate_at(struct b67_txrec *txrec, u16 chanspec, int power)
 {
-	struct b67_wl *wl = txrec->wl;
-	u16 low = b67_basic_low(wl)->hw_value, last = low;
-	u32 words[B67_REC_RATE_WORDS] = { 1 };
-	struct b67_rate rate;
-	unsigned int i;
-	int err;
+	u16 low = b67_basic_low(txrec->wl)->hw_value;
 
-	if (!modparam_ax_rec_rate ||
-	    b67_txrec_find(txrec, B67_REC_RATE, B67_TXH_SLOT_SELF))
+	if (!modparam_ax_rec_rate || b67_txrec_has(txrec, B67_REC_RATE))
 		return 0;
-	if (FIELD_GET(B67_RATE_FORMAT, low) == B67_FORMAT_CCK) {
-		last = B67_OFDM_RATE_6MB;
-		if (b67_p2p_on(wl))
-			low = last;
-	}
-	for (i = 0; i < B67_RATE_ENTRIES; i++) {
-		b67_rate_legacy(&rate, i < B67_RATE_ENTRIES - 1 ? low : last,
-				wl->ax.txchain);
-		err = b67_rate_fill(chanspec, power, &rate, B67_RATE_CTL_LAST,
-				    &words[1 + i * B67_RATE_ENTRY_WORDS]);
-		if (err)
-			return err;
-	}
-	return b67_txrec_copy_rate(txrec, B67_TXH_SLOT_SELF, words);
+	if (FIELD_GET(B67_RATE_FORMAT, low) == B67_FORMAT_CCK &&
+	    b67_p2p_on(txrec->wl))
+		low = B67_OFDM_RATE_6MB;
+	return b67_txrec_fixed_rate(txrec, B67_TXH_SLOT_SELF, low, chanspec,
+				    power);
 }
 
-/* That of the channel */
+/*
+ * Those of the channel: the fixed-rate slot's, and one for each mesh point with
+ * an mcast_rate, which its group data goes at, as with mac80211's own rate
+ * control and with mt76; mac80211 leaves the rate where the interface becomes
+ * an AP's. The TX header names the slot of the rate record apart from the
+ * destination's (tx.md 3 [M]), and a fixed rate works from another slot than 63
+ * too [M impl]. Without a record, as of 9 MBit/s, the BSS stays at the
+ * fixed-rate slot's. With the mutex held.
+ */
 int b67_txrec_load_rate(struct b67_txrec *txrec)
 {
-	return b67_txrec_load_rate_at(txrec, txrec->wl->chanspec,
-				      b67_power_now(txrec->wl));
+	struct b67_wl *wl = txrec->wl;
+	int power = b67_power_now(wl), err, rate;
+	struct b67_bss *bss;
+	u16 rated = 0;
+	unsigned int n;
+
+	err = b67_txrec_load_rate_at(txrec, wl->chanspec, power);
+	if (err)
+		return err;
+	b67_for_each_bss_on(&wl->ap, bss, n) {
+		rate = bss->vif->bss_conf.mcast_rate[wl->sband.band];
+		if (bss->vif->type != NL80211_IFTYPE_MESH_POINT || !rate ||
+		    !modparam_ax_rec_rate)
+			continue;
+		err = b67_txrec_fixed_rate(txrec,
+					   B67_TXH_SLOT_MCAST + bss->idx,
+					   wl->sband.bitrates[rate - 1].hw_value,
+					   wl->chanspec, power);
+		if (err)
+			dev_err(&wl->core->dev, "BSS %u: no record of its mcast_rate (%d)\n",
+				bss->idx, err);
+		else
+			rated |= BIT(bss->idx);
+	}
+	WRITE_ONCE(wl->ap.mcast_rated, rated);
+	return 0;
 }
 
 /* Of the next copy of a station's, which its TX status have */
@@ -1077,7 +1156,7 @@ int b67_txrec_sta_link(struct b67_txrec *txrec, u8 slot,
 		words[7] = B67_LINK_W7;
 		words[8] = FIELD_PREP(B67_LINK_W8_SPACING, link->spacing);
 	}
-	if (link->format >= B67_FORMAT_HT)
+	if (link->format >= B67_FORMAT_HT && link->format < B67_FORMAT_HE)
 		words[1] |= FIELD_PREP(B67_LINK_W1_BW, link->bw);
 	if (link->format > B67_FORMAT_HT) {
 		words[12] = FIELD_PREP(B67_LINK_W12_BW, link->bw) |
@@ -1089,16 +1168,20 @@ int b67_txrec_sta_link(struct b67_txrec *txrec, u8 slot,
 		words[10] = B67_LINK_W10_VHT;
 	if (link->format == B67_FORMAT_HE) {
 		words[0] |= FIELD_PREP(B67_LINK_W0_COLOR, link->color);
-		words[1] |= B67_LINK_W1_HE;
+		words[1] |= B67_LINK_W1_HE |
+			    FIELD_PREP(B67_LINK_W1_OM, link->om);
 		words[7] = B67_LINK_W7_HE;
 		/* With those of a user of DL OFDMA (ofdma-dl.md 16.3.2) */
 		if (link->bfee)
 			words[10] = (b67_band_2g(txrec->wl) ?
 				     B67_LINK_W10_HE_2G :
 				     B67_LINK_W10_HE_5G) | link->dl_link;
-		words[13] = B67_LINK_W13_HE |
-			    FIELD_PREP(B67_LINK_W13_BW, link->bw);
+		if (link->bfer)
+			words[10] |= B67_LINK_W10_BFER;
+		words[13] = FIELD_PREP(B67_LINK_W13_OM, link->om);
 	}
+	if (link->twt)
+		words[10] |= B67_LINK_W10_TWT;
 	return __b67_txrec_copy_link_cmd(txrec, slot,
 					 first ? B67_CMD_UNK_1C2_START : 0,
 					 part && !link->moved ?
@@ -1106,6 +1189,33 @@ int b67_txrec_sta_link(struct b67_txrec *txrec, u8 slot,
 					 words,
 					 part ? B67_REC_LINK_PART_WORDS :
 						B67_REC_LINK_WORDS);
+}
+
+/*
+ * Record @i of the TWT schedule ring (B67_TWT_RING): of the service period
+ * that starts at TSF @start, of the member in @slot, or with @start 0 an empty
+ * one. No suspend: stock wrote them with the MAC running (mac/sr-twt.md 3.10.2
+ * [M]).
+ */
+int b67_txrec_twt(struct b67_txrec *txrec, unsigned int i, u64 start,
+		  u8 slot, bool trigger, bool announced)
+{
+	u32 words[B67_TWT_RING_WORDS] = { };
+
+	BUILD_BUG_ON(B67_TWT_RING_SLOT0 < B67_LINK_SLOTS);
+	if (start) {
+		words[0] = B67_TWT_REC_W0_VALID |
+			   FIELD_PREP(B67_TWT_REC_W0_START,
+				      start >> B67_TWT_SP_SHIFT);
+		words[1] = FIELD_PREP(B67_TWT_REC_W1_SLOT, slot) |
+			   (trigger ? B67_TWT_REC_W1_TRIGGER : 0) |
+			   (announced ? B67_TWT_REC_W1_ANNOUNCED : 0);
+	}
+	b67_txrec_fill(txrec, words, B67_TWT_RING_WORDS);
+	return b67_txrec_copy(txrec,
+			      B67_SP1_LINK(B67_TWT_RING_SLOT0 +
+					   i % B67_TWT_RING),
+			      B67_TWT_RING_WORDS);
 }
 
 /* The slot's end, with the MAC suspended */
@@ -1122,9 +1232,7 @@ int b67_txrec_sta_free(struct b67_txrec *txrec, u8 slot)
 /* The fixed-rate slot's link record is the driver's own */
 static bool b67_txrec_link_own(struct b67_txrec *txrec)
 {
-	return modparam_ax_rec_link &&
-	       !b67_txrec_find(txrec, B67_REC_LINK,
-			       B67_TXH_SLOT_SELF);
+	return modparam_ax_rec_link && !b67_txrec_has(txrec, B67_REC_LINK);
 }
 
 /* The BSS index of the fixed-rate slot's link record without a BSS */
@@ -1171,9 +1279,9 @@ int b67_txrec_bss(struct b67_txrec *txrec, u8 bss, u16 key, bool first)
 
 	if (!b67_txrec_link_own(txrec))
 		return 0;
-	return __b67_txrec_copy_link(txrec, B67_TXH_SLOT_SELF, 0, words,
+	return __b67_txrec_copy_link(txrec, B67_TXH_SLOT_SELF, words,
 				     first ? B67_REC_LINK_WORDS :
-						B67_REC_LINK_PART_WORDS);
+					     B67_REC_LINK_PART_WORDS);
 }
 
 /*
@@ -1194,15 +1302,20 @@ int b67_txrec_mbss(struct b67_txrec *txrec, u8 slot, u8 bss, u16 key,
 	return b67_txrec_sta_link(txrec, slot, &link, first, !first);
 }
 
-/* As it was before the BSS; with the MAC suspended */
-int b67_txrec_bss_stop(struct b67_txrec *txrec)
+/*
+ * As it was before the BSS, with the MAC suspended, but with the key word KEY,
+ * if not 0, that frames in flight go out with
+ */
+int b67_txrec_bss_stop(struct b67_txrec *txrec, u16 key)
 {
 	u32 words[B67_REC_LINK_WORDS] = { };
 
 	if (!b67_txrec_link_own(txrec))
 		return 0;
 	b67_txrec_link_idle(txrec, words);
-	return __b67_txrec_copy_link(txrec, B67_TXH_SLOT_SELF, 0, words,
+	if (key)
+		words[1] = key;
+	return __b67_txrec_copy_link(txrec, B67_TXH_SLOT_SELF, words,
 				     B67_REC_LINK_PART_WORDS);
 }
 
@@ -1306,7 +1419,7 @@ int b67_txrec_set(struct b67_txrec *txrec, const char *type, u8 slot,
 	rec->loaded = false;
 	memcpy(rec->words, words, n_words * sizeof(u32));
 	txrec->n_recs = max(txrec->n_recs, i + 1);
-	if (!txrec->wl->up || !txrec->wl->tuned)
+	if (!txrec->wl->tuned)
 		return 0;
 	return b67_txrec_load_one(txrec, rec);
 }

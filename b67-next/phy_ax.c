@@ -30,11 +30,14 @@
 #include "b67.h"
 #include "bfgap.h"
 #include "main.h"
+#include "ofdma.h"
 #include "phy_ax.h"
 #include "radio_20704.h"
 #include "tables_phy_ax.h"
 
 #define B67_PHY_AX_POLL_LIMIT	1000
+/* Tries for the end of the radio's filter calibration: ours, about 1 ms */
+#define B67_RADIO_AX_CAL_TRIES	100
 
 /* The channel an init or a channel switch is for */
 struct b67_phy_ax_tune {
@@ -45,6 +48,7 @@ struct b67_phy_ax_tune {
 	bool hi;	/* b67_phy_ax_5g_hi() */
 	bool sw;	/* a channel switch: no reset went before */
 	bool bw_set;	/* an init, or a switch to another bandwidth */
+	bool afe;	/* with the AFE step: not a scan's switch */
 	unsigned int bw;	/* 0, 1 and 2: 20, 40 and 80 MHz */
 	unsigned int sb;	/* The sideband: the primary 20 MHz */
 	u16 up;		/* ~0 in an init: bits that only an init changes */
@@ -205,10 +209,10 @@ static u32 b67_phy_ax_poll_read(struct b67_wl *wl, u16 reg)
 	return b67_phy_read(wl, reg);
 }
 
-static int b67_phy_ax_poll(struct b67_wl *wl, u16 reg, u16 mask, u16 val,
+static int b67_phy_ax_poll(struct b67_wl *wl, u16 reg, u16 val,
 			   unsigned int us)
 {
-	return __b67_phy_ax_poll(wl, "PHY", b67_phy_ax_poll_read, reg, mask,
+	return __b67_phy_ax_poll(wl, "PHY", b67_phy_ax_poll_read, reg, 0xffff,
 				 val, us);
 }
 
@@ -266,8 +270,7 @@ static void b67_radio_20704_pll_init(struct b67_wl *wl,
 	b67_radio_set(wl, 0x087b, 0x0001);
 	fsleep(t->is_5g ? 30 : 29);
 	b67_radio_read(wl, B67_RADIO_AX_PLL_0882);
-	for (core = 0; core < B67_PHY_AX_CORES; core++) {
-		co = core * B67_PHY_AX_CORE_STRIDE;
+	b67_phy_ax_for_each_core(core, co) {
 		b67_radio_set(wl, 0x0056 + co, 0x0001);
 		b67_radio_ax_rewrite(wl, 0x006a + co);
 	}
@@ -353,8 +356,7 @@ static void b67_radio_20704_rccal_apply(struct b67_wl *wl, int result)
 			 result);
 		return;
 	}
-	for (core = 0; core < B67_PHY_AX_CORES; core++) {
-		co = core * B67_PHY_AX_CORE_STRIDE;
+	b67_phy_ax_for_each_core(core, co) {
 		b67_radio_rmw(wl, 0x0085 + co, 0xffff, val);
 		b67_radio_rmw(wl, 0x0049 + co, 0xffff, val);
 		b67_radio_rmw(wl, 0x004a + co, 0xffff, val);
@@ -400,8 +402,7 @@ static int b67_radio_20704_init(struct b67_wl *wl,
 	b67_radio_set(wl, B67_RADIO_AX_PLL_088A, 0x0100);
 	b67_radio_set(wl, B67_RADIO_AX_PLL_088A, 0x0002);
 	b67_radio_ax_rewrite(wl, B67_RADIO_AX_PLL_088A);
-	for (core = 0; core < B67_PHY_AX_CORES; core++) {
-		co = core * B67_PHY_AX_CORE_STRIDE;
+	b67_phy_ax_for_each_core(core, co) {
 		b67_radio_set(wl, 0x01f1 + co, 0x4000);
 		b67_radio_set(wl, 0x01f1 + co, 0x8000);
 		b67_radio_set(wl, 0x01f1 + co, 0x0002);
@@ -411,8 +412,7 @@ static int b67_radio_20704_init(struct b67_wl *wl,
 		b67_radio_set(wl, 0x01f2 + co, 0x0800);
 		b67_radio_set(wl, 0x01f2 + co, 0x1000);
 	}
-	for (core = 0; core < B67_PHY_AX_CORES; core++) {
-		co = core * B67_PHY_AX_CORE_STRIDE;
+	b67_phy_ax_for_each_core(core, co) {
 		b67_radio_set(wl, 0x01f2 + co, 0x0020);
 		b67_radio_set(wl, 0x01f2 + co, 0x0200);
 		b67_radio_set(wl, 0x00a3 + co, 0x8000);
@@ -477,8 +477,7 @@ static void b67_radio_20704_channel_setup_5g(struct b67_wl *wl,
 	b67_radio_ax_mod(wl, 0x022d, t->sw ? 0x0001 : 0x0007, t->e->radio_02d);
 	b67_radio_ax_mod(wl, 0x01c6, t->sw ? 0x0008 : 0x0038, t->e->radio_1c6);
 	b67_radio_ax_mod(wl, 0x03c6, t->sw ? 0x0008 : 0x0038, t->e->radio_1c6);
-	for (core = 0; core < B67_PHY_AX_CORES; core++) {
-		co = core * B67_PHY_AX_CORE_STRIDE;
+	b67_phy_ax_for_each_core(core, co) {
 		b67_radio_ax_rewrite(wl, 0x01f1 + co);
 		b67_radio_ax_rewrite(wl, 0x01f1 + co);
 		b67_radio_ax_mod(wl, 0x01f6 + co, t->up & 0x0400, 0x0400);
@@ -531,11 +530,10 @@ static void b67_radio_20704_channel_setup_2g(struct b67_wl *wl,
 	b67_radio_ax_mod(wl, 0x03c6, t->sw ? 0x0078 : 0x0048, t->e->radio_1c6);
 	b67_radio_ax_mod(wl, 0x0073, t->up & 0x0004, 0x0000);
 	b67_radio_ax_mod(wl, 0x0273, t->up & 0x0004, 0x0000);
-	for (core = 0; core < B67_PHY_AX_CORES; core++) {
-		co = core * B67_PHY_AX_CORE_STRIDE;
+	b67_phy_ax_for_each_core(core, co) {
 		b67_radio_ax_mod(wl, 0x01f1 + co, t->up & 0x0100, 0x0100);
 		b67_radio_ax_mod(wl, 0x01f6 + co, t->up & 0x0800, 0x0800);
-		b67_radio_ax_rewrite(wl, 0x01f1 + co);
+		b67_radio_ax_mod(wl, 0x01f1 + co, t->up & 0x0200, 0x0200);
 		b67_radio_ax_mod(wl, 0x01f6 + co, t->up & 0x0400, 0x0400);
 		b67_radio_ax_mod(wl, 0x01f1 + co, t->up & 0x0001, 0x0001);
 		__b67_radio_ax_rewrite_list(wl, co, radio_01f2,
@@ -566,8 +564,7 @@ static void b67_radio_20704_channel_setup_2g(struct b67_wl *wl,
 		b67_radio_ax_rewrite(wl, 0x09f6);
 		b67_radio_ax_rewrite(wl, 0x09f5);
 	}
-	for (core = 0; core < B67_PHY_AX_CORES; core++) {
-		co = core * B67_PHY_AX_CORE_STRIDE;
+	b67_phy_ax_for_each_core(core, co) {
 		b67_radio_ax_mod(wl, 0x002f + co, t->up & 0x0300, 0x0200);
 		b67_radio_ax_mod(wl, 0x0030 + co, t->up & 0x0008, 0x0000);
 		b67_radio_ax_rewrite(wl, 0x002e + co);
@@ -746,6 +743,14 @@ static void b67_phy_ax_fgc_on(struct b67_wl *wl)
 	__b67_phy_ax_fgc_on(wl, 0, 0);
 }
 
+/* After an RF sequence; a CCA reset ends with other bits */
+static void b67_phy_ax_fgc_off(struct b67_wl *wl)
+{
+	b67_write16(wl, B67_MMIO_WEPCTL,
+		    B67_WEPCTL_UNK_8000 | B67_WEPCTL_UNK_0002);
+	b67_phy_ax_force_clock(wl, false);
+}
+
 static void __b67_phy_ax_reset_cca(struct b67_wl *wl, unsigned int us1,
 				   unsigned int us2, unsigned int us4,
 				   unsigned int us5)
@@ -866,8 +871,7 @@ static int b67_phy_ax_rfseq_run(struct b67_wl *wl, u16 trigger,
 	b67_phy_set(wl, B67_PHY_AX_RFSEQ_MODE,
 		    B67_PHY_AX_RFSEQ_MODE_CORES | B67_PHY_AX_RFSEQ_MODE_TROVER);
 	b67_phy_set(wl, B67_PHY_AX_RFSEQ_TRIGGER, trigger);
-	return b67_phy_ax_poll(wl, B67_PHY_AX_RFSEQ_STATUS, 0xffff, 0,
-			       poll_us);
+	return b67_phy_ax_poll(wl, B67_PHY_AX_RFSEQ_STATUS, 0, poll_us);
 }
 
 /*
@@ -897,9 +901,7 @@ static int __b67_phy_ax_rfseq(struct b67_wl *wl, u16 trigger,
 		b67_phy_clear(wl, B67_PHY_AX_TBL_GATE, 0x0001);
 	b67_phy_ax_tbl_unlock(wl);
 	b67_phy_ax_pause(us12);
-	b67_write16(wl, B67_MMIO_WEPCTL,
-		    B67_WEPCTL_UNK_8000 | B67_WEPCTL_UNK_0002);
-	b67_phy_ax_force_clock(wl, false);
+	b67_phy_ax_fgc_off(wl);
 	b67_phy_write(wl, B67_PHY_AX_RFSEQ_MODE, 0x0200);
 
 	return err;
@@ -1403,8 +1405,7 @@ static void b67_radio_ax_0075(struct b67_wl *wl,
 
 	/* As P 0x13a */
 	b67_shm_write16(wl, B67_SHM_SHARED, 0x01ba, t->bw ? 0x0048 : 0x003f);
-	for (core = 0; core < B67_PHY_AX_CORES; core++) {
-		co = core * B67_PHY_AX_CORE_STRIDE;
+	b67_phy_ax_for_each_core(core, co) {
 		b67_radio_ax_rewrite_list(wl, co, regs, ARRAY_SIZE(regs));
 		b67_radio_clear(wl, 0x0070 + co, 0x0040);
 		b67_radio_ax_rewrite(wl, 0x0076 + co);
@@ -1465,8 +1466,7 @@ static void b67_phy_ax_override_clear_init(struct b67_wl *wl)
 	unsigned int core;
 	u16 co;
 
-	for (core = 0; core < B67_PHY_AX_CORES; core++) {
-		co = core * B67_PHY_AX_CORE_STRIDE;
+	b67_phy_ax_for_each_core(core, co) {
 		b67_phy_clear(wl, 0x0601 + co, 0x0100);
 		b67_phy_clear(wl, 0x0601 + co, 0x0400);
 		b67_phy_ax_rewrite(wl, 0x0601 + co);
@@ -1477,8 +1477,7 @@ static void b67_phy_ax_override_clear_init(struct b67_wl *wl)
 	b67_phy_clear(wl, B67_PHY_AX_UNK_173, 0x0400);
 	b67_phy_clear(wl, B67_PHY_AX_UNK_173, 0x0200);
 	b67_phy_ax_rewrite(wl, B67_PHY_AX_UNK_173);
-	for (core = 0; core < B67_PHY_AX_CORES; core++) {
-		co = core * B67_PHY_AX_CORE_STRIDE;
+	b67_phy_ax_for_each_core(core, co) {
 		b67_phy_ax_rewrite(wl, 0x0601 + co);
 		b67_phy_ax_rewrite(wl, 0x0601 + co);
 	}
@@ -1500,8 +1499,7 @@ static void b67_phy_ax_0725_clear(struct b67_wl *wl, u16 mask)
 	unsigned int core;
 	u16 co;
 
-	for (core = 0; core < B67_PHY_AX_CORES; core++) {
-		co = core * B67_PHY_AX_CORE_STRIDE;
+	b67_phy_ax_for_each_core(core, co) {
 		b67_phy_ax_mod(wl, 0x0725 + co, mask & 0x0001, 0);
 		b67_phy_ax_mod(wl, 0x0725 + co, mask & 0x0200, 0);
 		b67_phy_ax_mod(wl, 0x0725 + co, mask & 0x0040, 0);
@@ -1514,8 +1512,7 @@ static void b67_radio_ax_0088_clear(struct b67_wl *wl, u16 mask,
 	unsigned int core;
 	u16 co;
 
-	for (core = 0; core < B67_PHY_AX_CORES; core++) {
-		co = core * B67_PHY_AX_CORE_STRIDE;
+	b67_phy_ax_for_each_core(core, co) {
 		b67_phy_read(wl, 0x073e + co);
 		b67_phy_read(wl, 0x073e + co);
 		b67_phy_set(wl, 0x073e + co, 0x1000);
@@ -1524,8 +1521,7 @@ static void b67_radio_ax_0088_clear(struct b67_wl *wl, u16 mask,
 		b67_phy_set(wl, 0x073e + co, 0x0080);
 		b67_phy_set(wl, 0x073e + co, 0x0400);
 	}
-	for (core = 0; core < B67_PHY_AX_CORES; core++) {
-		co = core * B67_PHY_AX_CORE_STRIDE;
+	b67_phy_ax_for_each_core(core, co) {
 		b67_radio_ax_mod(wl, 0x0088 + co, mask & 0x0002, 0);
 		b67_radio_ax_rewrite(wl, 0x01f5 + co);
 		b67_radio_ax_mod(wl, 0x0088 + co, mask & 0x0100, 0);
@@ -1535,8 +1531,7 @@ static void b67_radio_ax_0088_clear(struct b67_wl *wl, u16 mask,
 			b67_phy_ax_pause(us);
 		b67_radio_ax_rewrite(wl, 0x01f5 + co);
 	}
-	for (core = 0; core < B67_PHY_AX_CORES; core++) {
-		co = core * B67_PHY_AX_CORE_STRIDE;
+	b67_phy_ax_for_each_core(core, co) {
 		b67_phy_ax_rewrite(wl, 0x073e + co);
 		b67_phy_clear(wl, 0x073e + co, 0x1000);
 		b67_phy_ax_rewrite(wl, 0x073e + co);
@@ -1566,15 +1561,13 @@ static void b67_phy_ax_chan_tune_init(struct b67_wl *wl,
 	b67_phy_ax_force_clock(wl, false);
 	b67_phy_ax_rewrite(wl, 0x040f);
 	b67_phy_set(wl, 0x0298, 0x1400);
-	for (core = 0; core < B67_PHY_AX_CORES; core++) {
-		co = core * B67_PHY_AX_CORE_STRIDE;
+	b67_phy_ax_for_each_core(core, co) {
 		b67_phy_clear(wl, 0x167c + co, 0x0020);
 		b67_phy_clear(wl, 0x167d + co, 0x0020);
 		b67_phy_clear(wl, 0x167e + co, 0x0020);
 		b67_phy_clear(wl, 0x167f + co, 0x0020);
 	}
-	for (core = 0; core < B67_PHY_AX_CORES; core++) {
-		co = core * B67_PHY_AX_CORE_STRIDE;
+	b67_phy_ax_for_each_core(core, co) {
 		b67_phy_rmw(wl, 0x1668 + co, 0x0018, 0x0010);
 		b67_phy_ax_mod(wl, 0x1669 + co,
 			       (t->is_5g ? 0x0018 : 0) | (t->wide & 0x0018),
@@ -1584,8 +1577,7 @@ static void b67_phy_ax_chan_tune_init(struct b67_wl *wl,
 	}
 	if (t->is_5g)
 		fsleep(172);
-	for (core = 0; core < B67_PHY_AX_CORES; core++) {
-		co = core * B67_PHY_AX_CORE_STRIDE;
+	b67_phy_ax_for_each_core(core, co) {
 		b67_phy_rmw(wl, 0x1674 + co, 0x0d00, 0x0500);
 		b67_phy_rmw(wl, 0x1675 + co, 0x0d00, 0x0500);
 		b67_phy_rmw(wl, 0x1676 + co, 0x0d00, 0x0500);
@@ -1700,8 +1692,7 @@ static void b67_phy_ax_band_regs(struct b67_wl *wl)
 	b67_phy_ax_rewrite(wl, 0x01a9);
 	b67_phy_set(wl, 0x037c, 0x0001);
 	b67_phy_set(wl, B67_PHY_AX_TBL_GATE, 0x0001);
-	for (core = 0; core < B67_PHY_AX_CORES; core++) {
-		co = core * B67_PHY_AX_CORE_STRIDE;
+	b67_phy_ax_for_each_core(core, co) {
 		b67_phy_set(wl, 0x1632 + co, 0x0001);
 		b67_phy_set(wl, 0x1653 + co, 0x0001);
 	}
@@ -1756,8 +1747,7 @@ static void b67_phy_ax_band_regs_2(struct b67_wl *wl,
 	b67_phy_clear(wl, 0x01b0, 0x0020);
 	b67_phy_ax_rewrite(wl, 0x01b1);
 	b67_phy_clear(wl, 0x01b6, 0x8000);
-	for (core = 0; core < B67_PHY_AX_CORES; core++) {
-		co = core * B67_PHY_AX_CORE_STRIDE;
+	b67_phy_ax_for_each_core(core, co) {
 		b67_phy_set(wl, 0x0690 + co, 0x0200);
 		if (t->is_5g && !core)
 			fsleep(144);
@@ -1932,15 +1922,14 @@ static void b67_phy_ax_band_gain_tables(struct b67_wl *wl,
 		fsleep(447);
 		b67_phy_ax_rewrite(wl, 0x0419);
 	}
-	b67_phy_ax_rewrite(wl, 0x0419);
+	b67_phy_set(wl, 0x0419, t->is_5g ? 0 : 0x0ffc);
 	b67_phy_set(wl, 0x0600, 0x0200);
 	b67_phy_set(wl, 0x0800, 0x0200);
 	b67_axtab_write_bulk_locked(wl, 0x32, 0x060, 16, 2, t32);
 	b67_axtab_write_locked(wl, 0x32, 0x062, 16, 0x0000);
 	b67_axtab_write_bulk_locked(wl, 0x32, 0x064, 16, 2, t32);
 	b67_axtab_write_locked(wl, 0x32, 0x066, 16, 0x0000);
-	for (core = 0; core < B67_PHY_AX_CORES; core++) {
-		co = core * B67_PHY_AX_CORE_STRIDE;
+	b67_phy_ax_for_each_core(core, co) {
 		b67_phy_write(wl, 0x06a0 + co, 0x0000);
 		b67_phy_write(wl, 0x06a1 + co, 0x0000);
 	}
@@ -2051,8 +2040,7 @@ static void b67_phy_ax_band_regs_3(struct b67_wl *wl,
 		b67_phy_ax_bw_mod(wl, t, phy_034d[i][0], 0x0000,
 				  phy_034d[i][1], phy_034d[i][2],
 				  phy_034d[i][2]);
-	for (core = 0; core < B67_PHY_AX_CORES; core++) {
-		co = core * B67_PHY_AX_CORE_STRIDE;
+	b67_phy_ax_for_each_core(core, co) {
 		b67_phy_ax_bw_mod(wl, t, 0x06ee + co, m5 & 0x3000,
 				  0x0000, 0x1000, 0x3000);
 		b67_phy_ax_bw_mod(wl, t, 0x1669 + co, 0x0000,
@@ -2065,8 +2053,7 @@ static void b67_phy_ax_band_regs_3(struct b67_wl *wl,
 		b67_phy_ax_rewrite(wl, 0x16a0 + co);
 		b67_phy_ax_rewrite(wl, 0x16a0 + co);
 	}
-	for (core = 0; core < B67_PHY_AX_CORES; core++) {
-		co = core * B67_PHY_AX_CORE_STRIDE;
+	b67_phy_ax_for_each_core(core, co) {
 		b67_phy_ax_bw_mod(wl, t, 0x06ed + co, m5 & 0x001e,
 				  0x000a, 0x0014, 0x0014);
 		b67_phy_write(wl, 0x06ef + co,
@@ -2079,14 +2066,11 @@ static void b67_phy_ax_band_regs_3(struct b67_wl *wl,
 		       b67_phy_ax_bw(t, t->is_5g ? 0x0048 : 0x004f, 0x0024,
 				     0x0014));
 	b67_phy_ax_bw_mod(wl, t, 0x0176, m5 & 0x0020, 0x0000, 0x0020, 0x0020);
-	for (core = 0; core < B67_PHY_AX_CORES; core++) {
-		co = core * B67_PHY_AX_CORE_STRIDE;
+	b67_phy_ax_for_each_core(core, co)
 		b67_phy_ax_mod(wl, 0x06ef + co,
 			       0x0018 | (t->wide & 0x007f),
 			       b67_phy_ax_bw(t, 0x000f, 0x001e, 0x003c));
-	}
-	for (core = 0; core < B67_PHY_AX_CORES; core++) {
-		co = core * B67_PHY_AX_CORE_STRIDE;
+	b67_phy_ax_for_each_core(core, co) {
 		b67_radio_set(wl, 0x004c + co, 0x8000);
 		b67_radio_ax_mod(wl, 0x002c + co, t->wide & 0x0003, t->bw);
 		b67_radio_set(wl, 0x004d + co, 0x0010);
@@ -2174,8 +2158,7 @@ static void b67_phy_ax_tab_e4_init(struct b67_wl *wl,
 		b67_axtab_write_locked(wl, 0xe4, 0x100 - end + i, 32,
 				       0x41 * i);
 	}
-	for (core = 0; core < B67_PHY_AX_CORES; core++) {
-		co = core * B67_PHY_AX_CORE_STRIDE;
+	b67_phy_ax_for_each_core(core, co) {
 		b67_phy_ax_bw_mod(wl, t, 0x07c1 + co, 0x002b,
 				  0x0032, 0x0032, 0x0096);
 		b67_phy_set(wl, 0x07c8 + co, 0x0730);
@@ -2260,8 +2243,7 @@ static void b67_phy_ax_0601_setup(struct b67_wl *wl,
 	b67_phy_ax_tbl_lock(wl);
 	if (!t->sw)
 		b67_phy_set(wl, B67_PHY_AX_TBL_GATE, 0x0001);
-	for (core = 0; core < B67_PHY_AX_CORES; core++) {
-		co = core * B67_PHY_AX_CORE_STRIDE;
+	b67_phy_ax_for_each_core(core, co) {
 		b67_phy_ax_mod(wl, 0x073a + co, t->up & 0x0080, 0x0080);
 		b67_phy_set(wl, 0x0725 + co, 0x0200);
 	}
@@ -2544,8 +2526,7 @@ static void b67_phy_ax_gaintbl_setup(struct b67_wl *wl,
 	saved = b67_phy_read(wl, B67_PHY_AX_UNK_16C);
 	b67_phy_set(wl, B67_PHY_AX_UNK_16C, 0x0040);
 	b67_phy_ax_gainlimits(wl, t);
-	for (core = 0; core < B67_PHY_AX_CORES; core++) {
-		co = core * B67_PHY_AX_CORE_STRIDE;
+	b67_phy_ax_for_each_core(core, co) {
 		b67_phy_ax_mod(wl, 0x06f9 + co, t->up & 0x0d00, 0x0400);
 		b67_phy_ax_rewrite(wl, 0x06f9 + co);
 		b67_axtab_write_bulk_locked(wl, 0x44 + core * 0x20, 0x000, 16,
@@ -2638,7 +2619,7 @@ static int b67_phy_ax_06dc_core(struct b67_wl *wl,
 	b67_phy_write(wl, 0x06e2 + co, t->is_5g ? 0x0136 : 0x01b6);
 	b67_phy_write(wl, 0x06e3 + co, 0x0008);
 	b67_phy_ax_rewrite(wl, 0x06e3 + co);
-	return b67_phy_ax_poll(wl, 0x06dc + co, 0xffff, 0x07b8, 3);
+	return b67_phy_ax_poll(wl, 0x06dc + co, 0x07b8, 3);
 }
 
 static int b67_phy_ax_06d0_core(struct b67_wl *wl,
@@ -2681,10 +2662,10 @@ static int b67_phy_ax_06d0_core(struct b67_wl *wl,
 	b67_phy_ax_mod(wl, 0x06d7 + co, m & 0x00ff, v);
 	b67_phy_ax_mod(wl, 0x06d3 + co, m & 0x00ff, v);
 	if (again)
-		err = b67_phy_ax_poll(wl, 0x06dc + co, 0xffff, 0x07b8,
+		err = b67_phy_ax_poll(wl, 0x06dc + co, 0x07b8,
 				      t->is_5g || core ? 3 : 14);
 	else
-		err = b67_phy_ax_poll(wl, 0x06dc + co, 0xffff, 0x07b8,
+		err = b67_phy_ax_poll(wl, 0x06dc + co, 0x07b8,
 				      t->is_5g && !core ? 4 : 3);
 	if (err)
 		return err;
@@ -2750,7 +2731,7 @@ static int b67_phy_ax_tab46_upload(struct b67_wl *wl,
 		us = t->is_5g ? 7 : 10;
 	else
 		us = t->is_5g ? 4 : 3;
-	err = b67_phy_ax_poll(wl, 0x06dc + co, 0xffff, 0x07b8, us);
+	err = b67_phy_ax_poll(wl, 0x06dc + co, 0x07b8, us);
 	if (err)
 		return err;
 	if (!b67_phy_ax_06dc_stays(t)) {
@@ -2794,8 +2775,7 @@ static int b67_phy_ax_06dc_setup(struct b67_wl *wl,
 		if (err)
 			return err;
 	}
-	for (core = 0; core < B67_PHY_AX_CORES; core++) {
-		co = core * B67_PHY_AX_CORE_STRIDE;
+	b67_phy_ax_for_each_core(core, co) {
 		b67_phy_ax_mod(wl, 0x06ee + co, up & 0x0010, 0x0010);
 		b67_phy_ax_mod(wl, 0x06ee + co,
 			       t->is_5g ? up & 0x0003 : 0, 0x0002);
@@ -2803,14 +2783,13 @@ static int b67_phy_ax_06dc_setup(struct b67_wl *wl,
 			       t->is_5g ? up & 0x0004 : 0, 0x0004);
 	}
 	b67_phy_ax_tbl_unlock(wl);
-	err = b67_phy_ax_poll(wl, 0x06dc, 0xffff, 0x07b8, 1);
+	err = b67_phy_ax_poll(wl, 0x06dc, 0x07b8, 1);
 	if (err)
 		return err;
 	b67_phy_read(wl, 0x06dd);
 	b67_phy_ax_mod(wl, 0x05bc, up & 0x0001, 0x0001);
 	b67_phy_ax_mod(wl, 0x05cb, up & 0x8000, 0x8000);
-	for (core = 0; core < B67_PHY_AX_CORES; core++) {
-		co = core * B67_PHY_AX_CORE_STRIDE;
+	b67_phy_ax_for_each_core(core, co) {
 		b67_phy_ax_mod(wl, 0x173e + co, up & 0x0030, 0x0010);
 		b67_phy_ax_mod(wl, 0x173e + co, up & 0x0001, 0x0000);
 	}
@@ -2853,19 +2832,21 @@ static void b67_phy_ax_0324_setup(struct b67_wl *wl,
 	b67_phy_ax_gap(t, 0, 0, again ? 34 : 37, 0);
 }
 
+/* The gain-init words of both cores, with the MAC suspended */
+void b67_phy_ax_gain_init(struct b67_wl *wl, u16 word)
+{
+	unsigned int c, i;
+	u16 co;
+
+	b67_phy_ax_for_each_core(c, co)
+		for (i = 0; i < B67_PHY_AX_GAIN_INIT_N; i++)
+			b67_phy_write(wl, B67_PHY_AX_GAIN_INIT + i + co, word);
+}
+
 static void b67_phy_ax_1674_setup(struct b67_wl *wl,
 				  const struct b67_phy_ax_tune *t)
 {
-	unsigned int core;
-	u16 co;
-
-	for (core = 0; core < B67_PHY_AX_CORES; core++) {
-		co = core * B67_PHY_AX_CORE_STRIDE;
-		b67_phy_write(wl, 0x1674 + co, 0x454b);
-		b67_phy_write(wl, 0x1675 + co, 0x454b);
-		b67_phy_write(wl, 0x1676 + co, 0x454b);
-		b67_phy_write(wl, 0x1677 + co, 0x454b);
-	}
+	b67_phy_ax_gain_init(wl, B67_PHY_AX_GAIN_INIT_OUT);
 	if (!t->is_5g) {
 		b67_phy_write(wl, 0x0299, 0xc477);
 		b67_phy_write(wl, 0x03c1, 0x0010);
@@ -2913,7 +2894,7 @@ static int b67_phy_ax_1720_copy(struct b67_wl *wl,
 	b67_phy_read(wl, 0x06ee + co);
 	b67_phy_write(wl, 0x1722 + co, (t->is_5g ? 0x0f16 : 0x0f11) |
 		      b67_phy_ax_bw(t, 0x0000, 0x1000, 0x3000));
-	err = b67_phy_ax_poll(wl, 0x06dc + co, 0xffff, 0x07b8, 1);
+	err = b67_phy_ax_poll(wl, 0x06dc + co, 0x07b8, 1);
 	if (err)
 		return err;
 	b67_phy_write(wl, 0x1723 + co, 0x07b8);
@@ -3066,13 +3047,33 @@ static int b67_phy_ax_gain_copies(struct b67_wl *wl,
 	return 0;
 }
 
-/* Unknown: the radio's per core block from 0x09f to 0x0c2 */
+/*
+ * Until a core's filter calibration is done: bits 1 and 2 of 0x00c0. As
+ * stock, 10 us, then a read for each bit, and both again after a pause until
+ * both are set (phy-init.md 6a [M]): one to three times in the captures, 46
+ * us at most. Stock's limit is not known [U]; after ours the caller goes on.
+ */
+static void b67_radio_ax_cal_wait(struct b67_wl *wl, u16 co)
+{
+	unsigned int i;
+	bool done;
+
+	fsleep(10);
+	for (i = 0; i < B67_RADIO_AX_CAL_TRIES; i++) {
+		done = b67_radio_read(wl, 0x00c0 + co) & 0x0002;
+		if (b67_radio_read(wl, 0x00c0 + co) & 0x0004 && done)
+			return;
+		fsleep(5);
+	}
+	wl->ax.radio_cal_timeouts++;
+}
+
+/* The filter calibration of a core: the radio's block from 0x09f to 0x0c2 */
 static void b67_radio_ax_00a2_cal(struct b67_wl *wl,
 				  const struct b67_phy_ax_tune *t,
 				  unsigned int core)
 {
 	u16 co = core * B67_PHY_AX_CORE_STRIDE;
-	unsigned int i, n;
 
 	b67_radio_ax_rewrite(wl, 0x009f + co);
 	b67_radio_set(wl, 0x00c2 + co, 0x0080);
@@ -3121,9 +3122,7 @@ static void b67_radio_ax_00a2_cal(struct b67_wl *wl,
 	b67_radio_set(wl, 0x00a5 + co, 0x0018);
 	b67_radio_set(wl, 0x00a2 + co, 0x0008);
 	b67_radio_set(wl, 0x00a2 + co, 0x0004);
-	n = core && !t->is_5g ? 6 : 4;
-	for (i = 0; i < n; i++)
-		b67_radio_read(wl, 0x00c0 + co);
+	b67_radio_ax_cal_wait(wl, co);
 	b67_radio_ax_rewrite(wl, 0x00a3 + co);
 	b67_radio_set(wl, 0x00a3 + co, 0x0100);
 	b67_radio_clear(wl, 0x00a2 + co, 0x0002);
@@ -3139,8 +3138,7 @@ static void __b67_phy_ax_1632_setup(struct b67_wl *wl, u16 mask, bool on,
 	u16 co;
 
 	b67_phy_set(wl, B67_PHY_AX_TBL_GATE, 0x0001);
-	for (core = 0; core < B67_PHY_AX_CORES; core++) {
-		co = core * B67_PHY_AX_CORE_STRIDE;
+	b67_phy_ax_for_each_core(core, co) {
 		b67_phy_ax_mod(wl, 0x1632 + co, mask & 0x0001, val);
 		b67_phy_ax_mod(wl, 0x1653 + co, mask & 0x0001, val);
 	}
@@ -3212,8 +3210,7 @@ static int b67_radio_ax_cal_init(struct b67_wl *wl,
 
 	b67_phy_ax_tab32_clear(wl, t, tab32);
 	b67_phy_ax_reset_cca(wl);
-	for (core = 0; core < B67_PHY_AX_CORES; core++) {
-		co = core * B67_PHY_AX_CORE_STRIDE;
+	b67_phy_ax_for_each_core(core, co) {
 		b67_phy_read(wl, 0x073e + co);
 		b67_phy_ax_rewrite(wl, 0x073e + co);
 		b67_phy_set(wl, 0x073e + co, 0x1000);
@@ -3228,8 +3225,7 @@ static int b67_radio_ax_cal_init(struct b67_wl *wl,
 	if (err)
 		return err;
 	b67_phy_ax_tab32_write(wl, 0x0000, 0x0000);
-	for (core = 0; core < B67_PHY_AX_CORES; core++) {
-		co = core * B67_PHY_AX_CORE_STRIDE;
+	b67_phy_ax_for_each_core(core, co) {
 		b67_radio_read(wl, 0x00c2 + co);
 		b67_radio_read(wl, 0x009f + co);
 		b67_radio_read(wl, 0x004c + co);
@@ -3237,8 +3233,7 @@ static int b67_radio_ax_cal_init(struct b67_wl *wl,
 	}
 	for (core = 0; core < B67_PHY_AX_CORES; core++)
 		b67_radio_ax_00a2_cal(wl, t, core);
-	for (core = 0; core < B67_PHY_AX_CORES; core++) {
-		co = core * B67_PHY_AX_CORE_STRIDE;
+	b67_phy_ax_for_each_core(core, co) {
 		b67_radio_write(wl, 0x00c2 + co, 0x0000);
 		b67_radio_write(wl, 0x009f + co, 0x180f);
 		b67_radio_write(wl, 0x004c + co, 0x8000);
@@ -3251,8 +3246,7 @@ static int b67_radio_ax_cal_init(struct b67_wl *wl,
 	b67_phy_ax_1632_setup(wl, 0xffff, true);
 	b67_radio_clear(wl, 0x0088, 0x0078);
 	b67_radio_clear(wl, 0x0288, 0x0078);
-	for (core = 0; core < B67_PHY_AX_CORES; core++) {
-		co = core * B67_PHY_AX_CORE_STRIDE;
+	b67_phy_ax_for_each_core(core, co) {
 		b67_radio_ax_rewrite(wl, 0x009f + co);
 		b67_radio_set(wl, 0x00a0 + co, 0x002f);
 	}
@@ -3313,8 +3307,7 @@ static int b67_phy_ax_radio_cal(struct b67_wl *wl,
 		if (err)
 			return err;
 	}
-	for (core = 0; core < B67_PHY_AX_CORES; core++) {
-		co = core * B67_PHY_AX_CORE_STRIDE;
+	b67_phy_ax_for_each_core(core, co) {
 		b67_radio_ax_rewrite(wl, 0x009f + co);
 		b67_radio_ax_rewrite(wl, 0x00a0 + co);
 	}
@@ -3332,6 +3325,9 @@ static void b67_phy_ax_afe_fields(struct b67_wl *wl, u16 co, u16 val)
 	b67_phy_rmw(wl, 0x07c2 + co, 0x0300, val << 8);
 	b67_phy_rmw(wl, 0x07c2 + co, 0x3000, val << 12);
 }
+
+/* The most attempts of the AFE calibration's third run */
+#define B67_PHY_AX_AFE_ATTEMPTS		7
 
 static void b67_phy_ax_afe_cal_setup(struct b67_wl *wl,
 				     const struct b67_phy_ax_tune *t,
@@ -3517,8 +3513,7 @@ static void b67_phy_ax_afe_cal_0745(struct b67_wl *wl, bool on)
 	unsigned int core;
 	u16 co;
 
-	for (core = 0; core < B67_PHY_AX_CORES; core++) {
-		co = core * B67_PHY_AX_CORE_STRIDE;
+	b67_phy_ax_for_each_core(core, co) {
 		if (on) {
 			b67_phy_ax_rewrite(wl, 0x0745 + co);
 			b67_phy_set(wl, 0x0745 + co, 0x0001);
@@ -3537,8 +3532,7 @@ static void b67_phy_ax_afe_cal_run(struct b67_wl *wl, u16 reg, u16 bit,
 	unsigned int core;
 	u16 co;
 
-	for (core = 0; core < B67_PHY_AX_CORES; core++) {
-		co = core * B67_PHY_AX_CORE_STRIDE;
+	b67_phy_ax_for_each_core(core, co) {
 		b67_phy_set(wl, reg + co, bit);
 		b67_phy_clear(wl, reg + co, bit);
 	}
@@ -3549,30 +3543,45 @@ static void b67_phy_ax_afe_cal_run(struct b67_wl *wl, u16 reg, u16 bit,
 
 /*
  * A result of the AFE step, read (calibration.md 5.5): of @run 1, 2 or 3,
- * and of run 3 the @attempt from 1 (0 in runs 1 and 2). Nothing here uses
- * the value; ax_dbg_gapdump keeps it (D7).
+ * and of run 3 the @attempt from 1 (0 in runs 1 and 2). Only run 3's
+ * attempts use the value; ax_dbg_gapdump keeps it (D7).
  */
-static void b67_phy_ax_afe_result(struct b67_wl *wl, unsigned int run,
-				  unsigned int attempt, u16 reg)
+static u16 b67_phy_ax_afe_result(struct b67_wl *wl, unsigned int run,
+				 unsigned int attempt, u16 reg)
 {
 	u16 val = b67_phy_read(wl, reg);
 
 	if (wl->bfgap)
 		b67_bfgap_afe(wl, run, attempt, reg, val);
+	return val;
 }
 
-/* The run of 0x0754's 0x0001, then 0x0759 and 0x075a of both cores read */
-static void b67_phy_ax_afe_cal_0754(struct b67_wl *wl, unsigned int run,
-				    unsigned int attempt)
+/*
+ * Run 3: until 0x0759 of both cores reads 0xffff, at most 7 times
+ * (calibration.md 5.5 [M]). 5 GHz mostly has it at the first attempt; 2.4 GHz
+ * never, and goes on without. A core without it at the last attempt clears
+ * bit 14 of 0x0180. What the captures do not have, one core alone with
+ * 0xffff, is as each core's reads by themselves [I].
+ */
+static void b67_phy_ax_afe_cal_run3(struct b67_wl *wl, unsigned int us)
 {
-	unsigned int core;
+	unsigned int core, i;
+	bool ok = false;
 	u16 co;
 
-	b67_phy_ax_afe_cal_run(wl, 0x0754, 0x0001, 304);
-	for (core = 0; core < B67_PHY_AX_CORES; core++) {
-		co = core * B67_PHY_AX_CORE_STRIDE;
-		b67_phy_ax_afe_result(wl, run, attempt, 0x0759 + co);
-		b67_phy_ax_afe_result(wl, run, attempt, 0x075a + co);
+	for (i = 1; i <= B67_PHY_AX_AFE_ATTEMPTS && !ok; i++) {
+		b67_phy_ax_afe_cal_run(wl, 0x0754, 0x0001, us);
+		ok = true;
+		b67_phy_ax_for_each_core(core, co) {
+			if (b67_phy_ax_afe_result(wl, 3, i, 0x0759 + co) ==
+			    0xffff) {
+				b67_phy_ax_afe_result(wl, 3, i, 0x075a + co);
+				continue;
+			}
+			ok = false;
+			if (i == B67_PHY_AX_AFE_ATTEMPTS)
+				b67_phy_clear(wl, 0x0180, 0x4000);
+		}
 	}
 }
 
@@ -3610,8 +3619,7 @@ static void b67_phy_ax_afe_cal_begin(struct b67_wl *wl,
 		b67_phy_ax_afe_cal_setup(wl, t, core);
 	for (core = 0; core < B67_PHY_AX_CORES; core++)
 		b67_phy_ax_afe_cal_clear(wl, t, core);
-	for (core = 0; core < B67_PHY_AX_CORES; core++) {
-		co = core * B67_PHY_AX_CORE_STRIDE;
+	b67_phy_ax_for_each_core(core, co) {
 		b67_phy_clear(wl, 0x07cf + co, 0x0400);
 		b67_radio_set(wl, 0x0081 + co, 0x1000);
 	}
@@ -3620,26 +3628,17 @@ static void b67_phy_ax_afe_cal_begin(struct b67_wl *wl,
 				     t->is_5g ? t143_5g : t143_2g);
 }
 
-/* A11 */
-static void b67_phy_ax_afe_cal(struct b67_wl *wl,
-			       const struct b67_phy_ax_tune *t)
+/* The AFE step, the same in A11 and in the calibration's B6 and B8 */
+static void b67_phy_ax_afe_step(struct b67_wl *wl,
+				const struct b67_phy_ax_tune *t)
 {
-	static const u16 phy_0700[] = {
-		0x0700, 0x0704, 0x0707, 0x0690, 0x0690,
-	};
-	static const struct b67_phy_ax_gap gaps_0700[] = { { 1, 21 }, { } };
-	static const u16 phy_02d8[] = {
-		0x02d8, 0x02d8, 0x02d7, 0x02d7, 0x02d7, 0x02d7, 0x02d6, 0x02d6,
-		0x02d6, 0x02d6,
-	};
-	unsigned int core, i;
+	/* calibration.md 5.5 [M]: the waits of the runs, by the bandwidth */
+	const unsigned int us = b67_phy_ax_bw(t, 304, 304, 504);
+	unsigned int core;
 	u16 co;
 
 	if (wl->bfgap)
 		b67_bfgap_afe_start(wl, t->cs->chanspec, t->sw);
-	if (!t->sw)
-		b67_phy_ax_afe_cal_begin(wl, t);
-	b67_phy_ax_reset_cca(wl);
 	b67_phy_set(wl, 0x059c, 0x0001);
 	for (core = 0; core < B67_PHY_AX_CORES; core++)
 		b67_phy_ax_afe_cal_reset(wl, t, core);
@@ -3652,22 +3651,19 @@ static void b67_phy_ax_afe_cal(struct b67_wl *wl,
 	b67_phy_set(wl, 0x0180, 0x4000);
 	for (core = 0; core < B67_PHY_AX_CORES; core++)
 		b67_phy_ax_afe_cal_config(wl, t, core);
-	for (core = 0; core < B67_PHY_AX_CORES; core++) {
-		co = core * B67_PHY_AX_CORE_STRIDE;
+	b67_phy_ax_for_each_core(core, co) {
 		b67_phy_ax_bw_mod(wl, t, 0x07c1 + co, 0x0000,
 				  0x0032, 0x0032, 0x0096);
 		b67_phy_set(wl, 0x07c8 + co, 0x0668);
 		b67_phy_clear(wl, 0x07c8 + co, 0x0002);
 	}
-	for (core = 0; core < B67_PHY_AX_CORES; core++) {
-		co = core * B67_PHY_AX_CORE_STRIDE;
+	b67_phy_ax_for_each_core(core, co) {
 		b67_phy_ax_rewrite(wl, 0x07cf + co);
 		b67_radio_ax_rewrite(wl, 0x0081 + co);
 	}
 	b67_phy_ax_tbl_unlock(wl);
 
-	for (core = 0; core < B67_PHY_AX_CORES; core++) {
-		co = core * B67_PHY_AX_CORE_STRIDE;
+	b67_phy_ax_for_each_core(core, co) {
 		b67_phy_clear(wl, 0x0754 + co, 0x0002);
 		b67_phy_write(wl, 0x07fb + co, 0xfffe);
 		b67_phy_write(wl, 0x075b + co, 0xfffe);
@@ -3676,16 +3672,18 @@ static void b67_phy_ax_afe_cal(struct b67_wl *wl,
 	}
 	b67_phy_ax_afe_cal_0745(wl, false);
 	b67_phy_ax_afe_cal_0745(wl, true);
-	b67_phy_ax_afe_cal_0754(wl, 1, 0);
+	b67_phy_ax_afe_cal_run(wl, 0x0754, 0x0001, us);
+	b67_phy_ax_for_each_core(core, co) {
+		b67_phy_ax_afe_result(wl, 1, 0, 0x0759 + co);
+		b67_phy_ax_afe_result(wl, 1, 0, 0x075a + co);
+	}
 
 	b67_phy_ax_afe_cal_off(wl, 0);
-	for (core = 0; core < B67_PHY_AX_CORES; core++) {
-		co = core * B67_PHY_AX_CORE_STRIDE;
+	b67_phy_ax_for_each_core(core, co) {
 		b67_phy_clear(wl, 0x0754 + co, 0x0010);
 		b67_phy_ax_rewrite(wl, 0x07ce + co);
 	}
-	for (core = 0; core < B67_PHY_AX_CORES; core++) {
-		co = core * B67_PHY_AX_CORE_STRIDE;
+	b67_phy_ax_for_each_core(core, co) {
 		if (t->is_5g) {
 			b67_radio_clear(wl, 0x01f1 + co, 0x0800);
 			b67_radio_set(wl, 0x01f6 + co, 0x1000);
@@ -3695,9 +3693,9 @@ static void b67_phy_ax_afe_cal(struct b67_wl *wl,
 		b67_phy_set(wl, 0x0745 + co, 0x0001);
 		b67_phy_ax_rewrite(wl, 0x07c7 + co);
 	}
-	b67_phy_ax_afe_cal_run(wl, 0x07cd, 0x8000, 304);
-	for (core = 0; core < B67_PHY_AX_CORES; core++) {
-		co = core * B67_PHY_AX_CORE_STRIDE;
+	b67_phy_ax_afe_cal_run(wl, 0x07cd, 0x8000,
+			       b67_phy_ax_bw(t, 304, 304, 704));
+	b67_phy_ax_for_each_core(core, co) {
 		b67_phy_ax_afe_result(wl, 2, 0, 0x1760 + co);
 		b67_phy_ax_afe_result(wl, 2, 0, 0x1761 + co);
 		b67_phy_ax_afe_result(wl, 2, 0, 0x1762 + co);
@@ -3705,14 +3703,12 @@ static void b67_phy_ax_afe_cal(struct b67_wl *wl,
 
 	b67_phy_set(wl, 0x0754, 0x0010);
 	b67_phy_set(wl, 0x0954, 0x0010);
-	for (core = 0; core < B67_PHY_AX_CORES; core++) {
-		co = core * B67_PHY_AX_CORE_STRIDE;
+	b67_phy_ax_for_each_core(core, co) {
 		b67_radio_ax_mod(wl, 0x01f6 + co, t->is_5g ? 0x1000 : 0, 0);
 		b67_radio_set(wl, 0x01f2 + co, 0x0800);
 		b67_phy_clear(wl, 0x0745 + co, 0x0001);
 	}
-	for (core = 0; core < B67_PHY_AX_CORES; core++) {
-		co = core * B67_PHY_AX_CORE_STRIDE;
+	b67_phy_ax_for_each_core(core, co) {
 		b67_phy_write(wl, 0x07fb + co, 0xe001);
 		b67_phy_write(wl, 0x075b + co, 0xe001);
 		b67_phy_ax_rewrite(wl, 0x1766 + co);
@@ -3720,30 +3716,44 @@ static void b67_phy_ax_afe_cal(struct b67_wl *wl,
 	}
 	b67_phy_ax_afe_cal_0745(wl, false);
 	b67_phy_ax_afe_cal_0745(wl, true);
-	if (t->is_5g) {
-		b67_phy_ax_afe_cal_0754(wl, 3, 1);
-	} else {
-		for (i = 1; i < 7; i++) {
-			b67_phy_ax_afe_cal_run(wl, 0x0754, 0x0001, 304);
-			b67_phy_ax_afe_result(wl, 3, i, 0x0759);
-			b67_phy_ax_afe_result(wl, 3, i, 0x0959);
-		}
-		b67_phy_ax_afe_cal_run(wl, 0x0754, 0x0001, 308);
-		b67_phy_ax_afe_result(wl, 3, 7, 0x0759);
-		b67_phy_clear(wl, 0x0180, 0x4000);
-		b67_phy_ax_afe_result(wl, 3, 7, 0x0959);
-		b67_phy_ax_rewrite(wl, 0x0180);
-	}
+	b67_phy_ax_afe_cal_run3(wl, us);
 
 	b67_phy_ax_afe_cal_off(wl, t->is_5g ? 0 : 23);
-	for (core = 0; core < B67_PHY_AX_CORES; core++) {
-		co = core * B67_PHY_AX_CORE_STRIDE;
+	b67_phy_ax_for_each_core(core, co) {
 		b67_phy_set(wl, 0x07c7 + co, 0x8000);
 		b67_phy_ax_rewrite(wl, 0x0754 + co);
 		b67_phy_ax_rewrite(wl, 0x07ce + co);
 	}
-	for (core = 0; core < B67_PHY_AX_CORES; core++) {
-		co = core * B67_PHY_AX_CORE_STRIDE;
+}
+
+/*
+ * A11. The AFE step is in each init and in each switch, whatever the
+ * bandwidths, but in none of a scan's, away or back (channels.md E2a [M]: in
+ * 148 of 150 switches, in 8 of 2496 of a scan's): on a visit, the converters
+ * stay as the step on the home channel left them.
+ */
+static void b67_phy_ax_afe_cal(struct b67_wl *wl,
+			       const struct b67_phy_ax_tune *t)
+{
+	static const u16 phy_0700[] = {
+		0x0700, 0x0704, 0x0707, 0x0690, 0x0690,
+	};
+	static const struct b67_phy_ax_gap gaps_0700[] = { { 1, 21 }, { } };
+	static const u16 phy_02d8[] = {
+		0x02d8, 0x02d8, 0x02d7, 0x02d7, 0x02d7, 0x02d7, 0x02d6, 0x02d6,
+		0x02d6, 0x02d6,
+	};
+	unsigned int core;
+	u16 co;
+
+	if (!t->sw)
+		b67_phy_ax_afe_cal_begin(wl, t);
+	b67_phy_ax_reset_cca(wl);
+	if (t->afe)
+		b67_phy_ax_afe_step(wl, t);
+	if (!t->bw_set)
+		return;
+	b67_phy_ax_for_each_core(core, co) {
 		b67_phy_ax_rewrite(wl, 0x10a0);
 		__b67_phy_ax_rewrite_list(wl, co, phy_0700,
 					  ARRAY_SIZE(phy_0700),
@@ -3909,8 +3919,7 @@ static void b67_phy_ax_0725_set(struct b67_wl *wl, u16 up, u16 bit)
 	unsigned int core;
 	u16 co;
 
-	for (core = 0; core < B67_PHY_AX_CORES; core++) {
-		co = core * B67_PHY_AX_CORE_STRIDE;
+	b67_phy_ax_for_each_core(core, co) {
 		b67_phy_ax_mod(wl, 0x0739 + co, up & 0x0001, 0x0001);
 		b67_phy_ax_rewrite(wl, 0x073a + co);
 		b67_phy_ax_mod(wl, 0x073a + co, up & 0x0008, 0x0008);
@@ -4132,8 +4141,7 @@ static void b67_phy_ax_tssi_prepare(struct b67_wl *wl,
 		b67_radio_ax_0002_setup(wl, t, c, 0);
 	__b67_phy_ax_reset_cca(wl, 0, !t->is_5g && core ? 23 : 0, 0,
 			       !t->is_5g && core ? 43 : 0);
-	for (c = 0; c < B67_PHY_AX_CORES; c++) {
-		co = c * B67_PHY_AX_CORE_STRIDE;
+	b67_phy_ax_for_each_core(c, co) {
 		b67_phy_write(wl, 0x0732 + co, 0x0000);
 		b67_phy_write(wl, 0x0733 + co, 0x0000);
 		b67_phy_write(wl, 0x0747 + co, 0x0000);
@@ -4191,7 +4199,7 @@ static int b67_phy_ax_tssi_play(struct b67_wl *wl,
 	b67_phy_read(wl, 0x0382);
 	b67_phy_ax_tbl_lock(wl);
 	b67_phy_set(wl, 0x0460, 0x0001);
-	err = b67_phy_ax_poll(wl, B67_PHY_AX_RFSEQ_STATUS, 0xffff, 0,
+	err = b67_phy_ax_poll(wl, B67_PHY_AX_RFSEQ_STATUS, 0,
 			      core ? (t->is_5g ? 26 : 40) : 10);
 	fsleep(t->is_5g ? (core ? 40 : 30) : (core ? 30 : 31));
 	b67_phy_ax_tbl_unlock(wl);
@@ -4287,8 +4295,7 @@ static int b67_phy_ax_tssi_stop(struct b67_wl *wl,
 	b67_phy_ax_tbl_unlock(wl);
 	__b67_phy_ax_tab32_write(wl, 0, 0, !core ? NULL :
 				 t->is_5g ? gaps_5g : gaps_2g);
-	err = b67_phy_ax_poll(wl, 0x0464, 0xffff, 0,
-			      t->is_5g && core ? 7 : 3);
+	err = b67_phy_ax_poll(wl, 0x0464, 0, t->is_5g && core ? 7 : 3);
 	if (err)
 		return err;
 	b67_phy_ax_tbl_lock(wl);
@@ -4350,8 +4357,7 @@ static void b67_phy_ax_tssi_restore(struct b67_wl *wl,
 	b67_phy_ax_rewrite(wl, 0x0678);
 	b67_phy_ax_rewrite(wl, 0x0878);
 	b67_phy_ax_1632_setup(wl, 0xffff, true);
-	for (c = 0; c < B67_PHY_AX_CORES; c++) {
-		co = c * B67_PHY_AX_CORE_STRIDE;
+	b67_phy_ax_for_each_core(c, co) {
 		b67_radio_write(wl, 0x0088 + co, 0x0078);
 		b67_radio_write(wl, 0x0094 + co,
 				b67_phy_ax_bw(t, t->is_5g ? 0x3014 : 0x2814,
@@ -4361,8 +4367,7 @@ static void b67_phy_ax_tssi_restore(struct b67_wl *wl,
 	}
 	b67_phy_ax_rewrite(wl, 0x0072);
 	__b67_phy_ax_reset_cca(wl, !t->is_5g && !core ? 39 : 0, 0, 0, 0);
-	for (c = 0; c < B67_PHY_AX_CORES; c++) {
-		co = c * B67_PHY_AX_CORE_STRIDE;
+	b67_phy_ax_for_each_core(c, co) {
 		b67_phy_write(wl, 0x0732 + co, 0x0000);
 		b67_phy_write(wl, 0x0733 + co, 0x0000);
 		b67_phy_write(wl, 0x0747 + co, 0xc67f);
@@ -4433,8 +4438,7 @@ static int b67_phy_ax_tssi_end(struct b67_wl *wl,
 	b67_radio_clear(wl, 0x0288, 0x0078);
 	b67_phy_ax_1632_setup(wl, 0, true);
 	b67_phy_ax_rfseq_lead(wl, 0, 0x0200, t->is_5g ? 0 : 28, 0);
-	for (core = 0; core < B67_PHY_AX_CORES; core++) {
-		co = core * B67_PHY_AX_CORE_STRIDE;
+	b67_phy_ax_for_each_core(core, co) {
 		b67_radio_ax_txseq_begin(wl, co);
 		if (t->is_5g && !core)
 			fsleep(80);
@@ -4544,30 +4548,44 @@ static void b67_phy_ax_shm_rates_clear(struct b67_wl *wl,
 
 /*
  * What a chanspec has instead at one TX core, or NULL. Where that is not
- * captured, and under a setting, those of both cores are taken: the rule at
- * one core is not known (mac/tx.md 11.1.9 Q10), and with them the power is
- * not more than at one core under "auto" (at 36/20 they are 1.5 dB less to
- * MCS 9).
+ * captured, and on 5 GHz under a setting, those of both cores are taken: with
+ * them the power is not more than at one core (at 36/20 they are 1.5 dB less
+ * to MCS 9). On 2.4 GHz the rule of a setting is on those of one core, as
+ * stock's (mac/tx.md 11.1.9, "One core" and "The one-core default").
  */
 static const struct b67_phy_ax_onedata *
 b67_phy_ax_one(const struct b67_phy_ax_chanspec *cs, u8 cores, bool limited)
 {
-	return hweight8(cores) == 1 && !limited ? cs->one : NULL;
+	if (hweight8(cores) != 1 ||
+	    (limited && b67_chanspec_5g(cs->chanspec)))
+		return NULL;
+	return cs->one;
+}
+
+/* CCK's power on 2.4 GHz, of its responses, its records and the beacon */
+static u8 b67_phy_ax_cck(const struct b67_phy_ax_chanspec *cs,
+			 const struct b67_phy_ax_onedata *one)
+{
+	return one ? one->shm_0190 : cs->data->shm_0190;
 }
 
 /*
  * The power of control responses at a bandwidth, in the units of the TX
  * records. At one core, of the OFDM rates: at 36/20 0, of 48 and 54 Mbps too
- * (phy/chains.md 2); at 149/80 those of 80 MHz alone differ (6.1).
+ * (phy/chains.md 2); at 149/80 those of 80 MHz alone differ (6.1); on channel
+ * 6 those from 24 Mbps on have more power than those before, and CCK has the
+ * beacon's byte too (8.3.12).
  */
 static u16 b67_phy_ax_rate_power(const struct b67_phy_ax_chanspec *cs,
 				 const struct b67_phy_ax_onedata *one,
 				 bool is_5g, unsigned int bw, unsigned int rate)
 {
 	if (b67_phy_ax_rate_is_cck(rate))
-		return is_5g ? 0x007e : 0x0008;
+		return is_5g ? 0x007e : b67_phy_ax_cck(cs, one);
+	if (one && rate < 8)
+		return one->shm_0512[bw];
 	if (one)
-		return rate < 10 ? one->shm_0512[bw] : one->shm_05d2[bw];
+		return rate < 10 ? one->shm_0592[bw] : one->shm_05d2[bw];
 	if (bw)
 		return rate < 10 ? cs->wide->shm_0512[bw - 1] :
 				   cs->wide->shm_05d2[bw - 1];
@@ -4638,6 +4656,20 @@ static u16 b67_phy_ax_power_2958(const struct b67_phy_ax_power *p, u16 word)
 	for (i = 0; i < 16; i += 8)
 		v |= max((word >> i & 0xff) - drop, 0) << i;
 	return v;
+}
+
+/*
+ * A word of SHM 0x2958.. at a power set of one TX core on 2.4 GHz: of those of
+ * the slots, words 42 to 53, the first of each four has 0x0c less in its high
+ * byte, but at least 0, and 0 in its low one; the others are 0 (phy/chains.md
+ * 8.3.12 [M]: 0x1c1c to 0x1000 and 0x2222 to 0x1600). What they are is not
+ * known [U].
+ */
+static u16 b67_phy_ax_one_2958(unsigned int i, u16 word)
+{
+	if (i < 42)
+		return word;
+	return (i - 42) % 4 ? 0 : max((word >> 8) - 0x0c, 0) << 8;
 }
 
 /* No setting: the tables of the init or switch */
@@ -4726,35 +4758,41 @@ static void b67_phy_ax_shm_0394(struct b67_wl *wl)
 	b67_shm_write16(wl, B67_SHM_SHARED, 0x039c, cores);
 }
 
-/* Unknown, at @p */
+/* Unknown, at @p, of @one TX core or of both */
 static void __b67_phy_ax_shm_2958(struct b67_wl *wl,
 				  const struct b67_phy_ax_tune *t,
 				  const struct b67_phy_ax_power *p,
-				  unsigned int us,
+				  bool one, unsigned int us,
 				  const struct b67_phy_ax_gap *gaps)
 {
 	const struct b67_phy_ax_widedata *w = t->cs->wide;
 	const u16 *data = w ? w->shm_2958 : t->cs->data->shm_2958;
 	unsigned int i;
+	u16 word;
 
 	b67_shm_write16(wl, B67_SHM_SHARED, 0x0186, 0x0000);
 	b67_shm_write16(wl, B67_SHM_SHARED, 0x0186, 0x0000);
 	b67_phy_ax_pause(us);
 	for (i = 0; i < ARRAY_SIZE(t->cs->data->shm_2958) + 4 * t->bw; i++) {
 		gaps = b67_phy_ax_gap_at(gaps, i);
+		word = one ? b67_phy_ax_one_2958(i, data[i]) : data[i];
 		b67_shm_write16(wl, B67_SHM_SHARED, 0x2958 + 2 * i,
-				b67_phy_ax_power_2958(p, data[i]));
+				b67_phy_ax_power_2958(p, word));
 	}
 }
 
-/* The init and a switch read SHM 0x186 first */
+/*
+ * The init and a switch read SHM 0x186 first. At one TX core they write the
+ * words of both, as stock's change of its txchain leaves them; what stock's up
+ * and switch at one core write is not known [U].
+ */
 static void b67_phy_ax_shm_2958(struct b67_wl *wl,
 				const struct b67_phy_ax_tune *t,
 				unsigned int us,
 				const struct b67_phy_ax_gap *gaps)
 {
 	b67_shm_read16(wl, B67_SHM_SHARED, 0x0186);
-	__b67_phy_ax_shm_2958(wl, t, &b67_phy_ax_power_none, us, gaps);
+	__b67_phy_ax_shm_2958(wl, t, &b67_phy_ax_power_none, false, us, gaps);
 }
 
 /*
@@ -4944,6 +4982,7 @@ static void b67_phy_ax_shm_0018(struct b67_wl *wl,
 	b67_phy_ax_shmx_upload(wl, list_0018, ARRAY_SIZE(list_0018), NULL);
 	b67_shm_write32(wl, B67_SHM_SCRATCH, 0x0058, 0x0000ffff);
 	b67_shm_write32(wl, B67_SHM_SCRATCH, 0x0063, 0x00000005);
+	/* The init is of every RX core; b67_phy_ax_cores() comes after it */
 	b67_shm_write16(wl, B67_SHM_SHARED, 0x044e, 0x0001);
 	b67_phy_ax_shm_0398(wl);
 	b67_phy_ax_shm_upload(wl, list_0454, ARRAY_SIZE(list_0454));
@@ -4976,7 +5015,10 @@ static void b67_phy_ax_d11_0878(struct b67_wl *wl,
 
 static int b67_phy_ax_power_tune(struct b67_phy_ax_tune *t, u16 chanspec);
 
-/* Words of `wl umsched`'s, with the knobs of the file ul (b67_ul_word()) */
+/*
+ * Words of `wl umsched`'s and `msched murts`'s, with the knobs of the file ul
+ * (b67_ul_word())
+ */
 static void b67_phy_ax_ul_write(struct b67_wl *wl, u16 addr, u16 val)
 {
 	b67_shmx_write16(wl, addr, b67_ul_word(wl, addr, val));
@@ -5094,10 +5136,10 @@ int b67_phy_ax_umsched(struct b67_wl *wl, u16 chanspec, const u16 *list)
 }
 
 /*
- * The second PSM and its shared memory. With ax_ulofdma, at 5 GHz, the two
- * bits of UL OFDMA that stock's up adds to two of its words, the only writes
- * of its up that differ (ofdma-ul.md 9.1 [M], at 5 GHz alone; what each does
- * is U-15). Not at 2.4 GHz, of which there is no capture.
+ * The second PSM and its shared memory. With ax_ulofdma, the two bits of UL
+ * OFDMA that stock's up adds to two of its words, the only writes of its up
+ * that differ (ofdma-ul.md 9.1, 14.11 [M], at both bands; what each does is
+ * U-15).
  */
 static void b67_phy_ax_psmx_init(struct b67_wl *wl,
 				 const struct b67_phy_ax_tune *t)
@@ -5113,7 +5155,7 @@ static void b67_phy_ax_psmx_init(struct b67_wl *wl,
 		{ 0x18a8, 0x0001 }, { 0x18aa, 0x0004 }, { 0x18ac, 0x0004 },
 		{ 0x18ae, 0x0001 },
 	};
-	bool ul = b67_modparam_ax_ulofdma && t->is_5g;
+	bool ul = b67_modparam_ax_ulofdma;
 
 	b67_shmx_write16(wl, 0x0018, 0x0203);
 	fsleep(t->is_5g ? 22 : 21);
@@ -5124,7 +5166,8 @@ static void b67_phy_ax_psmx_init(struct b67_wl *wl,
 	b67_shmx_read16(wl, 0x14c0);
 	b67_shmx_write16(wl, 0x14c0, 0x0005);
 	b67_shmx_read16(wl, 0x14c0);
-	b67_shmx_write16(wl, 0x14c0, 0x0045);
+	/* MU-RTS as stock's, murts 2 (mu-mimo.md 1.1 [M]) */
+	b67_phy_ax_ul_write(wl, 0x14c0, 0x0045);
 	b67_phy_ax_d11_0878(wl, t);
 	b67_shmx_write16(wl, 0x0016, 0x0164 | (ul ? B67_UL_X_016_ON : 0));
 	b67_shm_write16(wl, B67_SHM_SHARED, B67_SHM_SH_HOSTF5,
@@ -5269,8 +5312,7 @@ static void b67_phy_ax_0651_setup(struct b67_wl *wl, u16 up)
 	unsigned int core, i;
 	u16 co;
 
-	for (core = 0; core < B67_PHY_AX_CORES; core++) {
-		co = core * B67_PHY_AX_CORE_STRIDE;
+	b67_phy_ax_for_each_core(core, co) {
 		for (i = 0; i < 4; i++)
 			b67_phy_ax_rewrite(wl, 0x0651 + co);
 		b67_phy_ax_mod(wl, 0x0651 + co, up & 0x0100, 0x0100);
@@ -5285,8 +5327,7 @@ static void b67_phy_ax_0651_setup(struct b67_wl *wl, u16 up)
 	b67_phy_ax_mod(wl, 0x00a9, up & 0x000c, 0x000c);
 	b67_phy_ax_mod(wl, 0x06b1, up & 0x0700, 0x0600);
 	b67_phy_ax_mod(wl, 0x08b1, up & 0x0700, 0x0600);
-	for (core = 0; core < B67_PHY_AX_CORES; core++) {
-		co = core * B67_PHY_AX_CORE_STRIDE;
+	b67_phy_ax_for_each_core(core, co) {
 		b67_phy_ax_mod(wl, 0x1654 + co, up & 0x0145, 0x0144);
 		b67_phy_ax_mod(wl, 0x1655 + co, up & 0x0145, 0x0144);
 		b67_phy_ax_mod(wl, 0x1656 + co, up & 0x0145, 0x0144);
@@ -5455,7 +5496,6 @@ static void b67_phy_ax_stock_bits(struct b67_wl *wl)
 {
 	b67_phy_rmw(wl, 0x040f, 0x2200, 0x2000);
 	b67_phy_rmw(wl, 0x040d, 0x0004, 0x0000);
-	b67_phy_rmw(wl, B67_PHY_AX_UNK_173, 0x0004, 0x0004);
 	b67_phy_rmw(wl, 0x0745, 0x0004, 0x0004);
 	b67_phy_rmw(wl, 0x0945, 0x0004, 0x0004);
 	b67_phy_rmw(wl, 0x019e, 0x1800, 0x1800);
@@ -5554,12 +5594,13 @@ static u32 b67_phy_ax_power_cell(const struct b67_phy_ax_power *p, u32 cell,
  * 36, 44 and 149 only, and of 40 and 80 MHz on 44/80 and 149/80. Under a
  * setting they are those of the first T 30 group of the bandwidth, as at
  * 36/20 (mac/tx.md 11.1.2, rate records). Of one of the TX cores, at 36/20
- * and 149/80 under "auto", those of the stock driver's records of one core,
- * of every bandwidth, where it has the MCS, while T 30 and the PSM-X words
- * have the bytes of both (11.1.5, phy/chains.md 6.1).
+ * and 149/80 under "auto" and on channel 6, those of the stock driver's
+ * records of one core, of every bandwidth, where it has the MCS, while T 30
+ * and the PSM-X words have the bytes of both (11.1.5, phy/chains.md 6.1,
+ * 8.3.12). HT (@ht) has HE's bytes but where rec_ht is above them.
  */
 int b67_phy_ax_power_mcs(u16 chanspec, unsigned int bw, unsigned int mcs,
-			 int limit, u8 cores)
+			 int limit, u8 cores, bool ht)
 {
 	const struct b67_phy_ax_chanspec *cs = b67_phy_ax_find(chanspec);
 	const struct b67_phy_ax_onedata *one;
@@ -5571,13 +5612,44 @@ int b67_phy_ax_power_mcs(u16 chanspec, unsigned int bw, unsigned int mcs,
 		return -EINVAL;
 	b67_phy_ax_power_of(&p, cs, limit);
 	one = b67_phy_ax_one(cs, cores, p.limited);
-	if (one && one->rec_mcs & BIT(mcs))
+	if (one && one->rec_mcs & BIT(mcs)) {
 		power = one->rec[mcs / 2] >> (mcs % 2 ? 8 : 0);
-	else if (bw)
+		if (ht && mcs >= 1 && mcs <= 6)
+			power = max(power, one->rec_ht);
+		power = max(power, one->rec_least[bw]);
+	} else if (bw) {
 		power = cs->wide->tab_30[bw - 1][mcs / 2] >> (mcs % 2 ? 16 : 0);
-	else
+	} else {
 		power = cs->data->shmx_1878[mcs / 2] >> (mcs % 2 ? 8 : 0);
+	}
 	return b67_phy_ax_power_byte(&p, power, 0);
+}
+
+/*
+ * The power of OFDM frames, at 20 MHz, by the rate's index from 6 Mbps on:
+ * that of the MCS of its modulation and code rate (rates-ax.md 5), and of one
+ * TX core that of its response words, as the captured records of 6 and 54 Mbps
+ * have it: on channel 6 it is not the MCS's (phy/chains.md 8.3.12).
+ */
+int b67_phy_ax_power_ofdm(u16 chanspec, unsigned int idx, int limit, u8 cores)
+{
+	/* 6 and 9 Mbps that of MCS 0, then 1 to 6 */
+	static const u8 mcs[8] = { 0, 0, 1, 2, 3, 4, 5, 6 };
+	const struct b67_phy_ax_chanspec *cs = b67_phy_ax_find(chanspec);
+	const struct b67_phy_ax_onedata *one;
+	struct b67_phy_ax_power p;
+
+	if (!cs || idx >= ARRAY_SIZE(mcs))
+		return -EINVAL;
+	b67_phy_ax_power_of(&p, cs, limit);
+	one = b67_phy_ax_one(cs, cores, p.limited);
+	if (!one)
+		return b67_phy_ax_power_mcs(chanspec, 0, mcs[idx], limit,
+					    cores, false);
+	/* b67_phy_ax_rates[] has 11 Mbps after 9 Mbps */
+	return b67_phy_ax_power_response(&p, cs, one,
+					 b67_chanspec_5g(chanspec), 0,
+					 idx + (idx < 2 ? 3 : 4)) & 0xff;
 }
 
 /*
@@ -5585,15 +5657,17 @@ int b67_phy_ax_power_mcs(u16 chanspec, unsigned int bw, unsigned int mcs,
  * the byte of CCK's response words (mac/tx.md 11.1.9 Q4). That the records
  * have it is inferred: they hold the bytes in force (Q9).
  */
-int b67_phy_ax_power_cck(u16 chanspec, int limit)
+int b67_phy_ax_power_cck(u16 chanspec, int limit, u8 cores)
 {
 	const struct b67_phy_ax_chanspec *cs = b67_phy_ax_find(chanspec);
+	const struct b67_phy_ax_onedata *one;
 	struct b67_phy_ax_power p;
 
 	if (!cs || !b67_chanspec_2g(chanspec))
 		return -EINVAL;
 	b67_phy_ax_power_of(&p, cs, limit);
-	return b67_phy_ax_power_byte(&p, cs->data->shm_0190 & 0xff, 0);
+	one = b67_phy_ax_one(cs, cores, p.limited);
+	return b67_phy_ax_power_byte(&p, b67_phy_ax_cck(cs, one), 0);
 }
 
 /* Of core 1 and 0: the target; of core 0 and 1: the loop's start */
@@ -5644,36 +5718,84 @@ static int b67_phy_ax_power_in_force(const struct b67_phy_ax *ax, int base)
 }
 
 /*
- * At the start of a change, the loop's words est under the target in force:
- * the reference of b67_phy_ax_power_settled() if the loop had reached that
- * target, the estimate of each valid core within 1 of it (mac/tx.md 11.1.9,
- * rule 6). Not under the least target unless the index was seen moved
- * there: the estimate reaches it without the index (PW10). Of the TX cores
- * alone: a core that does not transmit has no loop to follow (inferred).
+ * At the change from a higher target to the least one, where the way of each
+ * TX core's index begins, for b67_phy_ax_power_moved(): its word before the
+ * change, whatever the estimate, or without a valid one the index that the
+ * loop starts from. A core that does not transmit has no loop to follow
+ * (inferred).
  */
-static void b67_phy_ax_power_ref(struct b67_phy_ax *ax, const u16 *est,
-				 int base)
+static void b67_phy_ax_power_ref(struct b67_phy_ax *ax, int target)
 {
-	int target = b67_phy_ax_power_in_force(ax, base);
-	unsigned int core, valid = 0;
+	unsigned int core;
+	u16 ref;
 
-	if (ax->power_stale ||
-	    (target <= B67_PHY_AX_POWER_TARGET_MIN && !ax->power_floor))
-		return;
 	for (core = 0; core < B67_PHY_AX_CORES; core++) {
-		if (!(ax->txchain & BIT(core)) ||
-		    !(est[core] & B67_PHY_AX_TPC_EST_VALID))
-			continue;
-		if (abs((int)FIELD_GET(B67_PHY_AX_TPC_EST_POWER, est[core]) -
-			target) > 1)
-			return;
-		valid++;
+		ref = ax->power_est[core];
+		if (!(ax->txchain & BIT(core)))
+			ref = 0;
+		else if (!(ref & B67_PHY_AX_TPC_EST_VALID))
+			ref = FIELD_PREP(B67_PHY_AX_TPC_EST_INDEX,
+					 ax->power_start[core] &
+					 B67_PHY_AX_TPC_START_INDEX);
+		ax->power_ref[core] = ref;
 	}
-	if (!valid)
-		return;
-	for (core = 0; core < B67_PHY_AX_CORES; core++)
-		ax->power_ref[core] = ax->txchain & BIT(core) ? est[core] : 0;
 	ax->power_ref_target = target;
+}
+
+/*
+ * The least steps of the loop's index at a cut of the target, in 0.25 dB:
+ * 8 a 5 dB, less one. About 9 a 5 dB is 0.55 dB a step (mac/tx.md 11.1.4,
+ * 11.1.9). Of stock's cuts, 20 qdB moved the index 8 to 10; of its cuts and
+ * b67's from the chanspec's target to the least one, 44 qdB 19 to 22, 56
+ * qdB 26 and 27, 60 qdB 25 to 27 (PW10).
+ */
+static int b67_phy_ax_power_steps(int cut)
+{
+	return max(0, 2 * cut / 5 - 1);
+}
+
+/*
+ * At the least target, of the loop's words: 1 if the index of each TX core
+ * has moved to it, 0 if one has not, -ENODATA while none has a valid word,
+ * as after a start until a frame is measured. The index tells it, not the
+ * estimate (mac/tx.md 11.1.9 PW10).
+ *
+ * The way of each core is its own. It is measured from the index and the
+ * target at the change to the least one (b67_phy_ax_power_ref()), not from
+ * the estimate there: a valid word has the index that the loop found for the
+ * target in force, with the estimate of the frame before (inferred: at the
+ * least target, b67 read the index of that one with the estimate of the
+ * level before). An estimate there
+ * - above the target, as after load: the index has more way than this asks;
+ * - below it: less, for which the least steps leave room, 2.3 dB at a cut of
+ *   15 dB, 0.7 dB at one of 1.25 dB;
+ * - of the level before: with an index that had moved already, it would ask
+ *   for a way that never comes, or for none at all.
+ * A core without a valid word there began at the index of its start, whose
+ * power is not known: any other index is the loop's own.
+ */
+static int b67_phy_ax_power_way(const struct b67_phy_ax *ax, const u16 *loop)
+{
+	int need = b67_phy_ax_power_steps(ax->power_ref_target -
+					  B67_PHY_AX_POWER_TARGET_MIN);
+	unsigned int core, from, now;
+	bool moved = true, valid = false;
+
+	for (core = 0; core < B67_PHY_AX_CORES; core++) {
+		if (!(ax->txchain & BIT(core)))
+			continue;
+		if (!(loop[core] & B67_PHY_AX_TPC_EST_VALID)) {
+			moved = false;
+			continue;
+		}
+		valid = true;
+		from = FIELD_GET(B67_PHY_AX_TPC_EST_INDEX, ax->power_ref[core]);
+		now = FIELD_GET(B67_PHY_AX_TPC_EST_INDEX, loop[core]);
+		if (ax->power_ref[core] & B67_PHY_AX_TPC_EST_VALID ?
+		    now < from + need : now == from)
+			moved = false;
+	}
+	return valid ? moved : -ENODATA;
 }
 
 /*
@@ -5706,18 +5828,24 @@ bool b67_phy_ax_power_changes(struct b67_wl *wl, u16 chanspec, int limit)
 	return b67_phy_ax_power_new(&wl->ax, &p);
 }
 
-/* mac/tx.md 11.1.1 steps 4 to 8 */
+/*
+ * mac/tx.md 11.1.1 steps 4 to 8. At one TX core SHM 0x2958.. changes on 2.4
+ * GHz where the core's power is known; stock's on 5 GHz does so too
+ * (phy/chains.md 8.3.9, 8.3.10), where b67 keeps the words of both.
+ */
 static int b67_phy_ax_power_tables(struct b67_wl *wl,
 				   const struct b67_phy_ax_tune *t,
 				   const struct b67_phy_ax_power *p)
 {
+	bool one = !t->is_5g &&
+		   b67_phy_ax_one(t->cs, wl->ax.txchain, p->limited);
 	u32 cells[8];
 	const u32 *data;
 	unsigned int i, k;
 	bool psmx;
 	int err = 0;
 
-	__b67_phy_ax_shm_2958(wl, t, p, 0, NULL);
+	__b67_phy_ax_shm_2958(wl, t, p, one, 0, NULL);
 	/* Each burst in the gate of its own */
 	b67_axtab_write(wl, 0x30, 0x8000, 32, 0x00000003);
 	for (i = 0; i < 5 * (t->bw + 1); i++) {
@@ -5782,9 +5910,9 @@ int b67_phy_ax_power_set(struct b67_wl *wl, u16 chanspec, int limit)
 	struct b67_phy_ax_tune t;
 	unsigned int core, i;
 	u16 tpc, co, est, home;
-	bool homed = false;
+	bool homed = false, kept;
+	int err, before;
 	u8 target;
-	int err;
 
 	err = b67_phy_ax_power_tune(&t, chanspec);
 	if (err)
@@ -5792,6 +5920,9 @@ int b67_phy_ax_power_set(struct b67_wl *wl, u16 chanspec, int limit)
 	b67_phy_ax_power_of(&p, t.cs, limit);
 	if (!b67_phy_ax_power_new(ax, &p))
 		return 0;
+	before = b67_phy_ax_power_in_force(ax, p.base);
+	kept = ax->power_saved && ax->power_floor &&
+	       p.target <= B67_PHY_AX_POWER_TARGET_MIN;
 	if (!ax->power_saved) {
 		for (i = 0; i < ARRAY_SIZE(b67_phy_ax_power_regs); i++)
 			ax->power_regs[i] =
@@ -5803,7 +5934,6 @@ int b67_phy_ax_power_set(struct b67_wl *wl, u16 chanspec, int limit)
 	b67_phy_ax_block(wl, "TX power");
 	tpc = b67_phy_read(wl, B67_PHY_AX_TPC);
 	b67_phy_ax_power_loop(wl, ax->power_est);
-	b67_phy_ax_power_ref(ax, ax->power_est, p.base);
 	b67_phy_clear(wl, B67_PHY_AX_TPC, B67_PHY_AX_TPC_ON);
 	b67_phy_set(wl, 0x0678, 0x0004);
 	b67_phy_set(wl, 0x0878, 0x0004);
@@ -5826,23 +5956,24 @@ int b67_phy_ax_power_set(struct b67_wl *wl, u16 chanspec, int limit)
 
 	/*
 	 * Step 14: the loop on again, from the index it had. Without an
-	 * estimate, as after a switch, from the home's index at its target,
-	 * else from that of a channel set (inferred).
+	 * estimate, which there is none of from a start to the next frame:
+	 * where it last started, if that index was seen moved to the least
+	 * target, which stays; as after a switch, from the home's index at
+	 * its target, else from that of a channel set (inferred).
 	 */
 	b67_phy_rmw(wl, B67_PHY_AX_TPC, B67_PHY_AX_TPC_ON,
 		    tpc & B67_PHY_AX_TPC_ON);
-	for (core = 0; core < B67_PHY_AX_CORES; core++) {
-		co = core * B67_PHY_AX_CORE_STRIDE;
+	b67_phy_ax_for_each_core(core, co) {
 		est = ax->power_est[core];
 		home = err ? 0 : b67_phy_ax_power_home_start(ax, chanspec,
 							     core, p.target);
-		ax->power_start[core] = B67_PHY_AX_TPC_START_CHANNEL;
 		if (est & B67_PHY_AX_TPC_EST_VALID) {
 			ax->power_start[core] = B67_PHY_AX_TPC_START_SET |
 				FIELD_GET(B67_PHY_AX_TPC_EST_INDEX, est);
-		} else if (home) {
-			ax->power_start[core] = home;
-			homed = true;
+		} else if (!kept) {
+			ax->power_start[core] = home ? home :
+				B67_PHY_AX_TPC_START_CHANNEL;
+			homed |= !!home;
 		}
 		b67_phy_write(wl, B67_PHY_AX_TPC_START + co,
 			      ax->power_start[core]);
@@ -5864,9 +5995,13 @@ int b67_phy_ax_power_set(struct b67_wl *wl, u16 chanspec, int limit)
 	ax->power_limited = p.limited;
 	ax->power_setting = p.limited ? p.setting : 0;
 	ax->power_target = target;
-	dev_info(&wl->core->dev, "TX power of chanspec 0x%04x at setting %d: target 0x%02x of 0x%02x (0.25 dBm), loop 0x%04x 0x%04x, start 0x%04x 0x%04x\n",
-		 chanspec, p.setting, target, p.base, ax->power_est[0],
-		 ax->power_est[1], ax->power_start[0], ax->power_start[1]);
+	if (target > B67_PHY_AX_POWER_TARGET_MIN)
+		ax->power_ref_target = 0;
+	else if (before > B67_PHY_AX_POWER_TARGET_MIN)
+		b67_phy_ax_power_ref(ax, before);
+	dev_dbg(&wl->core->dev, "TX power of chanspec 0x%04x at setting %d: target 0x%02x of 0x%02x (0.25 dBm), loop 0x%04x 0x%04x, start 0x%04x 0x%04x\n",
+		chanspec, p.setting, target, p.base, ax->power_est[0],
+		ax->power_est[1], ax->power_start[0], ax->power_start[1]);
 	return 0;
 }
 
@@ -5891,15 +6026,17 @@ void b67_phy_ax_power_loop(struct b67_wl *wl, u16 *est)
  * force, for the way back. A core whose word is not valid keeps the one of
  * the same chanspec and target before: right after a start, the word has
  * the start's index (mac/tx.md 11.1.4: 0x3200 after 0x1032), which is the
- * one kept if the way back started there (inferred).
+ * one kept if the way back started there (inferred). Also whether that is
+ * an index that has moved to the least target.
  */
 void b67_phy_ax_power_home(struct b67_wl *wl, u16 chanspec)
 {
 	struct b67_phy_ax *ax = &wl->ax;
 	const struct b67_phy_ax_chanspec *cs;
 	u16 loop[B67_PHY_AX_CORES];
+	bool fresh = true;
 	unsigned int core;
-	int target;
+	int target, way;
 
 	cs = ax->power_stale ? NULL : b67_phy_ax_find(chanspec);
 	if (!cs) {
@@ -5907,15 +6044,26 @@ void b67_phy_ax_power_home(struct b67_wl *wl, u16 chanspec)
 		return;
 	}
 	target = b67_phy_ax_power_in_force(ax, b67_phy_ax_power_base(cs));
-	if (chanspec != ax->power_home_cs || target != ax->power_home_target)
+	if (chanspec != ax->power_home_cs || target != ax->power_home_target) {
 		memset(ax->power_home, 0, sizeof(ax->power_home));
+		ax->power_home_moved = false;
+	}
 	b67_phy_ax_power_loop(wl, loop);
-	for (core = 0; core < B67_PHY_AX_CORES; core++)
-		if ((ax->txchain & BIT(core)) &&
-		    (loop[core] & B67_PHY_AX_TPC_EST_VALID))
+	for (core = 0; core < B67_PHY_AX_CORES; core++) {
+		if (!(ax->txchain & BIT(core)))
+			continue;
+		if (loop[core] & B67_PHY_AX_TPC_EST_VALID)
 			ax->power_home[core] = loop[core];
+		else
+			fresh = false;
+	}
 	ax->power_home_cs = chanspec;
 	ax->power_home_target = target;
+	/* Without a valid word, that of the words kept */
+	way = b67_phy_ax_power_way(ax, loop);
+	if (way >= 0)
+		ax->power_home_moved = target <= B67_PHY_AX_POWER_TARGET_MIN &&
+				       (way || (fresh && ax->power_floor));
 }
 
 /*
@@ -5923,12 +6071,17 @@ void b67_phy_ax_power_home(struct b67_wl *wl, u16 chanspec)
  * back to the home, after the stored results, which start the loop at the
  * index of a channel set: from the home's where the channel set's target is
  * the home's; a limit's target has it at the change after
- * (b67_phy_ax_power_set()). Another switch drops the home's loop.
+ * (b67_phy_ax_power_set()). An index that was seen moved to the least target
+ * at home needs no other wait there (b67_phy_ax_power_cut()), if the limit
+ * has that target and each TX core starts from its own. Another switch drops
+ * the home's loop.
  */
-void b67_phy_ax_power_resume(struct b67_wl *wl, u16 chanspec, bool home)
+void b67_phy_ax_power_resume(struct b67_wl *wl, u16 chanspec, bool home,
+			     int limit)
 {
 	struct b67_phy_ax *ax = &wl->ax;
 	const struct b67_phy_ax_chanspec *cs;
+	struct b67_phy_ax_power p;
 	unsigned int core;
 	bool homed = false;
 	u16 start;
@@ -5949,6 +6102,12 @@ void b67_phy_ax_power_resume(struct b67_wl *wl, u16 chanspec, bool home)
 	}
 	if (homed)
 		ax->power_home_starts++;
+	b67_phy_ax_power_of(&p, cs, limit);
+	ax->power_floor = ax->power_home_moved;
+	for (core = 0; core < B67_PHY_AX_CORES; core++)
+		if ((ax->txchain & BIT(core)) &&
+		    !b67_phy_ax_power_home_start(ax, chanspec, core, p.target))
+			ax->power_floor = false;
 }
 
 /**************************************************
@@ -5963,9 +6122,7 @@ static int b67_phy_ax_cores_rfseq(struct b67_wl *wl, u16 trigger)
 
 	b67_phy_ax_fgc_on(wl);
 	err = b67_phy_ax_rfseq_run(wl, trigger, 10);
-	b67_write16(wl, B67_MMIO_WEPCTL,
-		    B67_WEPCTL_UNK_8000 | B67_WEPCTL_UNK_0002);
-	b67_phy_ax_force_clock(wl, false);
+	b67_phy_ax_fgc_off(wl);
 	b67_phy_write(wl, B67_PHY_AX_RFSEQ_MODE, mode);
 
 	return err;
@@ -6000,10 +6157,10 @@ static void b67_phy_ax_cores_down(struct b67_wl *wl, u16 reg)
  * The TX cores @tx and the RX cores @rx of the RF sequencer, of P 0x160 and
  * of the table gate's register, which keep them until the next change: the
  * bracket of stock's change of its txchain (phy/chains.md 3 step 4) or, with
- * @rxset, of its rxchain (8.3.1 step 3), at 36/20. Both are one routine of
- * the two masks [I, strong]: 0x1c00 goes to the 0x073e of the RX cores alone
- * in each (8.3.1). With the MAC suspended or before it is enabled. The
- * comments number the steps as 8.3.1 step 3 does.
+ * @rxset, of its rxchain (8.3.1 step 3), at 36/20, and the same on 2.4 GHz
+ * (8.3.12). Both are one routine of the two masks [I, strong]: 0x1c00 goes to
+ * the 0x073e of the RX cores alone in each (8.3.1). With the MAC suspended or
+ * before it is enabled. The comments number the steps as 8.3.1 step 3 does.
  *
  * A TX change rewrites P 0x160, keeps the RX nibble of P 0x401 and writes the
  * table gate's bits 12:11 = @tx last. An RX change [M] sets P 0x160 bits 2:0
@@ -6014,7 +6171,9 @@ static void b67_phy_ax_cores_down(struct b67_wl *wl, u16 reg)
  * here an RX change with @tx not of every core writes bits 12:11 = @tx last,
  * as a TX change does [U]. Then SHM 0x20a2 = @rx, as at each of stock's
  * changes (8.3.1 step 4; 8.3.2: 3 at a TX change at RX 3); its use is not
- * known.
+ * known. An RX change begins with SHM 0x44e: 1 of every RX core, 0 of one
+ * (8.3.1 step 1a [M], on both bands; 0 at an up of one RX core [I]), its use
+ * not known [U]. Stock's MAC still runs then.
  *
  * Not written: SHM 0x398 and 0x39a, TX words that stock writes at a change
  * to every TX core alone and never at an RX change (8.3.1, 8.3.2), and which
@@ -6032,16 +6191,18 @@ static int __b67_phy_ax_cores(struct b67_wl *wl, u8 tx, u8 rx, bool rxset)
 
 	b67_phy_ax_block(wl, "cores");
 	/* 3.1 to 3.4: the classifier and the gate, in either order, F1 */
-	if (rxset)
+	if (rxset) {
+		b67_shm_write16(wl, B67_SHM_SHARED, 0x044e,
+				rx == B67_PHY_AX_CORE_MASK);
 		classctl = b67_phy_ax_cores_classctl(wl);
+	}
 	b67_phy_ax_tbl_lock(wl);
 	b67_phy_set(wl, B67_PHY_AX_TBL_GATE, 0x0001);
 	if (!rxset)
 		classctl = b67_phy_ax_cores_classctl(wl);
 	__b67_phy_ax_reset_cca(wl, 0, 0, 0, 10);
 	/* 3.5 to 3.8: the RX gain of the cores wide open (inferred) */
-	for (core = 0; core < B67_PHY_AX_CORES; core++) {
-		co = core * B67_PHY_AX_CORE_STRIDE;
+	b67_phy_ax_for_each_core(core, co) {
 		rxgain[core] = b67_phy_read(wl, 0x06d8 + co);
 		b67_phy_write(wl, 0x06d8 + co, 0xffff);
 	}
@@ -6059,8 +6220,7 @@ static int __b67_phy_ax_cores(struct b67_wl *wl, u8 tx, u8 rx, bool rxset)
 	mode = b67_phy_read(wl, B67_PHY_AX_RFSEQ_MODE);
 	b67_phy_set(wl, B67_PHY_AX_RFSEQ_MODE, B67_PHY_AX_RFSEQ_MODE_CORES);
 	/* 3.9 to 3.11: the ramp of every core, 0x1c00 of the RX cores */
-	for (core = 0; core < B67_PHY_AX_CORES; core++) {
-		co = core * B67_PHY_AX_CORE_STRIDE;
+	b67_phy_ax_for_each_core(core, co) {
 		old[core] = b67_phy_read(wl, 0x073e + co);
 		b67_phy_set(wl, 0x073e + co, 0x1000);
 		b67_phy_set(wl, 0x073e + co, 0x0080);
@@ -6083,8 +6243,7 @@ static int __b67_phy_ax_cores(struct b67_wl *wl, u8 tx, u8 rx, bool rxset)
 				      0x073e + core * B67_PHY_AX_CORE_STRIDE,
 				      old[core]);
 	b67_phy_write(wl, 0x0406, 0x0000);
-	for (core = 0; core < B67_PHY_AX_CORES; core++) {
-		co = core * B67_PHY_AX_CORE_STRIDE;
+	b67_phy_ax_for_each_core(core, co) {
 		if (rxset)
 			b67_phy_ax_cores_down(wl, 0x073e + co);
 		else
@@ -6154,7 +6313,10 @@ static int b67_phy_ax_cores_rx_all(struct b67_wl *wl)
 				  true);
 }
 
-/* Of the AP's dump in debugfs: the TX power, as its last changes left it */
+/*
+ * Of the AP's dump in debugfs: the TX power, as its last changes left it, and
+ * the filter calibration's timeouts
+ */
 void b67_phy_ax_dump(struct b67_wl *wl, struct seq_file *s)
 {
 	const struct b67_phy_ax *ax = &wl->ax;
@@ -6167,6 +6329,11 @@ void b67_phy_ax_dump(struct b67_wl *wl, struct seq_file *s)
 			   ax->power_est[0], ax->power_est[1],
 			   ax->power_start[0], ax->power_start[1],
 			   ax->power_stale ? ", which failed" : "");
+	if (ax->power_ref_target)
+		seq_printf(s, "TX power loop's way to the least target: from 0x%04x 0x%04x, target 0x%02x; %s\n",
+			   ax->power_ref[0], ax->power_ref[1],
+			   ax->power_ref_target,
+			   ax->power_floor ? "seen moved" : "not seen moved");
 	if (ax->power_home_target)
 		seq_printf(s, "TX power loop of the home at the first visit: 0x%04x 0x%04x, target 0x%02x, chanspec 0x%04x\n",
 			   ax->power_home[0], ax->power_home[1],
@@ -6174,6 +6341,8 @@ void b67_phy_ax_dump(struct b67_wl *wl, struct seq_file *s)
 	seq_printf(s, "TX power loop from the home's index: %s, at %u ways back and %u changes\n",
 		   READ_ONCE(ax->power_home_on) ? "on" : "off",
 		   ax->power_home_starts, ax->power_home_sets);
+	seq_printf(s, "radio filter calibrations that did not end: %u\n",
+		   ax->radio_cal_timeouts);
 }
 
 /*
@@ -6185,18 +6354,6 @@ void b67_phy_ax_cores_regs(struct b67_wl *wl, u16 *regs)
 	regs[0] = b67_phy_read(wl, B67_PHY_AX_RFSEQ_CORES);
 	regs[1] = b67_phy_read(wl, B67_PHY_AX_TBL_GATE);
 	regs[2] = b67_phy_read(wl, B67_PHY_AX_RXCORES);
-}
-
-/*
- * The least steps of the loop's index at a cut of the target, in 0.25 dB:
- * 8 a 5 dB, less one. About 9 a 5 dB is 0.55 dB a step (mac/tx.md 11.1.4,
- * 11.1.9). Of stock's cuts, 20 qdB moved the index 8 to 10; of its cuts and
- * b67's from the chanspec's target to the least one, 44 qdB 19 to 22, 56
- * qdB 26 and 27, 60 qdB 25 to 27 (PW10).
- */
-static int b67_phy_ax_power_steps(int cut)
-{
-	return max(0, 2 * cut / 5 - 1);
 }
 
 /*
@@ -6214,21 +6371,6 @@ int b67_phy_ax_power_dbm(u16 chanspec, int limit, int *dbm)
 	return 0;
 }
 
-/*
- * The target that b67_phy_ax_power_set() writes, P 0x646, in 0.25 dBm: the
- * chanspec's, or the level below it, but not below the floor (mac/tx.md
- * 11.1.3 rule 1)
- */
-int b67_phy_ax_power_target(u16 chanspec, int limit, int *qdbm)
-{
-	struct b67_phy_ax_power p;
-
-	if (b67_phy_ax_power_at(&p, chanspec, limit))
-		return -EINVAL;
-	*qdbm = p.target;
-	return 0;
-}
-
 /* Whether b67_phy_ax_power_cut() would wait for the loop at the level */
 bool b67_phy_ax_power_staged(struct b67_wl *wl, u16 chanspec, int limit)
 {
@@ -6240,42 +6382,30 @@ bool b67_phy_ax_power_staged(struct b67_wl *wl, u16 chanspec, int limit)
 }
 
 /*
- * With the MAC suspended, at the least target that b67_phy_ax_power_cut()
- * set: whether each TX core's index has moved from its reference as the cut
- * from the reference's target needs. The index tells it, not the estimate
- * (mac/tx.md 11.1.9 PW10). loop: the words read.
+ * With the MAC suspended, under the least target's own tables: whether the
+ * loop's index has moved there, as b67_phy_ax_power_way(). loop: the words
+ * read.
  */
-bool b67_phy_ax_power_settled(struct b67_wl *wl, u16 *loop)
+int b67_phy_ax_power_moved(struct b67_wl *wl, u16 *loop)
 {
-	struct b67_phy_ax *ax = &wl->ax;
-	int need = b67_phy_ax_power_steps(ax->power_ref_target -
-					  B67_PHY_AX_POWER_TARGET_MIN);
-	unsigned int core, from, now;
-	bool settled = true;
+	int moved;
 
 	b67_phy_ax_power_loop(wl, loop);
-	for (core = 0; core < B67_PHY_AX_CORES; core++) {
-		if (!(ax->power_ref[core] & B67_PHY_AX_TPC_EST_VALID))
-			continue;
-		from = FIELD_GET(B67_PHY_AX_TPC_EST_INDEX, ax->power_ref[core]);
-		now = FIELD_GET(B67_PHY_AX_TPC_EST_INDEX, loop[core]);
-		if (!(loop[core] & B67_PHY_AX_TPC_EST_VALID) ||
-		    now < from + need)
-			settled = false;
-	}
-	ax->power_floor = settled;
-	return settled;
+	moved = b67_phy_ax_power_way(&wl->ax, loop);
+	wl->ax.power_floor = moved > 0;
+	return moved;
 }
 
 /*
- * Another level on the same chanspec, with the MAC suspended. From far above
- * the least target to below it, the loop may hold its index, and with it the
- * power: stock's did, and b67's. Under the least target with its own bytes,
- * of which some are 0, the index moved each time (mac/tx.md 11.1.9 PW10).
- * So those tables first, unless the index was seen moved there, or the loop
- * was not seen at a target since the init or switch. Returns 1 if the level
- * waits for the index (b67_phy_ax_power_settled()), 0 once its tables are
- * set, or < 0.
+ * The limit's level on the chanspec, with the MAC suspended or before it is
+ * enabled. From above the least target to below it, the loop may hold its
+ * index, and with it the power: stock's did, and b67's. Under the least
+ * target with its own bytes, of which some are 0, the index moved each time
+ * (mac/tx.md 11.1.9 PW10). So those tables first, always, unless the index
+ * was seen moved there: whatever the loop's words are, as they do not tell
+ * an index that will hold. Returns 1 if the level waits for the index
+ * (b67_phy_ax_power_moved()), which no frame has moved at the change itself,
+ * 0 once the level's tables are set, or < 0.
  */
 int b67_phy_ax_power_cut(struct b67_wl *wl, u16 chanspec, int limit)
 {
@@ -6289,14 +6419,12 @@ int b67_phy_ax_power_cut(struct b67_wl *wl, u16 chanspec, int limit)
 		return err;
 	if (!b67_phy_ax_power_floor(ax, &p))
 		return b67_phy_ax_power_set(wl, chanspec, limit);
-	b67_phy_ax_power_loop(wl, loop);
-	b67_phy_ax_power_ref(ax, loop, p.base);
-	if (!ax->power_ref_target)
-		return b67_phy_ax_power_set(wl, chanspec, limit);
-	err = b67_phy_ax_power_set(wl, chanspec, B67_PHY_AX_POWER_FLOOR);
-	if (err)
-		return err;
-	if (!b67_phy_ax_power_settled(wl, loop))
+	if (b67_phy_ax_power_changes(wl, chanspec, B67_PHY_AX_POWER_FLOOR)) {
+		err = b67_phy_ax_power_set(wl, chanspec,
+					   B67_PHY_AX_POWER_FLOOR);
+		return err ? err : 1;
+	}
+	if (b67_phy_ax_power_moved(wl, loop) <= 0)
 		return 1;
 	return b67_phy_ax_power_set(wl, chanspec, limit);
 }
@@ -6321,10 +6449,24 @@ static int b67_phy_ax_tune_init(struct b67_wl *wl,
 	t->bw = b67_chanspec_bw(chanspec);
 	t->sb = FIELD_GET(B67_CHANSPEC_SB, chanspec);
 	t->bw_set = !sw || t->bw != ax->bw;
+	t->afe = true;
 	/* The PHY reset before an init loads its bandwidth's values */
 	t->wide = t->bw || (sw && ax->wide) ? 0xffff : 0;
 	t->e = b67_radio_20704_find(t->freq);
 	return t->e ? 0 : -EINVAL;
+}
+
+/*
+ * The AFE step again, in the calibration of @chanspec, which the PHY is on:
+ * stock has it before the receive IQ measurement and at the end of each
+ * calibration (calibration.md 3 and 5.5 [M]: B6 and B8, 75 of 75).
+ */
+void b67_phy_ax_afe_recal(struct b67_wl *wl, u16 chanspec)
+{
+	struct b67_phy_ax_tune t;
+
+	if (!b67_phy_ax_tune_init(wl, &t, chanspec, true))
+		b67_phy_ax_afe_step(wl, &t);
 }
 
 /* What only an init has, up to the channel */
@@ -6388,7 +6530,7 @@ static int b67_phy_ax_channel_setup(struct b67_wl *wl,
 	if (err)
 		return err;
 	b67_phy_ax_block(wl, "A11");
-	if (t->bw_set)
+	if (t->bw_set || t->afe)
 		b67_phy_ax_afe_cal(wl, t);
 	b67_phy_ax_block(wl, "A12");
 	err = b67_phy_ax_txgain(wl, t);
@@ -6465,6 +6607,7 @@ int b67_phy_ax_init_chanspec(struct b67_wl *wl, u16 chanspec)
 	/* An up has no BSS and no association yet: the colours of the reset */
 	wl->ax.color = B67_PHY_AX_BSS_COLOR_RESET;
 	wl->ax.sta_color_on = false;
+	wl->ax.sta_aid = 0;
 	b67_phy_ax_power_reset(wl, false);
 	err = b67_phy_ax_tune_init(wl, &t, chanspec, false);
 	if (err)
@@ -6501,13 +6644,14 @@ int b67_phy_ax_init_chanspec(struct b67_wl *wl, u16 chanspec)
  * is the switch's own, from the channel tune to b67_phy_ax_txgain().
  */
 static int b67_phy_ax_switch(struct b67_wl *wl, struct b67_phy_ax_tune *t,
-			     u16 chanspec)
+			     u16 chanspec, bool afe)
 {
 	int err;
 
 	err = b67_phy_ax_tune_init(wl, t, chanspec, true);
 	if (err)
 		return err;
+	t->afe = afe;
 	b67_phy_ax_bw_begin(wl, t);
 	err = b67_phy_ax_channel_setup(wl, t);
 	b67_phy_ax_bw_end(wl, t, !err);
@@ -6536,18 +6680,16 @@ u16 b67_phy_ax_primary(u16 chanspec)
  * From the chanspec of the last init or switch to another one of the table's
  * band, with the MAC suspended and the HT clock forced. Stock switches
  * straight to the chanspec, with the bandwidth's registers only when the
- * bandwidth changes (channels.md, addendum specE E2: 51 of 51, among them
- * 40 to 80 MHz, 80 to 40 MHz and 80 to 80 MHz). From 40 to 40 MHz is not
- * captured: two switches, through the primary 20 MHz of the chanspec. A
- * visit of a scan leaves the calibration registers with the values of the
- * chanspec before, as stock's visits do (calibration.md 8). A running BSS
- * that moves to the chanspec has the results of an earlier move, or a
- * calibration (b67_phy_ax_cal_move()).
+ * bandwidth changes (channels.md, addendum specE E2: 55 of 55, among them
+ * 40 to 80 MHz, 80 to 40 MHz, 80 to 80 MHz and 40 to 40 MHz). A visit of a
+ * scan leaves the calibration registers with the values of the chanspec
+ * before, as stock's visits do (calibration.md 8). A running BSS that moves
+ * to the chanspec has the results of an earlier move, or a calibration
+ * (b67_phy_ax_cal_move()).
  */
 int b67_phy_ax_switch_chanspec(struct b67_wl *wl, u16 chanspec,
 			       enum b67_phy_ax_switch how)
 {
-	u16 primary = b67_phy_ax_primary(chanspec);
 	struct b67_phy_ax_tune t;
 	int err;
 
@@ -6557,17 +6699,14 @@ int b67_phy_ax_switch_chanspec(struct b67_wl *wl, u16 chanspec,
 	err = b67_phy_ax_cores_rx_all(wl);
 	if (err)
 		return err;
-	if (FIELD_GET(B67_CHANSPEC_BW, chanspec) == B67_CHANSPEC_BW_40 &&
-	    wl->ax.bw == 1) {
-		err = b67_phy_ax_switch(wl, &t, primary);
-		if (err)
-			return err;
-	}
-	err = b67_phy_ax_switch(wl, &t, chanspec);
+	err = b67_phy_ax_switch(wl, &t, chanspec,
+				how == B67_PHY_AX_SWITCH_STORE ||
+				how == B67_PHY_AX_SWITCH_MOVE);
 	if (err)
 		return err;
 	switch (how) {
 	case B67_PHY_AX_SWITCH_STORE:
+	case B67_PHY_AX_SWITCH_BACK:
 		b67_phy_ax_cal_switch(wl, t.cs, t.bw_set);
 		break;
 	case B67_PHY_AX_SWITCH_VISIT:
@@ -6581,16 +6720,15 @@ int b67_phy_ax_switch_chanspec(struct b67_wl *wl, u16 chanspec,
 }
 
 /*
- * The colour of the station interface's AP in bits 5:0 of
- * B67_PHY_AX_STA_COLOR, with bit 4 of B67_PHY_AX_COLOR_CTL in place of bit 5,
- * as stock's join wrote them, after the AP's peer slot and before its BSSID
- * (sta-mode.md 6.2 "Stock session 6b" [M]: 0x401e for the AP's colour 30,
- * then 0x0011); the reset's colour with it off. Without it, as before: the
- * reset's colour, and the two bits as they were, bit 5 after an up's
- * calibration. What stock writes there at a leave is not known [U]. Each
- * register in one read-modify-write: whether stock wrote 0x1324 back as read
- * first, as it does 0x1325, is not known [U]. With the mutex held and the MAC
- * suspended.
+ * The colour of the station interface's AP in bits 5:0 of B67_PHY_AX_STA_COLOR,
+ * with bit 4 of B67_PHY_AX_COLOR_CTL in place of bit 5, as stock's join wrote
+ * them, after the AP's peer slot and before its BSSID (sta-mode.md 6.2 "Stock
+ * session 6b" [M]: 0x401e for the AP's colour 30, then 0x0011); the reset's
+ * colour with it off. Without it: the reset's colour, and the two bits as they
+ * are, bit 5 after an up's calibration. What stock writes there at a leave is
+ * not known [U]. Each register in one read-modify-write: whether stock wrote
+ * 0x1324 back as read first, as it does 0x1325, is not known [U]. With the
+ * mutex held and the MAC suspended.
  */
 static void b67_phy_ax_sta_color_write(struct b67_wl *wl)
 {
@@ -6676,6 +6814,29 @@ void b67_phy_ax_sta_color(struct b67_wl *wl, int color)
 	if (color >= 0)
 		ax->sta_color = color & B67_PHY_AX_BSS_COLOR_MASK;
 	b67_phy_ax_sta_color_write(wl);
+}
+
+/*
+ * AID, that of the station interface at its association, or 0 when a BSS takes
+ * the PHY (AP+STA): the up's words again, if there was one. Stock wrote these
+ * four together, each as a read-modify-write, 2.5 to 3.5 ms after the
+ * association response and before the AP's first NDPA, of an HT AP too; its
+ * leave left them (sta-mode.md 6.3.3 [M]). Whether the microcode takes the AID
+ * of an NDPA from here or from the AP's link record is not known [U]. With the
+ * mutex held and the MAC suspended.
+ */
+void b67_phy_ax_sta_aid(struct b67_wl *wl, u16 aid)
+{
+	const u16 joined[] = { 0, 0x07ff, 0, aid };
+	static const u16 up[] = { 0, 0, 0x0036, 0 };
+	unsigned int i;
+
+	if (!aid && !wl->ax.sta_aid)
+		return;
+	wl->ax.sta_aid = aid;
+	for (i = 0; i < ARRAY_SIZE(up); i++)
+		b67_phy_rmw(wl, B67_PHY_AX_STA_ID(i), B67_PHY_AX_STA_ID_MASK,
+			    aid ? joined[i] : up[i]);
 }
 
 /* The defaults of the AX-PHY state at the probe */

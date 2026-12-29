@@ -31,6 +31,8 @@
 #define  B67_PHY_AX_RXCORES_MASK		0x0007
 #define B67_PHY_AX_UNK_16C			0x16c	/* Bit 15 set after a boot */
 #define B67_PHY_AX_UNK_173			0x173
+/* The port of the VASIP's memory answers only with it (measured) */
+#define  B67_PHY_AX_UNK_173_VASIP_PORT		0x0004
 #define B67_PHY_AX_TBL_GATE			0x19e
 /* Bit 0 of the table gate's register: not a gate of the tables */
 #define  B67_PHY_AX_TBL_GATE_BIT0		0x0001
@@ -90,12 +92,24 @@
 #define  B67_PHY_AX_COLOR_CTL_OWN		0x0020
 #define  B67_PHY_AX_COLOR_CTL_BITS		0x0030
 /*
+ * Four registers of 11 bits: 0, 0, 0x36 and 0 after an up, and from stock's
+ * association as a station on 0, 2047, 0 and the own AID (sta-mode.md 6.3.3
+ * [M]). Inferred to be the STA-IDs that the receiver takes in HE-SIG-B.
+ */
+#define B67_PHY_AX_STA_ID(i)			(0x1328 + (i))
+#define  B67_PHY_AX_STA_ID_MASK			0x07ff
+/*
  * Spatial reuse's SRG partial BSSID and BSS colour bitmaps, 64 bits each in
  * four registers, bits 0-15 in the first (sr-twt.md 2.10 [M])
  */
 #define B67_PHY_AX_SRG_BSSIDS			0x1332
 #define B67_PHY_AX_SRG_COLORS			0x1336
 #define B67_PHY_AX_SRG_REGS			4
+/* The gain-init words of core 0, all four the same */
+#define B67_PHY_AX_GAIN_INIT			0x1674
+#define B67_PHY_AX_GAIN_INIT_N			4
+#define  B67_PHY_AX_GAIN_INIT_OUT		0x454b	/* The init's */
+#define  B67_PHY_AX_GAIN_INIT_IN		0x5f62	/* Desensed: job 4 */
 
 /* In a register write: write the register of both RF cores. */
 #define B67_PHY_AX_BOTH_CORES			0x4000
@@ -103,6 +117,10 @@
 #define B67_PHY_AX_CORE_STRIDE			0x200
 #define B67_RADIO_AX_CORE_STRIDE		0x200
 #define B67_PHY_AX_CORES			2
+/* Both RF cores, with the offset @co of the PHY and radio registers of each */
+#define b67_phy_ax_for_each_core(core, co) \
+	for (core = 0, co = 0; core < B67_PHY_AX_CORES; \
+	     core++, co += B67_PHY_AX_CORE_STRIDE)
 /* Of the RF cores in a mask, bit 0 of core 0: both */
 #define B67_PHY_AX_CORE_MASK			(BIT(B67_PHY_AX_CORES) - 1)
 
@@ -181,6 +199,16 @@ static inline void b67_radio_ax_rewrite(struct b67_wl *wl, u16 reg)
 	b67_radio_rmw(wl, reg, 0, 0);
 }
 
+/* ax_cal: each level does what those below it do */
+enum {
+	B67_PHY_AX_CAL_OFF,
+	B67_PHY_AX_CAL_STORE,	/* what a calibration changes, no results */
+	B67_PHY_AX_CAL_IDLE_TSSI,
+	B67_PHY_AX_CAL_TXIQLO,
+	B67_PHY_AX_CAL_RXIQ_FIR,
+	B67_PHY_AX_CAL_MAX = B67_PHY_AX_CAL_RXIQ_FIR,
+};
+
 struct b67_phy_ax_cal;
 struct b67_phy_ax_chanspec;
 struct seq_file;
@@ -205,6 +233,8 @@ struct b67_phy_ax {
 	struct b67_phy_ax_cal *cal;
 	/* The calibrations run, for job 4's reset at a switch with one */
 	unsigned int cal_runs;
+	/* The radio's filter calibrations without an end, one a core */
+	unsigned int radio_cal_timeouts;
 	/*
 	 * The TX power setting in force: none (the tables of the last init or
 	 * switch), or one below the chanspec's target, in 0.25 dBm. Stale
@@ -232,10 +262,9 @@ struct b67_phy_ax {
 	u8 txchain;
 	u8 rxchain;
 	/*
-	 * Since the init or switch (mac/tx.md 11.1.9 PW10): the loop's word of
-	 * each core at the start of a change, under a target that it had
-	 * reached, and that target (0: none); whether the index was seen
-	 * moved to the least target.
+	 * At the least target (mac/tx.md 11.1.9 PW10): the loop's word of each
+	 * core at the change to it, and the target before (0: at another
+	 * one); whether the index was seen moved to it.
 	 */
 	u16 power_ref[B67_PHY_AX_CORES];
 	u8 power_ref_target;
@@ -252,17 +281,20 @@ struct b67_phy_ax {
 	bool color_off;
 	/* Of B67_PHY_AX_COLOR_CTL, its two bits as before sta_color_on */
 	u16 color_ctl;
+	/* The station interface's AID in B67_PHY_AX_STA_ID, 0 for the up's */
+	u16 sta_aid;
 	/*
 	 * The home's loop for the way back from a scan's visits: the word of
 	 * each TX core at the first visit, its chanspec and the target in
 	 * force then (0: none); kept until a switch to another home or an
-	 * init. Whether the loop starts from its index (debugfs loop_home,
-	 * true at the probe), and how often it did: at a way back and at a
-	 * change.
+	 * init. Whether the index had moved to the least target. Whether the
+	 * loop starts from its index (debugfs loop_home, true at the probe),
+	 * and how often it did: at a way back and at a change.
 	 */
 	u16 power_home[B67_PHY_AX_CORES];
 	u16 power_home_cs;
 	u8 power_home_target;
+	bool power_home_moved;
 	bool power_home_on;
 	unsigned int power_home_starts;
 	unsigned int power_home_sets;
@@ -272,21 +304,22 @@ void b67_phy_ax_defaults(struct b67_phy_ax *ax);
 void b67_phy_ax_switch_analog(struct b67_wl *wl, bool on);
 
 const struct b67_phy_ax_chanspec *b67_phy_ax_find(u16 chanspec);
-int b67_phy_ax_power_cck(u16 chanspec, int limit);
+int b67_phy_ax_power_cck(u16 chanspec, int limit, u8 cores);
+int b67_phy_ax_power_ofdm(u16 chanspec, unsigned int idx, int limit, u8 cores);
 int b67_phy_ax_power_mcs(u16 chanspec, unsigned int bw, unsigned int mcs,
-			 int limit, u8 cores);
+			 int limit, u8 cores, bool ht);
 bool b67_phy_ax_power_changes(struct b67_wl *wl, u16 chanspec, int limit);
 int b67_phy_ax_power_set(struct b67_wl *wl, u16 chanspec, int limit);
 /* The level of the least TX power target, in dBm (mac/tx.md 11.1.3 rule 1) */
 #define B67_PHY_AX_POWER_FLOOR		10
 int b67_phy_ax_power_dbm(u16 chanspec, int limit, int *dbm);
-int b67_phy_ax_power_target(u16 chanspec, int limit, int *qdbm);
 bool b67_phy_ax_power_staged(struct b67_wl *wl, u16 chanspec, int limit);
 int b67_phy_ax_power_cut(struct b67_wl *wl, u16 chanspec, int limit);
-bool b67_phy_ax_power_settled(struct b67_wl *wl, u16 *loop);
+int b67_phy_ax_power_moved(struct b67_wl *wl, u16 *loop);
 void b67_phy_ax_power_loop(struct b67_wl *wl, u16 *est);
 void b67_phy_ax_power_home(struct b67_wl *wl, u16 chanspec);
-void b67_phy_ax_power_resume(struct b67_wl *wl, u16 chanspec, bool home);
+void b67_phy_ax_power_resume(struct b67_wl *wl, u16 chanspec, bool home,
+			     int limit);
 void b67_phy_ax_dump(struct b67_wl *wl, struct seq_file *s);
 void b67_phy_ax_cores_regs(struct b67_wl *wl, u16 *regs);
 void b67_shm_txcores(struct b67_wl *wl);
@@ -296,16 +329,32 @@ u16 b67_phy_ax_primary(u16 chanspec);
 void b67_phy_ax_carrier_regs(struct b67_wl *wl, bool on, unsigned int us5);
 int b67_phy_ax_init_chanspec(struct b67_wl *wl, u16 chanspec);
 int b67_phy_ax_umsched(struct b67_wl *wl, u16 chanspec, const u16 *list);
-/* What a channel switch does about the calibration (calibration.md 8) */
+/*
+ * What a channel switch does about the calibration (calibration.md 8), and
+ * the AFE step: in those of a scan, VISIT and BACK, there is none
+ */
 enum b67_phy_ax_switch {
 	B67_PHY_AX_SWITCH_STORE,	/* The stored results, or a calibration */
 	B67_PHY_AX_SWITCH_VISIT,	/* Nothing: a visit of a scan */
 	B67_PHY_AX_SWITCH_MOVE,		/* A move's results, or a calibration */
+	B67_PHY_AX_SWITCH_BACK,		/* From the visits: as STORE */
 };
 
 int b67_phy_ax_switch_chanspec(struct b67_wl *wl, u16 chanspec,
 			       enum b67_phy_ax_switch how);
+void b67_phy_ax_gain_init(struct b67_wl *wl, u16 word);
 void b67_phy_ax_frontend(struct b67_wl *wl, bool on, u16 clear);
+
+/* Of the calibration */
+void b67_phy_ax_afe_recal(struct b67_wl *wl, u16 chanspec);
+
+/* Of the calibration, and of the temperature's steps (phy_ax_watch.c) */
+#define B67_PHY_AX_RX_HOLD_REGS		4
+void b67_phy_ax_gain_pulse(struct b67_wl *wl, u16 last);
+void b67_phy_ax_rx_hold(struct b67_wl *wl, unsigned int c, u16 clear_729,
+			u16 *saved);
+void b67_phy_ax_rx_release(struct b67_wl *wl, unsigned int c,
+			   const u16 *saved);
 
 int b67_phy_ax_cal_start(struct b67_wl *wl);
 void b67_phy_ax_cal_init(struct b67_wl *wl,
@@ -319,6 +368,7 @@ void b67_phy_ax_bss_color_write(struct b67_wl *wl);
 void b67_phy_ax_bss_color(struct b67_wl *wl, u8 color);
 void b67_phy_ax_bss_color_change(struct b67_wl *wl, u8 color);
 void b67_phy_ax_sta_color(struct b67_wl *wl, int color);
+void b67_phy_ax_sta_aid(struct b67_wl *wl, u16 aid);
 void b67_phy_ax_radar_fields(struct b67_wl *wl, u16 chanspec);
 bool b67_phy_ax_radar_extra(struct b67_wl *wl, u16 chanspec);
 
