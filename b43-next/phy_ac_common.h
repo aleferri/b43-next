@@ -99,6 +99,7 @@ u16 b43_phy_ac_agc_ee(struct b43_wldev *dev, unsigned int core);
 struct b43_phy_ac_agc_regs {
 	u16 w[10];		/* 0x06dc to 0x06e5 */
 	u16 tbl;		/* the first setting (w[0], w[1]), in table 7 */
+	u8 ee;			/* 0x06ee, see b43_phy_ac_agc_ee() */
 	bool move;		/* the biq0-to-biq1 step on 0x06dd, if it has one */
 };
 

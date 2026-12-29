@@ -120,18 +120,17 @@ end of each core reset and its release before the disable
 - `op_init()` accepts only the BCMA bus and chips `0x4352`/`0x4360`
   (`-EOPNOTSUPP` otherwise).
 - The BCM43602 (chip `0xaa52`, core rev 49, AC-PHY rev 18, radio 2069 rev 7)
-  has its own operations in `b43-next/phy_ac_rev18.c`, for 2.4 GHz at 20 MHz
-  on channels 1 to 13. A MacBook Pro (Early 2015) with `ucode49.fw` 937 joins a
-  WPA2 network. TCP on channels 1 and 6 gives 37 to 42 Mbit/s down and 30 to 38
-  Mbit/s up, with the country KR and without TX A-MPDUs. With them, TCP up on
-  channel 6 gives 64 to 90 Mbit/s. As an access point with WPA2 on channel 6
-  and without HT, one station gets 20 Mbit/s and sends 27 Mbit/s, one hour each
-  way. With HT and TX A-MPDUs, one station gets 49 to 64 Mbit/s. A station also
-  joined on channels 1, 11 and 13,
-  each after the interface went down and up again. HT rates, WPA3 and two
-  network names on the card also work in this mode. See
-  [the open items](retrace-todo.md#bcm43602-phy-rev-18) and
-  [the sources and test limits](../PROVENANCE.md#bcm43602-core-rev-49).
+  has its own operations in `b43-next/phy_ac_rev18.c`, at 20 MHz on channels 1
+  to 13 and 36 to 48. A MacBook Pro (Early 2015) with `ucode49.fw` 937 joins a
+  WPA2 network. TCP on channels 1 and 6 gives 37 to 42 Mbit/s down and 30 to
+  38 Mbit/s up, with the country KR and without TX A-MPDUs. With them, TCP up
+  on channel 6 gives 64 to 90 Mbit/s. As an access point with WPA2 on channel
+  6 and without HT, one station gets 20 Mbit/s and sends 27 Mbit/s, one hour
+  each way. With HT and TX A-MPDUs, one station gets 49 to 64 Mbit/s. A
+  station also joined on channels 1, 11 and 13, each after the interface went
+  down and up again. HT rates, WPA3 and two network names on the card also
+  work in this mode. See [the open items](retrace-todo.md#bcm43602-phy-rev-18)
+  and [the sources and test limits](../PROVENANCE.md#bcm43602-core-rev-49).
 - `op_switch_channel()` returns `-ESRCH` when the radio is not 2069 rev 4 or
   the channel table has no row for the frequency.
 - The 2069 channel table has 64 rows, 2412–2484 MHz and 5170–5825 MHz, keyed

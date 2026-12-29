@@ -68,6 +68,8 @@ extern const u16 b43_actab_rfseq_reset2rx_cmd[16];
 extern const u16 b43_actab_rfseq_reset2rx_dly[16];
 extern const u16 b43_actab_txgain_2g_rev1[128][3];
 extern const u16 b43_actab_txgain_2g_rev18[128][3];
+extern const u16 b43_actab_txgain_5g_rev1[128][3];
+extern const u16 b43_actab_txgain_5g_rev18[128][3];
 extern const u16 b43_actab_rfseq_rx2tx_cmd_rev18[16];
 extern const u16 b43_actab_rfseq_rx2tx_dly_rev18[16];
 extern const u16 b43_actab_rfseq_tx2rx_cmd_rev18[16];

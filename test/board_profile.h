@@ -67,6 +67,10 @@ struct board_profile {
 	u8 pdoffset2g40mvalid;
 	/* The raw word of SROM rev 12, for table 0x21 on 2.4 GHz. */
 	u16 pdoffsetcck;
+	/* A word per 5 GHz sub-band of SROM rev 12, for table 0x21 on 5 GHz. */
+	u16 pdoffset20in40m5g[5];
+	u16 pdoffset40in80m5g[5];
+	u16 pdoffset20in80m5g[5];
 	/* rpcal2g and rpcal5gb0..3: SROM words 182, 183, 190, 191, 198. */
 	u16 rpcal[5];
 	/* mcsbw{20,40}5g{l,m,h}po, NVRAM. Index 0 = 5gl, 1 = 5gm, 2 = 5gh. */
@@ -86,6 +90,8 @@ struct board_profile {
 	u16 pa2ga[3][3];
 	/* The four pa2ga words of SROM rev 12, bcm43602 only. */
 	u16 pa2ga_r12[3][4];
+	/* The same on 5 GHz, four words for each of five sub-bands. */
+	u16 pa5ga_r12[3][20];
 	/* 2.4 GHz power: maxp2ga per core, mcsbw{20,40}2gpo, cckbw202gpo. */
 	u8 maxp2ga[3];
 	u32 mcsbw2g_po[2];
@@ -684,12 +690,11 @@ static const struct board_profile PROFILE_HP2230 = {
  *
  * The SROM is rev 12. The SROM values below are the words of srom.txt of the
  * same directory, at the offsets that the extractor of bcma-next/sprom.c reads.
- * srom.txt holds words 0-255 (bytes 0x000-0x1ff). The per-chain power blocks of rev 12
- * start at word 256, so pa5ga, maxp5ga and the 5 GHz rxgains stay at zero.
- * maxp2ga, pa2ga and pdoffsetcck come from words 256-472. macOS reads those
- * too, and vfio-boot of vfio-sta-2g6-20 has them as CC.RD, with word n at
+ * srom.txt holds words 0-255 (bytes 0x000-0x1ff). The per-chain power blocks and
+ * the power detector offsets are in words 256-492. macOS reads those too, and
+ * vfio-boot of vfio-sta-2g6-20 has them as CC.RD, with word n at
  * off=0x0800 + 2 * n. The MAC words of srom.txt are masked, so macaddr stays at
- * zero too. The 2.4 GHz rxgains are not from the SROM, see there.
+ * zero.
  */
 static const struct board_profile PROFILE_BCM43602 = {
 	.name = "bcm43602", .chip_id = 0xaa52, .chip_rev = 0x1,
@@ -734,6 +739,10 @@ static const struct board_profile PROFILE_BCM43602 = {
 	.cckbw202gpo = 0,
 	/* SROM word 472, CC.RD off=0x0bb0 in vfio-boot */
 	.pdoffsetcck = 0x1d07,
+	/* SROM words 473-477, 478-482 and 488-492 */
+	.pdoffset20in40m5g = { 0x6739, 0x6739, 0x6739, 0x6739, 0x6739 },
+	.pdoffset40in80m5g = { 0x0c63, 0x0c63, 0x0c63, 0x0c63, 0x0c63 },
+	.pdoffset20in80m5g = { 0x6b5a, 0x6b5a, 0x6b5a, 0x6b5a, 0x6b5a },
 	/*
 	 * SROM words 256-260, 328-332 and 400-404: CC.RD off=0x0a00-0x0a08,
 	 * 0x0a90-0x0a98 and 0x0b20-0x0b28 in vfio-boot
@@ -744,6 +753,19 @@ static const struct board_profile PROFILE_BCM43602 = {
 		{ 0x1bbe, 0xbec6, 0x0000, 0x0000 },
 		{ 0x1c5c, 0xbe32, 0x0000, 0x0af2 },
 	},
+	/* SROM words 262-263 and 264-283, and the same of the other two chains */
+	.maxp5ga = { { 72, 72, 72, 72 }, { 72, 72, 72, 72 }, { 72, 72, 72, 72 } },
+	.pa5ga_r12 = {
+		{ 0x1b04, 0xc3bb, 0xfe1a, 0x0000, 0x1af7, 0xc324, 0xfe74, 0x0000,
+		  0x1b39, 0xc23c, 0xff2b, 0x0000, 0x1bda, 0xc198, 0xff9d, 0x0000,
+		  0x1b8c, 0xc2ad, 0xff24, 0x0000 },
+		{ 0x1b1e, 0xc2d0, 0xff08, 0x0000, 0x1b1a, 0xc27f, 0xff42, 0x0000,
+		  0x1b84, 0xc208, 0xffdd, 0x0000, 0x1b6f, 0xc255, 0xffcd, 0x0000,
+		  0x1bda, 0xc214, 0x0000, 0x0000 },
+		{ 0x1b1e, 0xc1ba, 0xff54, 0x0000, 0x1b6e, 0xc18c, 0xff76, 0x0000,
+		  0x1b51, 0xc204, 0xff7f, 0x0000, 0x1b79, 0xc1ed, 0xffa1, 0x0000,
+		  0x1bc2, 0xc17b, 0xffe0, 0x0000 },
+	},
 	/* mcsbw{20,40,80}5g{l,m,h}po (srom.txt) */
 	.mcsbw5g_po = {
 		{ 0x97644000, 0x97644000, 0x97644000 },
@@ -751,13 +773,13 @@ static const struct board_profile PROFILE_BCM43602 = {
 		{ 0xa8644000, 0xa8644000, 0xa8644000 },
 	},
 	/*
-	 * Not from the SROM: worked out from the vfio-sta-2g6-20 capture that
-	 * this profile is compared with. Table 0x44 gives elnagain, 0x06f9
-	 * gives triso, and the 0x06ee value is that of trelnabyp 1 in
-	 * b43_phy_ac_agc_ee_2g. The gain settings that the driver computes from
-	 * the three then agree with 0x06dc-0x06e5 and table 7, except 0x06df,
-	 * where the capture has one biquad step less.
+	 * SROM words 261, 333 and 405, 0xb2bb on the three chains. The low byte
+	 * is 2.4 GHz and the high byte is 5 GHz, each with trelnabyp in bit 7,
+	 * triso in bits 6:3 and elnagain in bits 2:0. Words 483-485, the gains
+	 * of the middle and upper 5 GHz channels, are 0xffff on this card.
 	 */
+	.rxgains_5gl_elnagain = { 2, 2, 2 },
+	.rxgains_5gl_triso    = { 6, 6, 6 },
 	.rxgains_2g_elnagain = { 3, 3, 3 },
 	.rxgains_2g_triso    = { 7, 7, 7 },
 	.rxgains_2g_trelnabyp = { 1, 1, 1 },
@@ -826,6 +848,12 @@ static inline void board_profile_to_sprom(const struct board_profile *p,
 	memcpy(s->pdoffset2g40ma, p->pdoffset2g40ma, sizeof(s->pdoffset2g40ma));
 	s->pdoffset2g40mvalid = p->pdoffset2g40mvalid;
 	s->pdoffsetcck = p->pdoffsetcck;
+	memcpy(s->pdoffset20in40m5g, p->pdoffset20in40m5g,
+	       sizeof(s->pdoffset20in40m5g));
+	memcpy(s->pdoffset40in80m5g, p->pdoffset40in80m5g,
+	       sizeof(s->pdoffset40in80m5g));
+	memcpy(s->pdoffset20in80m5g, p->pdoffset20in80m5g,
+	       sizeof(s->pdoffset20in80m5g));
 	s->rpcal2g = p->rpcal[0];
 	memcpy(s->rpcal5gb, &p->rpcal[1], sizeof(s->rpcal5gb));
 
@@ -880,6 +908,8 @@ static inline void board_profile_to_sprom(const struct board_profile *p,
 		       sizeof(s->core_pwr_info[c].pa2ga));
 		memcpy(s->core_pwr_info[c].pa2ga_r12, p->pa2ga_r12[c],
 		       sizeof(s->core_pwr_info[c].pa2ga_r12));
+		memcpy(s->core_pwr_info[c].pa5ga_r12, p->pa5ga_r12[c],
+		       sizeof(s->core_pwr_info[c].pa5ga_r12));
 		s->core_pwr_info[c].maxp2ga = p->maxp2ga[c];
 	}
 	s->mcsbw202gpo = p->mcsbw2g_po[0];

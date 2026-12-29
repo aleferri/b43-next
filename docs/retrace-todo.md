@@ -1286,8 +1286,14 @@ at 20 MHz, and any capture of a second board.
 - **`0x17dc` and `0x17d4` have the values of the capture,** `0x0031` and
   `0x0024`. macOS reads the gain and gain limit tables just before, so they
   may follow from them (`b43_phy_ac_rev18_rxgain_readback()`).
-- **The third `pa2ga` word is not applied.** It is zero on the three cores of
-  the card; the driver warns where it is not. A board that has one closes it.
+- **The third and the fourth power word never come together.** The third is
+  zero on 2.4 GHz and the fourth on 5 GHz, on the three cores of the card.
+  Next: a board with both.
+- **The calibration on 5 GHz at 20 MHz has no reference.** The captures have
+  only the channel setups of scans at this width. Next: a capture of a join
+  on a 5 GHz network at 20 MHz.
+- **TX power on 5 GHz has the limits of the other AC-PHY chips,** so the
+  target differs from that of macOS.
 - **The layout of `pdoffsetcck`,** five bits per core in entry 17 of table
   `0x21`, was found after the value was known. Whether the bits are signed is
   not known either. A second board would confirm or disprove it.

@@ -361,6 +361,7 @@ struct b43_phy_ac_tx_limit {
  */
 struct b43_phy_ac_rev {
 	const u16 (*txgain_2g)[3];
+	const u16 (*txgain_5g)[3];
 	/* NULL where the limits are those of the locale tables */
 	const struct b43_phy_ac_tx_limit *tx_limits;
 	/* The low byte of 0x0071 and bit 10 of 0x0070 with the TX power control on */
@@ -376,6 +377,10 @@ struct b43_phy_ac_rev {
 	void (*txpwr_index)(struct b43_wldev *dev);
 	void (*est_pwr_lut)(struct b43_wldev *dev, unsigned int core,
 			    unsigned int grp, u16 *lut);
+	/* The 5 GHz sub-band of the SROM power words */
+	unsigned int (*pwr_group)(struct b43_wldev *dev, u16 freq);
+	/* The 24 words of table 0x21 on 5 GHz, zero on entry */
+	void (*ppr_5g)(struct b43_wldev *dev, unsigned int grp, u32 *ppr);
 };
 
 struct b43_phy_ac {
