@@ -770,6 +770,8 @@ enum {
 
 /* How often to check for an A-MPDU whose TX status is overdue */
 #define B43_AMPDU_KICK_MS		50
+/* Checks without an A-MPDU TX status after which the wait ends */
+#define B43_AMPDU_TX_TIMEOUT_KICKS	10
 
 /* Max size of a security key */
 #define B43_SEC_KEYSIZE			16

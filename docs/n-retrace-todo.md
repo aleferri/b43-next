@@ -13,6 +13,13 @@ are from `cold-2g6-20`.
   uploads. It does not end the RT-AC56U's BCM43217's: about 90 a load, reason
   6, PHY error 0x0004 (Flatstik, #165). To find: their MPDUs and bytes against
   the preload, in the function's debug line, there and on the HP.
+- An A-MPDU without TX status for 10 checks (500 ms) ends its wait
+  (`b43_dma_ampdu_timeout()`), for the RT-AC56U's BCM43217's downloads that
+  stop for 26 s with 784.2 and with 832.127 (Flatstik, #165). To find, in its
+  warning: whether a TX status waits unread (`XMITSTAT` bit 0), whether the
+  chip took the frames off the ring (`the chip at`), and whether the
+  download goes on. On b43-tools' virtual BCM43228 it did not fire in three
+  runs, none of which stalled.
 - The BCM4331's check for an overdue A-MPDU (`b43_ampdu_kick_work()`) on the
   N-PHY and as an AP, for the RT-AC56U's BCM43217's TCP downloads, about 95
   Mbit/s or about 5 at random (Flatstik, #165). To confirm: `A-MPDU TX status

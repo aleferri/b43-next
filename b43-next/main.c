@@ -5081,6 +5081,11 @@ void b43_ap_send_null(struct b43_wl *wl, struct ieee80211_vif *vif,
  * A-MPDU TX status came; if one is pending and none came, send a null frame
  * on VO: a station to its AP, unless it dozes (the null frame would wake it
  * there), and an AP to the stations its A-MPDUs are out for.
+ *
+ * The RT-AC56U's BCM43217 does the same with 784.2 and with 832.127, 26 s
+ * of a 30 s download, more often with the router's CPU busy, and the null
+ * frame does not end it. After B43_AMPDU_TX_TIMEOUT_KICKS checks in a row
+ * b43_dma_ampdu_timeout() does.
  */
 static bool b43_ampdu_kick_wanted(struct b43_wl *wl)
 {
@@ -5120,11 +5125,19 @@ static void b43_ampdu_kick_work(struct work_struct *work)
 
 		if (!ring)
 			continue;
-		if (ring->ampdu_pending) {
-			pending = true;
-			if (ring->ampdu_done == ring->ampdu_done_seen)
-				stuck = true;
+		if (ring->ampdu_pending &&
+		    ring->ampdu_done == ring->ampdu_done_seen) {
+			stuck = true;
+			if (++ring->ampdu_overdue >= B43_AMPDU_TX_TIMEOUT_KICKS) {
+				ring->ampdu_overdue = 0;
+				b43_dma_ampdu_timeout(dev, ring);
+				if (b43_status(dev) < B43_STAT_STARTED)
+					return;
+			}
+		} else {
+			ring->ampdu_overdue = 0;
 		}
+		pending |= ring->ampdu_pending;
 		ring->ampdu_done_seen = ring->ampdu_done;
 	}
 	if (stuck && !dev->ps) {

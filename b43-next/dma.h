@@ -360,6 +360,8 @@ struct b43_dmaring {
 	 * (b43_ampdu_kick_work()). */
 	u32 ampdu_done;
 	u32 ampdu_done_seen;
+	/* Checks in a row that found an A-MPDU pending and none done */
+	u8 ampdu_overdue;
 	/* A-MPDU preload in bytes, and the FIFO's underflow counter at its
 	 * last read. */
 	u16 ampdu_preload;
@@ -410,6 +412,7 @@ struct b43_txhdr_ampdu;
 
 unsigned int b43_dma_tx_ampdu_room(struct b43_wldev *dev, u8 queue_prio);
 bool b43_dma_tx_ampdu_pending(struct b43_wldev *dev, u8 queue_prio);
+void b43_dma_ampdu_timeout(struct b43_wldev *dev, struct b43_dmaring *ring);
 unsigned int b43_dma_tx_ampdu(struct b43_wldev *dev, u8 queue_prio,
 			      struct sk_buff **skbs,
 			      struct b43_txhdr_ampdu *ampdu, unsigned int n);

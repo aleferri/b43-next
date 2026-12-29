@@ -2361,6 +2361,40 @@ unsigned int b43_dma_tx_ampdu(struct b43_wldev *dev, u8 queue_prio,
 	return n;
 }
 
+/*
+ * An A-MPDU of @ring got no TX status for B43_AMPDU_TX_TIMEOUT_KICKS checks:
+ * log where its frames are and end the wait. A status the interrupt did not
+ * bring is taken. Frames the chip took off the ring without a status are
+ * lost: the first one gets the status of an A-MPDU without Block Ack, which
+ * sends them again. Frames still on the ring come back only with a restart.
+ */
+void b43_dma_ampdu_timeout(struct b43_wldev *dev, struct b43_dmaring *ring)
+{
+	int first = first_used_slot(ring), chip = -1;
+	u32 xmitstat = b43_read32(dev, B43_MMIO_XMITSTAT_0);
+	struct b43_txstatus status = { .for_ampdu = 1 };
+
+	if (ring->type == B43_DMA_64BIT)
+		chip = ((b43_dma_read(ring, B43_DMA64_TXSTATUS) -
+			 ring->index_base) & B43_DMA64_TXSTATDPTR) /
+		       sizeof(struct b43_dmadesc64);
+	b43warn(dev->wl, "A-MPDU without TX status on ring %d: %d A-MPDUs, "
+		"slots %d to %d, the chip at %d, XMITSTAT 0x%08x, "
+		"IRQ reason 0x%08x\n",
+		ring->index, ring->ampdu_pending, first, ring->current_slot,
+		chip, xmitstat, b43_read32(dev, B43_MMIO_GEN_IRQ_REASON));
+	if (xmitstat & 1) {
+		dev->fw.layout.hdr->txstatus_poll(dev);
+		return;
+	}
+	if (chip >= 0 && chip != next_slot(ring, ring->current_slot)) {
+		b43_controller_restart(dev, "A-MPDU left on the TX ring");
+		return;
+	}
+	status.cookie = generate_cookie(ring, first);
+	b43_handle_txstatus(dev, &status);
+}
+
 static unsigned int dma_ampdu_max_preload(struct b43_wldev *dev,
 					  struct b43_dmaring *ring)
 {
