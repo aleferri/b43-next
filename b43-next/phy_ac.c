@@ -456,11 +456,14 @@ static void b43_radio_2069_afe_lpf_stage(struct b43_wldev *dev, u16 afe_728)
 
 /*
  * Radio 2069 rev 3 after the TX gain table: the band's bits, core 2's 5 GHz
- * pair twice, as wl 7.14.164.18 writes them.
+ * pair twice, as wl 7.14.164.18 writes them. The 5 GHz pairs go with bit 29
+ * of the boardflags alone (pmap, on the R7000's NVRAM); what the 2.4 GHz
+ * bit goes with is not mapped.
  */
 static void b43_radio_2069_rev3_post_txgain(struct b43_wldev *dev)
 {
 	static const u16 pair[] = { 0x0000, 0x0200, 0x0400, 0x0400 };
+	struct ssbn_sprom *sprom = dev->dev->bus_sprom;
 	unsigned int i;
 
 	if (b43_current_band(dev->wl) == NL80211_BAND_2GHZ) {
@@ -468,6 +471,8 @@ static void b43_radio_2069_rev3_post_txgain(struct b43_wldev *dev)
 			b43_radio_set(dev, 0x0059 + i * 0x200, 0x1000);
 		return;
 	}
+	if (!(sprom->boardflags_hi & B43_BFH_GAINBOOSTA01))
+		return;
 	for (i = 0; i < ARRAY_SIZE(pair); i++) {
 		b43_radio_set(dev, 0x005c + pair[i], 0x6000);
 		b43_radio_set(dev, 0x0061 + pair[i], 0x6000);

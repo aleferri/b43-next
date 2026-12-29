@@ -230,6 +230,7 @@
 #define B43_BFH_NOCBUCK			0x0080
 #define B43_BFH_PALDO			0x0200
 #define B43_BFH_EXTLNA_5GHZ		0x1000	/* has an external LNA (5GHz mode) */
+#define B43_BFH_GAINBOOSTA01		0x2000	/* gain boost on chains 0 and 1 */
 
 /* SPROM boardflags2_lo values */
 #define B43_BFL2_RXBB_INT_REG_DIS	0x0001	/* external RX BB regulator present */

@@ -465,8 +465,9 @@ enum bcmn_clkmode {
 void bcmn_core_set_clockmode(struct bcmn_device *core,
 			     enum bcmn_clkmode clkmode);
 
-/* SPROM boardflags_lo, as in b43.h. */
+/* SPROM boardflags_lo and boardflags_hi, as in b43.h. */
 #define B43_BFL_BTCOEXIST	0x0001
+#define B43_BFH_GAINBOOSTA01	0x2000
 
 /* MMIO offsets touched via b43_write16/b43_read16 in scratch. */
 #define B43_MMIO_PHY_CONTROL      0x3FC
