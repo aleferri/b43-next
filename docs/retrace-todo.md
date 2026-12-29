@@ -1283,15 +1283,24 @@ at 20 MHz, and any capture of a second board.
   control, `0x39`, `0x3f` and `0x39` at the chip starts and other values
   later (`0x28`, `0x38`, `0x3c`). What moves it is not known. Next: line the
   writes up with the temperature readings.
-- **`0x17dc` and `0x17d4` have the values of the capture,** `0x0031` and
-  `0x0024`. macOS reads the gain and gain limit tables just before, so they
-  may follow from them (`b43_phy_ac_rev18_rxgain_readback()`).
+- **`0x17dc` and `0x17d4` have the values of the captures,** `0x0031`, and
+  `0x0024`, `0x0048` and `0x00a0` at 20, 40 and 80 MHz. macOS reads the gain
+  and gain limit tables just before, so they may follow from them
+  (`b43_phy_ac_rev18_rxgain_readback()`).
 - **The third and the fourth power word never come together.** The third is
   zero on 2.4 GHz and the fourth on 5 GHz, on the three cores of the card.
   Next: a board with both.
 - **The calibration on 5 GHz at 20 MHz has no reference.** The captures have
   only the channel setups of scans at this width. Next: a capture of a join
   on a 5 GHz network at 20 MHz.
+- **The primary channel in a wide block.** The captures have channel 36 at
+  80 MHz and channel 40 at 40 MHz. Bits 14 and 15 of `0x030f` for the
+  primaries 40, 44 and 48 at 80 MHz, and `0x0d32` for channel 36 at 40 MHz,
+  follow from these two. Next: a capture of one of them.
+- **The CRS threshold of a later setup at 80 MHz.** macOS writes `0x3d` at the
+  first one and `0x43` at the others of `vfio-sta-5g36-80` and
+  `vfio-sta-5g149-80`. The driver writes `0x3d` each time, as on rev 1, until
+  the next noise sample. Next: line the writes up with the noise samples.
 - **TX power on 5 GHz has the limits of the other AC-PHY chips,** so the
   target differs from that of macOS.
 - **The layout of `pdoffsetcck`,** five bits per core in entry 17 of table

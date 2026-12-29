@@ -86,6 +86,7 @@ b43_phy_ac_width(const struct cfg80211_chan_def *chandef);
 u16 b43_phy_ac_chanspec(const struct cfg80211_chan_def *chandef);
 void b43_phy_ac_radio_percore_setup_1(struct b43_wldev *dev);
 void b43_phy_ac_coeff_bank_lut(struct b43_wldev *dev);
+void b43_phy_ac_coeff_bank_0250(struct b43_wldev *dev);
 void b43_phy_ac_coeff_bank_0312(struct b43_wldev *dev);
 void b43_phy_ac_coeff_bank_cores(struct b43_wldev *dev);
 u16 b43_phy_ac_avvmid_cell(struct b43_wldev *dev, unsigned int core,

@@ -79,6 +79,7 @@ extern const u16 b43_actab_rfseq_updl_lpf_hpc[2];
 extern const u16 b43_actab_rfseq_updl_tia_hpc[2];
 extern const u16 b43_actab_rfseq_2_cmd[2][3][8];
 extern const u16 b43_actab_rfseq_2_dly[2][3][8];
+extern const u16 b43_actab_rfseq_2_dly_rev18_bw80[3][8];
 extern const u32 b43_actab_txv_for_spexp[243];
 
 extern const u8 b43_actab_fem_femctrl6[32];

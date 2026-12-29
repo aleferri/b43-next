@@ -144,6 +144,8 @@ struct ssbn_sprom_core_pwr_info {
 	u16 pa2ga[3];
 	u16 pa2ga_r12[4];
 	u16 pa5ga_r12[20];
+	u16 pa5ga_r12_bw40[20];
+	u16 pa5ga_r12_bw80[20];
 	u16 pa5ga[12];
 };
 

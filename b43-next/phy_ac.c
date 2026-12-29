@@ -3692,7 +3692,7 @@ void b43_phy_ac_coeff_bank_lut(struct b43_wldev *dev)
  * On 2.4 GHz wl 7.14 keeps the 20 MHz values at 40 MHz (RT-AC66U B1,
  * ch6/20 and ch6/40); the doubling is a 5 GHz one.
  */
-static void b43_phy_ac_coeff_bank_0250(struct b43_wldev *dev)
+void b43_phy_ac_coeff_bank_0250(struct b43_wldev *dev)
 {
 	const enum b43_ppr_bw bw = b43_ppr_bw(dev->wl->hw->conf.chandef.width);
 	bool wide = bw != B43_PPR_BW_20 &&
