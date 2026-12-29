@@ -302,8 +302,10 @@ static int bcmn_host_soc_bca_probe(struct platform_device *pdev)
 			return dev_err_probe(dev, err, "no brcm,devid\n");
 		/* One of another SoC may have no power, and is not known */
 		if (chip_id != BCMN_CHIP_ID_BCM6764_5G &&
-		    chip_id != BCMN_CHIP_ID_BCM6764_2G)
+		    chip_id != BCMN_CHIP_ID_BCM6764_2G) {
+			dev_dbg(dev, "brcm,devid %#x is not known\n", chip_id);
 			return -ENODEV;
+		}
 	}
 
 	host = devm_kzalloc(dev, sizeof(*host), GFP_KERNEL);
