@@ -2371,9 +2371,10 @@ static void b67_tx_group_late(struct b67_tx *tx, struct sk_buff_head *frames)
 	struct sk_buff *skb;
 	unsigned int slot;
 
-	for_each_set_bit(slot, tx->wl->ap.dozing, B67_STAS) {
+	/* Written with the mutex held: a state a moment old will do here */
+	for (slot = 0; slot < B67_STAS; slot++) {
 		s = tx->sta[slot];
-		if (s && s->bss)
+		if (s && s->bss && test_bit(slot, tx->wl->ap.dozing))
 			dozes |= BIT(s->bss->idx);
 	}
 	skb_queue_walk(frames, skb)
