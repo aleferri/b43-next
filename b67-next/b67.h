@@ -737,6 +737,18 @@ struct b67_sta {
 	bool ps;			/* It dozes, says mac80211 */
 	u32 wakes;			/* The dozes that ended */
 	/*
+	 * It has sent a PS-Poll, so mac80211 has its frames while it dozes;
+	 * else those of its sessions wait for its wake here (b67_ap_held()),
+	 * of these TIDs, the first since then: with the mutex held. mac80211
+	 * was told of the TIDs, but forgets them at a wake. If it did not wake
+	 * for too long, a BAR of each of the last ones is due as it does.
+	 */
+	bool polls;
+	bool doze_told;
+	u16 doze_tids;
+	unsigned long doze_since;
+	unsigned long doze_bars;
+	/*
 	 * Of its TWT agreements (twt.c): its link record has the bit, from the
 	 * first activation to the last teardown; and its TX queues are not
 	 * taken (gated) from the setup on, but in its service periods
@@ -1325,7 +1337,8 @@ struct b67_ap {
 	unsigned int rows_moved;	/* To another slot, since the probe */
 	DECLARE_BITMAP(dozing, B67_STAS);	/* Says the PMQ */
 	unsigned long doze_at[B67_STAS];	/* Its entry, in jiffies */
-	u8 again[B67_STAS];		/* Frames posted again: times, a wake */
+	u8 dozes[B67_STAS];		/* How many, in all: b67_tx_again() */
+	u8 again[B67_STAS];		/* Times one was suppressed in a wake */
 	unsigned long again_at[B67_STAS];	/* The last one, in jiffies */
 	/* For frames in flight, of a station that left, or of a key */
 	DECLARE_BITMAP(kept, B67_STAS);		/* Slots: their records */
@@ -1390,6 +1403,7 @@ struct b67_ap {
 		unsigned int release_unsent;	/* Their last was not posted */
 		unsigned int release_nulls;	/* mac80211's QoS nulls at the end */
 		unsigned int release_awake;	/* For one that does not doze */
+		unsigned int release_held;	/* The first, with frames held */
 		/*
 		 * DTIM_TBTT passes too late for their TBTT, which write no SHM
 		 * 0x322 (b67_dtim_late()); writes of 0x322 at the fetch of a
