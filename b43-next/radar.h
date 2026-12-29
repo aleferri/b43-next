@@ -2,8 +2,8 @@
 /*
  * Copyright (c) 2026 Ville Takio <ville+git@takio.fi>
  */
-#ifndef B43_RADAR_AC_H_
-#define B43_RADAR_AC_H_
+#ifndef B43_RADAR_H_
+#define B43_RADAR_H_
 
 #include <linux/types.h>
 
@@ -19,12 +19,12 @@
  *   w1 15:12  moves with the pulse's frequency and chirp (not used)
  *   w2 7:0    width, bits 7:0, in 0.2 us units
  *   w2 15:8   0xfd-0xff on every CW or chirped pulse at every level,
- *             0x00-0x87 on 31 of 32 noise pulses (see radar_ac.c)
+ *             0x00-0x87 on 31 of 32 noise pulses (see radar.c)
  *   w3 3:0    time, in 1/16 of 0.2 us
  *   w3 4      width, bit 8: a pulse chirped by 5-20 MHz comes as one
  *             entry as long as it is, 75 us as 0x0177 (radar-fcc5.zip)
  *   w3 5      set on CW and chirped pulses, clear on most noise (used at
- *             20 MHz, see radar_ac.c); w3 7:6 clear on both
+ *             20 MHz, see radar.c); w3 7:6 clear on both
  *
  * The time is a 32-bit count of 12.5 ns that wraps every 53.7 s.
  *
@@ -32,18 +32,25 @@
  * 25 ns and 0.4 us, at 20 MHz 50 ns and 0.8 us (radar-widths.zip: a 1000 us
  * PRI reads 40000 and 20000, a 20 us pulse 50 and 25). b43_radar_entry()
  * brings an entry to the 80 MHz units by struct b43_radar's shift.
+ *
+ * The N-PHY's entries are the same, in FIFOs of 512 words: wl 7.14.89.14
+ * takes the pulses written so for radars, at 20 and 40 MHz, on Reverbd's
+ * BCM43228. For it w3 5 and w2 15:8 are one number, the pulse's FM: it wants
+ * w3 5 set or w2 15:8 of 0x17 or more in a long pulse (FCC 5) and looks at
+ * neither in the others. What the BCM43228 itself puts there is not known.
  */
 #define B43_RADAR_FIFO_WORDS	0x0600
 #define B43_RADAR_FIFO_PULSES	(B43_RADAR_FIFO_WORDS / 4)
 
 /*
  * One pulse: its start in 12.5 ns units, its width in 0.2 us units, and
- * whether w2 15:8 reads as a radar pulse's.
+ * whether w2 15:8 reads as a radar pulse's, and as a long one's.
  */
 struct b43_radar_pulse {
 	u32 ts;
 	u16 width;
 	bool coherent;
+	bool chirped;
 };
 
 /* The pulses kept for the matching, about the longest burst's worth. */
@@ -76,6 +83,8 @@ struct b43_radar {
 	/* log2 of 80 MHz over the channel's width: 0, 1 or 2. */
 	unsigned int shift;
 	enum b43_radar_region region;
+	/* The N-PHY's detector: coherent as wl takes it there, see above. */
+	bool nphy;
 	/* One poll's entries of each FIFO, decoded. */
 	struct b43_radar_pulse fifo[2][B43_RADAR_FIFO_PULSES];
 	unsigned int nfifo[2];
@@ -111,4 +120,4 @@ const struct b43_radar_type *b43_radar_match(struct b43_radar *r);
 
 const char *b43_radar_type_name(const struct b43_radar_type *t);
 
-#endif /* B43_RADAR_AC_H_ */
+#endif /* B43_RADAR_H_ */

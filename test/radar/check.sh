@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0
 #
-# check.sh: radar_ac.c against
+# check.sh: radar.c against
 #  - the RT-AC66U B1 runs with known pulses (radar-fifo.zip): every ETSI 1-4
 #    and FCC 0-4 burst run is a radar, the idle AP's beacons and a train of
 #    noise bursts with a radar's timing (noise10) are not;
@@ -12,7 +12,8 @@
 #  - synthetic bursts of every type, ETSI 5 and 6 (staggered) included, 100
 #    each with 30 % of the pulses missed in each FIFO, all radars with every
 #    region's types matched and with their own region's (replay -r), and 60 s
-#    of random pulses at 20-2000 a second, none in any region (synth.py).
+#    of random pulses at 20-2000 a second, none in any region (synth.py); the
+#    same as the N-PHY's entries (replay -n).
 #
 #   check.sh [synth]      synth: the synthetic bursts only, without captures
 set -eu
@@ -37,9 +38,11 @@ expect() {	# expect radar|none [-w MHz] [-r region] FILE...
 for t in fcc0 fcc1 fcc2 fcc3 fcc4 fcc5 fcc6 etsi1 etsi2 etsi3 etsi4 etsi5 etsi6; do
 	n=$(expect radar "$W"/syn/$t-*.txt); fail=$((fail + n))
 	n=$(expect radar -r "${t%%[0-9]*}" "$W"/syn/$t-*.txt); fail=$((fail + n))
+	n=$(expect radar -n "$W"/syn/$t-*.txt); fail=$((fail + n))
 done
 for r in all fcc etsi; do
 	n=$(expect none -r $r "$W"/syn/noise-*.txt "$W"/syn/long-*.txt); fail=$((fail + n))
+	n=$(expect none -n -r $r "$W"/syn/noise-*.txt "$W"/syn/long-*.txt); fail=$((fail + n))
 done
 if [ "${1:-}" = synth ]; then
 	echo "$fail failed"

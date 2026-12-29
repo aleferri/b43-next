@@ -198,6 +198,8 @@ struct b43_phy_operations {
 	void (*software_rfkill)(struct b43_wldev *dev, bool blocked);
 	void (*switch_analog)(struct b43_wldev *dev, bool on);
 	int (*switch_channel)(struct b43_wldev *dev, unsigned int new_channel);
+	/* Whether the radio's table has a 20 or 40 MHz centre frequency. */
+	bool (*radio_tunes)(struct b43_wldev *dev, u16 freq);
 	unsigned int (*get_default_chan)(struct b43_wldev *dev);
 	void (*set_rx_antenna)(struct b43_wldev *dev, int antenna);
 	int (*interf_mitigation)(struct b43_wldev *dev,
@@ -359,6 +361,11 @@ bool b43_has_hardware_pctl(struct b43_wldev *dev);
  * b43_phy_read - 16bit PHY register read access
  */
 u16 b43_phy_read(struct b43_wldev *dev, u16 reg);
+
+/**
+ * b43_phy_read_mac_on - b43_phy_read() where the MAC may be enabled
+ */
+u16 b43_phy_read_mac_on(struct b43_wldev *dev, u16 reg);
 
 /**
  * b43_phy_write - 16bit PHY register write access

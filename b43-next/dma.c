@@ -2351,7 +2351,7 @@ unsigned int b43_dma_tx_ampdu(struct b43_wldev *dev, u8 queue_prio,
 		}
 	}
 	ring->ampdu_pending++;
-	if (dev->phy.type == B43_PHYTYPE_HT)
+	if (dev->phy.type == B43_PHYTYPE_HT || dev->phy.type == B43_PHYTYPE_N)
 		b43_ampdu_kick_arm(dev);
 	if (free_slots(ring) < TX_SLOTS_MAX) {
 		b43_stop_queue(dev, queue_prio);
@@ -2359,6 +2359,40 @@ unsigned int b43_dma_tx_ampdu(struct b43_wldev *dev, u8 queue_prio,
 		ring->stopped = true;
 	}
 	return n;
+}
+
+/*
+ * An A-MPDU of @ring got no TX status for B43_AMPDU_TX_TIMEOUT_KICKS checks:
+ * log where its frames are and end the wait. A status the interrupt did not
+ * bring is taken. Frames the chip took off the ring without a status are
+ * lost: the first one gets the status of an A-MPDU without Block Ack, which
+ * sends them again. Frames still on the ring come back only with a restart.
+ */
+void b43_dma_ampdu_timeout(struct b43_wldev *dev, struct b43_dmaring *ring)
+{
+	int first = first_used_slot(ring), chip = -1;
+	u32 xmitstat = b43_read32(dev, B43_MMIO_XMITSTAT_0);
+	struct b43_txstatus status = { .for_ampdu = 1 };
+
+	if (ring->type == B43_DMA_64BIT)
+		chip = ((b43_dma_read(ring, B43_DMA64_TXSTATUS) -
+			 ring->index_base) & B43_DMA64_TXSTATDPTR) /
+		       sizeof(struct b43_dmadesc64);
+	b43warn(dev->wl, "A-MPDU without TX status on ring %d: %d A-MPDUs, "
+		"slots %d to %d, the chip at %d, XMITSTAT 0x%08x, "
+		"IRQ reason 0x%08x\n",
+		ring->index, ring->ampdu_pending, first, ring->current_slot,
+		chip, xmitstat, b43_read32(dev, B43_MMIO_GEN_IRQ_REASON));
+	if (xmitstat & 1) {
+		dev->fw.layout.hdr->txstatus_poll(dev);
+		return;
+	}
+	if (chip >= 0 && chip != next_slot(ring, ring->current_slot)) {
+		b43_controller_restart(dev, "A-MPDU left on the TX ring");
+		return;
+	}
+	status.cookie = generate_cookie(ring, first);
+	b43_handle_txstatus(dev, &status);
 }
 
 static unsigned int dma_ampdu_max_preload(struct b43_wldev *dev,
@@ -2372,21 +2406,30 @@ static unsigned int dma_ampdu_max_preload(struct b43_wldev *dev,
 	       fifo - B43_AMPDU_TX_PRELOAD_RSVD : 0;
 }
 
-/* An A-MPDU suppressed after TX FIFO underflows makes the later ones
- * preload more of the FIFO. */
+/*
+ * An A-MPDU of @n MPDUs and @bytes in the FIFO that a TX FIFO underflow cut
+ * short makes the later ones preload more of the FIFO: twice as much each
+ * time, so a few of them reach its limit.
+ */
 static void dma_ampdu_underflow(struct b43_wldev *dev,
-				   struct b43_dmaring *ring)
+				struct b43_dmaring *ring,
+				const struct b43_txstatus *status,
+				unsigned int n, unsigned int bytes)
 {
 	u16 count = b43_shm_read16(dev, B43_SHM_SHARED,
 				   B43_SHM_SH_TXFUNFL + 2 * ring->index);
 
-	ring->txfunfl_new += (u16)(count - ring->txfunfl);
-	ring->txfunfl = count;
-	if (ring->txfunfl_new < B43_AMPDU_TX_UNDERFLOWS)
+	b43dbg(dev->wl, "A-MPDU TX underflow %u on ring %d: %u MPDUs, %u bytes, "
+	       "preload %u, reason %u, PHY error 0x%04x\n",
+	       count, ring->index, n, bytes, ring->ampdu_preload,
+	       status->supp_reason, status->phy_stat);
+	if (count == ring->txfunfl)
 		return;
-	ring->txfunfl_new = 0;
-	ring->ampdu_preload = min_t(unsigned int, ring->ampdu_preload +
-				    B43_AMPDU_TX_PRELOAD_STEP,
+	ring->txfunfl = count;
+	ring->ampdu_preload = min_t(unsigned int,
+				    max_t(unsigned int,
+					  2 * ring->ampdu_preload,
+					  B43_AMPDU_TX_PRELOAD_MIN),
 				    dma_ampdu_max_preload(dev, ring));
 }
 
@@ -2436,7 +2479,7 @@ bool b43_dma_ampdu_complete(struct b43_wldev *dev,
 	struct b43_dmaring *ring;
 	struct b43_dmadesc_meta *meta;
 	struct sk_buff *skb;
-	unsigned int n = 0;
+	unsigned int n = 0, bytes = 0;
 	int slot, firstused;
 	bool last = false;
 
@@ -2456,9 +2499,6 @@ bool b43_dma_ampdu_complete(struct b43_wldev *dev,
 		b43_dma_handle_txstatus(dev, status);
 		return false;
 	}
-	if (status->supp_reason == B43_TXST_SUPP_PREV)
-		dma_ampdu_underflow(dev, ring);
-
 	while (!last && ring->used_slots >= 2) {
 		struct ieee80211_tx_info *info;
 
@@ -2474,12 +2514,14 @@ bool b43_dma_ampdu_complete(struct b43_wldev *dev,
 		last = meta->ampdu_last;
 		info = IEEE80211_SKB_CB(skb);
 		unmap_descbuffer(ring, meta->dmaaddr, meta->len, 1);
+		bytes += meta->len;
 		meta->len = 0;
 		kfree(meta->bounce);
 		meta->bounce = NULL;
 		meta->skb = B43_DMA_PTR_POISON;
 		ops->idx2desc(ring, slot, &meta);
 		unmap_descbuffer(ring, meta->dmaaddr, meta->len, 1);
+		bytes += meta->len;
 		meta->len = 0;
 		ring->used_slots -= 2;
 		slot = next_slot(ring, next_slot(ring, slot));
@@ -2495,6 +2537,8 @@ bool b43_dma_ampdu_complete(struct b43_wldev *dev,
 	if (ring->ampdu_pending)
 		ring->ampdu_pending--;
 	ring->ampdu_done++;
+	if (b43_txstatus_underflow(status))
+		dma_ampdu_underflow(dev, ring, status, n, bytes);
 	if (dev->phy.type == B43_PHYTYPE_HT)
 		b43_ampdu_tx_mpdus_adjust(ring,
 				status->supp_reason == B43_TXST_SUPP_PREV, n);

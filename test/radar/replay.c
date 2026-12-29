@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * Replay radar FIFO reads through b43/radar_ac.c.
+ * Replay radar FIFO reads through b43/radar.c.
  *
- *   replay [-w 20|40|80] [-r all|fcc|etsi] FILE...
+ *   replay [-n] [-w 20|40|80] [-r all|fcc|etsi] FILE...
  *
  * A file holds polls: a line that does not start with "0 " or "1 " opens a
  * poll (the runs of router-data/rt-ac66u-b1/radar-fifo.zip have the two fill
@@ -11,13 +11,13 @@
  * matched in, or "none". A line "radar <fifo> <w0> <w1> <w2> <w3> ..." (the
  * test log of radar-widths.zip) is one entry of the open poll, a poll opened
  * by the first. -r gives the DFS region whose types are matched, all by
- * default.
+ * default. -n takes the entries as the N-PHY's.
  */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#include "radar_ac.h"
+#include "radar.h"
 
 static struct b43_radar radar;
 
@@ -27,6 +27,7 @@ struct fifo_words {
 };
 
 static enum b43_radar_region region = B43_RADAR_ALL;
+static bool nphy;
 
 static int replay(const char *path, unsigned int shift)
 {
@@ -44,6 +45,7 @@ static int replay(const char *path, unsigned int shift)
 	b43_radar_reset(&radar);
 	radar.shift = shift;
 	radar.region = region;
+	radar.nphy = nphy;
 
 	for (;;) {
 		bool eof = !fgets(line, sizeof(line), f);
@@ -107,6 +109,10 @@ int main(int argc, char **argv)
 			unsigned int mhz = atoi(argv[++i]);
 
 			shift = mhz == 20 ? 2 : mhz == 40 ? 1 : 0;
+			continue;
+		}
+		if (!strcmp(argv[i], "-n")) {
+			nphy = true;
 			continue;
 		}
 		/* -r all|fcc|etsi: the DFS region */

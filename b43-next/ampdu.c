@@ -254,6 +254,28 @@ bool b43_ampdu_tx_queued(struct b43_wl *wl)
 	return queued;
 }
 
+static void b43_ampdu_tx_sta_kick(void *data, struct ieee80211_sta *sta)
+{
+	struct b43_sta *bsta = (struct b43_sta *)sta->drv_priv;
+	int tid;
+
+	if (READ_ONCE(bsta->asleep))
+		return;
+	for (tid = 0; tid < IEEE80211_NUM_TIDS; tid++) {
+		if (bsta->ampdu_tx[tid].outstanding) {
+			b43_ap_send_null(data, bsta->vif, sta);
+			return;
+		}
+	}
+}
+
+/* A null frame on VO to every station that is awake and has MPDUs out:
+ * b43_ampdu_kick_work() as an AP. */
+void b43_ampdu_tx_kick(struct b43_wl *wl)
+{
+	ieee80211_iterate_stations_atomic(wl->hw, b43_ampdu_tx_sta_kick, wl);
+}
+
 /* Frames of earlier rings are gone; restart a station's TX A-MPDU
  * windows. Only DMA aggregates, so PIO ends its sessions' aggregation. */
 static void b43_ampdu_tx_restart_sta(void *data, struct ieee80211_sta *sta)

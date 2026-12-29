@@ -141,6 +141,8 @@ void b43_mac_phy_clock_set(struct b43_wldev *dev, bool on);
 void b43_mac_switch_freq(struct b43_wldev *dev, u8 spurmode);
 
 void b43_ampdu_kick_arm(struct b43_wldev *dev);
+void b43_ap_send_null(struct b43_wl *wl, struct ieee80211_vif *vif,
+		      struct ieee80211_sta *sta);
 
 void b43_board_chains(struct b43_wldev *dev, u8 *rxchain, u8 *txchain);
 

@@ -648,6 +648,19 @@ static u16 b43_txhdr_ht_po(struct b43_wldev *dev, const struct b43_tx_rate *r)
 }
 
 /*
+ * The mode of the legacy OFDM rates, in a frame's header and in the
+ * microcode's responses: CDD at 5 GHz on the BCM43228 (N-PHY rev 16).
+ */
+u16 b43_ofdm_phy1_mode(struct b43_wldev *dev)
+{
+	if (dev->phy.type == B43_PHYTYPE_N && dev->phy.rev == 16 &&
+	    hweight8(dev->txchain) > 1 &&
+	    b43_current_band(dev->wl) == NL80211_BAND_5GHZ)
+		return B43_TXH_PHY1_MODE_CDD;
+	return B43_TXH_PHY1_MODE_SISO;
+}
+
+/*
  * PHY control word 1 of the pre-AC header. A legacy OFDM rate at 40 MHz
  * (an RTS or CTS ahead of a 40 MHz frame) goes on both halves. On the
  * HT-PHY the microcode's own frames carry no mode, coding or modulation
@@ -690,7 +703,7 @@ static u16 b43_generate_tx_phy_ctl1(struct b43_wldev *dev,
 					      b43_cck_rate_idx(r->rate));
 		return control;
 	case B43_TX_OFDM:
-		return control | r->ofdm->phy_ctl1 | B43_TXH_PHY1_MODE_SISO;
+		return control | r->ofdm->phy_ctl1 | b43_ofdm_phy1_mode(dev);
 	default:
 		control |= r->ofdm->phy_ctl1;
 		if (r->nss > 1)
@@ -1336,7 +1349,7 @@ static int b43_generate_txhdr_fw4(struct b43_wldev *dev,
 		return -EINVAL;
 
 	if (r.enc == B43_TX_HT)
-		txhdr->phy_rate = r.rate;
+		txhdr->phy_rate = r.rate | (r.bw ? 0x80 : 0);
 	else if (r.enc == B43_TX_OFDM)
 		txhdr->phy_rate = b43_plcp_get_ratecode_ofdm(r.rate);
 	else
@@ -2532,6 +2545,16 @@ void b43_handle_txstatus(struct b43_wldev *dev,
 
 	if (dev->phy.nphy_ht && ++dev->macstat_txstatus >= 1024)
 		b43_macstat_update(dev, true);
+	/*
+	 * The microcode clears the PHY's register: only the status has it. An
+	 * underflow sets it as well, and b43_dma_ampdu_complete() reports that.
+	 */
+	if (status->phy_stat &&
+	    !(status->for_ampdu && b43_txstatus_underflow(status)))
+		b43warn(dev->wl, "PHY TX error 0x%04x, suppressed: reason %u, "
+			"cookie 0x%04x, seq 0x%04x\n",
+			status->phy_stat, status->supp_reason, status->cookie,
+			status->seq);
 	if (status->for_ampdu) {
 		/* A Block Ack was missed, as brcmsmac counts it. */
 		if (dev->phy.nphy_ht && !status->acked &&
@@ -2551,9 +2574,6 @@ void b43_handle_txstatus(struct b43_wldev *dev,
 	    status->supp_reason != B43_TXST_SUPP_FLUSH)
 		b43warn(dev->wl, "TX suppressed: reason %u, cookie 0x%04x, status %08x\n",
 			status->supp_reason, status->cookie, status->raw[0]);
-	if (status->phy_stat)
-		b43warn(dev->wl, "PHY TX error 0x%04x, cookie 0x%04x, seq 0x%04x\n",
-			status->phy_stat, status->cookie, status->seq);
 	if (dev->phy.nphy_ht) {
 		/* Every transmission without an ACK; the microcode counts
 		 * RTS frames (b43_macstat_update()). */

@@ -110,8 +110,8 @@ $(error b43-next: B43_NEXT_CALSTAT=y needs B43_NEXT_DEBUG=y)
 endif
 b43n-opts += CALSTAT
 endif
-# Radar channels in AP mode on the AC-PHY: tested on the RT-AC66U B1 only,
-# not a certified radar detector.
+# Radar channels in AP mode on the AC-PHY and the BCM43228: tested on the
+# RT-AC66U B1 only, not a certified radar detector.
 ifeq ($(B43_NEXT_DFS),y)
 ifeq ($(CONFIG_CFG80211_CERTIFICATION_ONUS),)
 $(error b43-next: B43_NEXT_DFS=y needs a kernel with CFG80211_CERTIFICATION_ONUS)

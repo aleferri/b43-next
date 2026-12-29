@@ -199,13 +199,12 @@ struct b43_dmadesc_generic {
 #define B43_AMPDU_TX_RECOVER		1000
 /* A-MPDUs a ring holds before the next one is built */
 #define B43_AMPDU_TX_MAX_PENDING	2
-/* The bytes an A-MPDU loads into the TX FIFO before it is sent grow by
- * B43_AMPDU_TX_PRELOAD_STEP after every B43_AMPDU_TX_UNDERFLOWS FIFO
- * underflows, up to the ring's FIFO less B43_AMPDU_TX_PRELOAD_RSVD, as
- * brcmsmac keeps them; where b43 did not size the FIFOs, up to the
- * BCM43227's BE FIFO, 98 blocks. */
-#define B43_AMPDU_TX_PRELOAD_STEP	1000
-#define B43_AMPDU_TX_UNDERFLOWS		10
+/* The bytes an A-MPDU loads into the TX FIFO before it is sent: none, then
+ * B43_AMPDU_TX_PRELOAD_MIN (107 us at 300 Mbit/s) after the first underflow
+ * and twice as many after each other one, up to the ring's FIFO less
+ * B43_AMPDU_TX_PRELOAD_RSVD, as brcmsmac keeps them; where b43 did not size
+ * the FIFOs, up to the BCM43227's BE FIFO, 98 blocks. */
+#define B43_AMPDU_TX_PRELOAD_MIN	4000
 #define B43_AMPDU_TX_PRELOAD_RSVD	2048
 #define B43_AMPDU_TX_DEF_FIFO_BLOCKS	98
 
@@ -361,11 +360,12 @@ struct b43_dmaring {
 	 * (b43_ampdu_kick_work()). */
 	u32 ampdu_done;
 	u32 ampdu_done_seen;
-	/* A-MPDU preload in bytes, the FIFO's underflow counter at its last
-	 * read and the underflows since the preload last grew. */
+	/* Checks in a row that found an A-MPDU pending and none done */
+	u8 ampdu_overdue;
+	/* A-MPDU preload in bytes, and the FIFO's underflow counter at its
+	 * last read. */
 	u16 ampdu_preload;
 	u16 txfunfl;
-	u16 txfunfl_new;
 	/* MPDUs per A-MPDU, lowered on the BCM4331's underflows, and the
 	 * A-MPDUs since the last one (b43_ampdu_tx_mpdus_adjust()). */
 	u8 ampdu_max_mpdus;
@@ -412,6 +412,7 @@ struct b43_txhdr_ampdu;
 
 unsigned int b43_dma_tx_ampdu_room(struct b43_wldev *dev, u8 queue_prio);
 bool b43_dma_tx_ampdu_pending(struct b43_wldev *dev, u8 queue_prio);
+void b43_dma_ampdu_timeout(struct b43_wldev *dev, struct b43_dmaring *ring);
 unsigned int b43_dma_tx_ampdu(struct b43_wldev *dev, u8 queue_prio,
 			      struct sk_buff **skbs,
 			      struct b43_txhdr_ampdu *ampdu, unsigned int n);

@@ -320,6 +320,7 @@ enum {
 #define B43_SHM_SH_TXRTSFRM		0x00E2	/* RTS frames transmitted */
 #define B43_SHM_SH_TXFUNFL		0x00EC	/* Underflows of each TX FIFO */
 #define B43_SHM_SH_RXBADFCS		0x010A	/* RX frames with a bad FCS */
+#define B43_SHM_SH_RXCRSGLITCH		0x010E	/* False CRSs: a preamble and no PLCP */
 #define B43_SHM_SH_RXCTSUCAST		0x011A	/* CTS frames received for us */
 /* SHM_SHARED crypto engine */
 #define B43_SHM_SH_DEFAULTIV		0x003C	/* Default IV location */
@@ -769,6 +770,8 @@ enum {
 
 /* How often to check for an A-MPDU whose TX status is overdue */
 #define B43_AMPDU_KICK_MS		50
+/* Checks without an A-MPDU TX status after which the wait ends */
+#define B43_AMPDU_TX_TIMEOUT_KICKS	10
 
 /* Max size of a security key */
 #define B43_SEC_KEYSIZE			16
@@ -1149,8 +1152,8 @@ struct b43_wldev {
 	struct delayed_work ampdu_kick_work;
 
 	/*
-	 * AC PHY: a channel availability check holds transmission back, and
-	 * the configuration the radio was last tuned to by b43_op_config().
+	 * A channel availability check holds transmission back, and the
+	 * configuration the radio was last tuned to by b43_op_config().
 	 */
 	bool cac_pending;
 	struct cfg80211_chan_def tuned_chandef;
@@ -1160,9 +1163,9 @@ struct b43_wldev {
 	 */
 	bool scan_detuned;
 	/*
-	 * AC PHY: the AP on the tuned channel detects radars, which arms the
+	 * The AP on the tuned channel detects radars, which arms the
 	 * detector on the PHY and keeps its work polling it. Set with the
-	 * tune, see b43_ac_radar_arm_wanted().
+	 * tune, see b43_radar_arm_wanted().
 	 */
 	bool radar_arm;
 
@@ -1348,7 +1351,7 @@ struct b43_wl {
 	struct ieee80211_supported_band band_5ghz_ht;
 
 	/*
-	 * The radar types the AC PHY matches (enum b43_radar_region), from
+	 * The radar types the PHY matches (enum b43_radar_region), from
 	 * the DFS region of the regulatory domain (b43_reg_notifier()).
 	 */
 	u8 radar_region;
@@ -1522,13 +1525,14 @@ static inline void b43_maskset32(struct b43_wldev *dev, u16 offset, u32 mask,
 }
 
 /*
- * MACCTL as written. On the HT-PHY's core G mode is the I/O control's
- * (B43_BCMA_IOCTL_GMODE) and MACCTL only reads it back: the stock driver
- * never writes it, as brcmsmac never writes MCTL_GMODE.
+ * MACCTL as written. On the HT-PHY's core, and on the N-PHY's from rev 17, G
+ * mode is the I/O control's (B43_BCMA_IOCTL_GMODE) and MACCTL only reads it
+ * back: the stock driver never writes it, as brcmsmac never writes MCTL_GMODE.
  */
 static inline void b43_macctl_write(struct b43_wldev *dev, u32 value)
 {
-	if (dev->phy.type == B43_PHYTYPE_HT)
+	if (dev->phy.type == B43_PHYTYPE_HT ||
+	    (dev->phy.type == B43_PHYTYPE_N && dev->dev->core_rev >= 17))
 		value &= ~B43_MACCTL_GMODE;
 	b43_write32(dev, B43_MMIO_MACCTL, value);
 }

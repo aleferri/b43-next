@@ -340,6 +340,16 @@ enum {
 	B43_TXST_SUPP_ABNACK,	/* Afterburner NACK */
 };
 
+/*
+ * Whether a TX FIFO underflow cut an A-MPDU short: the next member was not
+ * in the FIFO (PREV), or not all of one (UNDER).
+ */
+static inline bool b43_txstatus_underflow(const struct b43_txstatus *status)
+{
+	return status->supp_reason == B43_TXST_SUPP_PREV ||
+	       status->supp_reason == B43_TXST_SUPP_UNDER;
+}
+
 /* Receive header for v4 firmware. */
 struct b43_rxhdr_fw4 {
 	__le16 frame_len;	/* Frame length */
@@ -469,6 +479,7 @@ static inline const void *b43_rxhdr_at(const struct b43_rxhdr_fw4 *rxhdr,
 
 
 u16 b43_ofdm_airtime(u8 rate, unsigned int octets);
+u16 b43_ofdm_phy1_mode(struct b43_wldev *dev);
 u16 b43_legacy_phy_ctl1(struct b43_wldev *dev, u8 rate);
 
 void b43_generate_plcp_hdr(struct b43_plcp_hdr4 *plcp,
