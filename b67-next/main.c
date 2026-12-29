@@ -4851,6 +4851,12 @@ static const char *b67_watch_fault(const struct b67_wl *wl)
 	return NULL;
 }
 
+/* So long without a beacon the MAC is tried: in ms, a TU as 1 ms */
+static unsigned int b67_watch_beacons_ms(const struct b67_ap *ap)
+{
+	return B67_WATCH_BEACONS * ap->beacon_int;
+}
+
 /*
  * An AP with no frame in its rings has only its beacons to show that the
  * microcode runs. None for B67_WATCH_BEACONS intervals may also be the medium,
@@ -4869,8 +4875,7 @@ static void b67_watch_beacons(struct b67_wl *wl, unsigned long now)
 		w->beacons = ap->beacons;
 		w->beacon_at = now;
 	} else if (time_after_eq(now, w->beacon_at +
-				 msecs_to_jiffies(B67_WATCH_BEACONS *
-						  ap->beacon_int))) {
+				 msecs_to_jiffies(b67_watch_beacons_ms(ap)))) {
 		w->beacon_at = now;
 		if (!b67_mac_suspend(wl))
 			b67_mac_resume(wl);
@@ -4897,7 +4902,7 @@ static bool b67_watch_busy(const struct b67_wl *wl,
 	unsigned int ms = jiffies_to_msecs(now - w->since);
 
 	if (!ap->on ||
-	    ms < B67_WATCH_BEACONS * ap->beacon_int + B67_TX_WATCH_MS ||
+	    ms < b67_watch_beacons_ms(ap) + B67_TX_WATCH_MS ||
 	    (p->status != w->status &&
 	     p->still * B67_TX_WATCH_MS >= B67_TX_QUEUE_MS))
 		return false;
@@ -4914,7 +4919,6 @@ static bool b67_watch_busy(const struct b67_wl *wl,
 static void b67_watch_medium(struct b67_wl *wl,
 			     const struct b67_tx_progress *p, unsigned long now)
 {
-	static DEFINE_RATELIMIT_STATE(rs, 60 * HZ, 3);
 	struct b67_watch *w = &wl->watch;
 	unsigned int sent = READ_ONCE(wl->ap.beacon_tbtts) - w->tbtts;
 	u64 now64 = get_jiffies_64();
@@ -4923,7 +4927,7 @@ static void b67_watch_medium(struct b67_wl *wl,
 		w->busy = true;
 		w->busy_at = w->since;
 		w->busies++;
-		if (__ratelimit(&rs))
+		if (__ratelimit(&w->busy_rs))
 			dev_warn(&wl->core->dev, "the medium is busy: %u TX statuses and the beacons of %u TBTTs in %u ms\n",
 				 p->status - w->status, sent,
 				 jiffies_to_msecs(now - w->since));
@@ -7471,6 +7475,7 @@ static int b67_probe(struct bcmn_device *core)
 	skb_queue_head_init(&wl->mgd.ps.held);
 	spin_lock_init(&wl->mgd.ps.lock);
 	wiphy_delayed_work_init(&wl->watch.work, b67_tx_watch);
+	ratelimit_state_init(&wl->watch.busy_rs, 60 * HZ, 3);
 	wiphy_work_init(&wl->watch.fatal.work, b67_fatal_work);
 	wiphy_work_init(&wl->watch.replay_work, b67_replay_work);
 	wl->survey_idx = -1;

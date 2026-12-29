@@ -1555,7 +1555,7 @@ struct b67_survey_at {
  */
 #define B67_TX_QUEUE_MS			8000
 #define B67_TX_QUEUE_DTIMS		3
-/* The beacon intervals, a TU as 1 ms, with none after which the MAC is tried */
+/* The beacon intervals with none after which the MAC is tried */
 #define B67_WATCH_BEACONS		10
 /*
  * Of a restart at a stall, policy values too: the time that mac80211's
@@ -1643,6 +1643,7 @@ struct b67_watch {
 	bool busy;			/* The medium, since busy_at, counted */
 	unsigned long busy_at;		/* The last progress before it */
 	u64 busy_next;			/* No restart for it before that */
+	struct ratelimit_state busy_rs;	/* Of its line: 3 a minute (policy) */
 	bool fault;			/* At the last sample (b67_watch_fault()) */
 	bool stalled;			/* Since the last progress, counted */
 	bool held;			/* Its restart waits, and is counted */

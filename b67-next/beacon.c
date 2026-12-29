@@ -4847,6 +4847,10 @@ static u64 b67_ap_back(struct b67_wl *wl)
 		to = last;
 		ap->back = last;
 	} else {
+		/*
+		 * Not one of beacon_tbtts: it passed on the visit, when no
+		 * beacon goes out and each of the watch's samples is progress
+		 */
 		b67_beacons_of(ap, last);
 		ap->acks = ap->bsses;
 		ap->free = p.tsf;
