@@ -583,9 +583,10 @@ int b43_upload_microcode(struct b43_wldev *dev)
 	dev->fw.layout = *b43_fw_layout_get(dev->fw.family, fwrev);
 	if (dev->fw.layout.unknown)
 		b43warn(dev->wl, "Firmware %s %u unknown: headers assumed, "
-			"no AP, mesh or IBSS, no MAC config block, "
+			"%sno MAC config block, "
 			"no CTS around the calibration\n",
-			dev->fw.family->ucode, dev->fw.rev);
+			dev->fw.family->ucode, dev->fw.rev,
+			dev->fw.layout.tpl ? "" : "no AP, mesh or IBSS, ");
 	WARN_ON(dev->fw.opensource != (fwdate == 0xFFFF));
 	b43_read_ucode_meta(dev);
 
