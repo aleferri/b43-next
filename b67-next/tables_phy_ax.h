@@ -34,14 +34,17 @@ struct b67_phy_ax_widedata {
 
 /*
  * What a chanspec has instead at one TX core, at the power of the channel set
- * (phy/chains.md 1 and 6.1, mac/tx.md 11.1.5)
+ * (phy/chains.md 1, 6.1 and 8.3.12, mac/tx.md 11.1.5)
  */
 struct b67_phy_ax_onedata {
-	u16 shm_0190;
+	u16 shm_0190;		/* on 2.4 GHz CCK's byte, twice */
 	u16 shm_0512[3];	/* of 20, 40 and 80 MHz, to the chanspec's */
+	u16 shm_0592[3];	/* of 24 and 36 Mbps */
 	u16 shm_05d2[3];
 	u16 rec[6];		/* The records' bytes, at each bandwidth */
 	u16 rec_mcs;		/* Of which MCS: of the others, those of both */
+	u8 rec_ht;		/* The least of HT MCS 1 to 6 */
+	u8 rec_least[3];	/* The least of each bandwidth */
 };
 
 struct b67_phy_ax_chanspec {

@@ -3,8 +3,8 @@
 #define B43_PHY_AC_COMMON_H_
 
 /*
- * What phy_ac.c shares with the file of one PHY revision. The definitions have
- * the comments.
+ * What phy_ac.c shares with the file of one PHY revision (phy_ac_rev18.c). The
+ * definitions have the comments.
  */
 
 #include "phy_ac.h"
@@ -63,7 +63,14 @@ void b43_phy_ac_chainmask_block(struct b43_wldev *dev,
 void b43_phy_ac_prb_rsp_rate_po(struct b43_wldev *dev,
 				enum b43_phy_ac_chain_site site);
 void b43_phy_ac_shm_mac_config_block(struct b43_wldev *dev);
+unsigned int b43_phy_ac_idle_tssi_passes(struct b43_wldev *dev);
+bool b43_phy_ac_rfseq_wait_done(struct b43_wldev *dev, u16 busy,
+				unsigned int turns);
 bool b43_phy_ac_txpwr_recalc(struct b43_wldev *dev);
+void b43_phy_ac_txpwrctrl_setup(struct b43_wldev *dev, u16 freq);
+void b43_phy_ac_afe_gain_regs(struct b43_wldev *dev, bool gain_word);
+void b43_phy_ac_est_pwr_lut(struct b43_wldev *dev, unsigned int core,
+			    unsigned int grp, u16 *lut);
 void b43_phy_ac_rxcore_setstate(struct b43_wldev *dev, u8 coremask);
 void b43_phy_ac_fem_040a_set(struct b43_wldev *dev);
 void b43_phy_ac_set_analog_tx_lpf_locked(struct b43_wldev *dev,
@@ -100,14 +107,27 @@ void b43_phy_ac_agc_regs_get(struct b43_wldev *dev, unsigned int core,
 void b43_phy_ac_agc_regs_write(struct b43_wldev *dev, unsigned int core,
 			       const struct b43_phy_ac_agc_regs *r);
 void b43_phy_ac_post_noise_shaping_rx_regprog(struct b43_wldev *dev);
+/* One cell of the gain curve, see b43_phy_ac_read_gaincurve(). */
+struct b43_phy_ac_gaincurve {
+	u8 bbmult;
+	u16 coeff[3];
+};
+void b43_phy_ac_read_gaincurve(struct b43_wldev *dev, u16 offset,
+			       struct b43_phy_ac_gaincurve *gc);
 void b43_phy_ac_force_clock(struct b43_wldev *dev, bool force);
 void b43_phy_ac_adc_hold(struct b43_wldev *dev, bool hold);
 void b43_phy_ac_clip_det(struct b43_wldev *dev, bool enable);
+void b43_phy_ac_classctl_write(struct b43_wldev *dev, bool arm);
+void b43_phy_ac_radar_arm(struct b43_wldev *dev, bool on);
 void b43_phy_ac_crs_note_channel(struct b43_wldev *dev);
+void b43_phy_ac_crs_write(struct b43_wldev *dev, unsigned int idx,
+			  bool cold, bool bank);
 unsigned int b43_phy_ac_crs_index(struct b43_wldev *dev,
 				  unsigned int core);
 void b43_phy_ac_crs_note_prog(struct b43_wldev *dev, unsigned int idx0);
 void b43_phy_ac_prog_bank_0910(struct b43_wldev *dev);
+bool b43_phy_ac_may_calibrate_tx(struct b43_wldev *dev);
+void b43_phy_ac_tempsense(struct b43_wldev *dev);
 void b43_phy_ac_probe_cores(struct b43_wldev *dev);
 void b43_phy_ac_mhf_bringup_clears(struct b43_wldev *dev);
 void b43_phy_ac_enable_afe(struct b43_wldev *dev,
@@ -125,6 +145,13 @@ void b43_phy_ac_wd_stats_poll_opt(struct b43_wldev *dev,
 void b43_phy_ac_radar_thresh(struct b43_wldev *dev);
 void b43_phy_ac_down(struct b43_wldev *dev);
 u16 b43_phy_ac_seccrs_mask(u16 chanspec);
-void b43_phy_ac_op_prepare_structs(struct b43_wldev *dev);
+int b43_phy_ac_allocate(struct b43_wldev *dev, const struct b43_phy_ac_rev *rev);
+
+/* phy_ac_rev18.c */
+int b43_phy_ac_rev18_op_allocate(struct b43_wldev *dev);
+int b43_phy_ac_rev18_op_init(struct b43_wldev *dev);
+void b43_phy_ac_rev18_op_software_rfkill(struct b43_wldev *dev, bool blocked);
+void b43_phy_ac_rev18_op_switch_analog(struct b43_wldev *dev, bool on);
+int b43_phy_ac_rev18_op_switch_channel(struct b43_wldev *dev, unsigned int new_channel);
 
 #endif /* B43_PHY_AC_COMMON_H_ */

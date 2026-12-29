@@ -10,17 +10,30 @@
  * What a rate is worth comes from the TX status alone, which has the tries and
  * the acknowledged MPDUs of each of the four and names the record they are
  * from. Of those an average share of success is kept for each rate. A record
- * has the best rate first, by the share and by the time that a frame takes,
- * and slower ones after it, the last for the weakest link. From time to time
- * the next faster one is put before it: a trial, which the same status decides.
- * Of more streams only the rate that the stock driver probes is tried.
- * A first rate that is not the best one waits for its next trial, twice as long
- * every time. At the start, while neither the first rate nor a faster one has
- * had an ack, a status in which the first one had none takes it a step down at
- * once, without a trial. There are no frames for probing, and nothing here
- * depends on the format but the list of the rates; of a station without HT they
- * are its legacy ones. Only one that the user leaves a single rate has a fixed
- * one.
+ * has the best rate first, by the share and by the time that a frame takes, and
+ * slower ones of as many streams after it (b67_rc_chain()). From time to time
+ * the next faster one is put before it: a trial, which the same status decides;
+ * or the next slower one, where the best loses many MPDUs. Of more streams only
+ * the rate that the stock driver probes is tried. A first rate that is not the
+ * best one waits for its next trial, twice as long every time. At the start,
+ * while neither the first rate nor a faster one has had an ack, a status in
+ * which the first one had none takes it a step down at once, without a trial.
+ * So does one later in which none of the record's rates had an ack
+ * (b67_rc_lost()). There are no frames for probing, and nothing here depends on
+ * the format but the list of the rates; of a station without HT they are its
+ * legacy ones. Only one that the user leaves a single rate has a fixed one.
+ *
+ * The hardware takes the MCS and the streams of a user of DL OFDMA from the
+ * first rate of its record too, for its RU of an HE MU PPDU (ofdma-dl.md 16.6).
+ * There the same rate may do much worse than alone, on the upper RU above all,
+ * and which RU a user gets is the microcode's choice, which changes within
+ * seconds. So each rate has a second share, of HE MU PPDUs alone, and what it
+ * is worth to a user is by both, each as much as the first rate's tries of late
+ * were of its kind: what the mix of PPDUs that the station gets delivers of it.
+ * In an HE MU PPDU the slower rates of a record are never tried, so those have
+ * no share there of their own: the next one that has none is hoped to do well
+ * below one that fails, and is tried then (b67_rc_untried()). A station without
+ * HE MU PPDUs has none of this.
  */
 
 #include <linux/bitfield.h>
@@ -38,6 +51,8 @@
 
 #include "b67.h"
 #include "main.h"
+#include "ofdma.h"
+#include "plcp.h"
 #include "rc.h"
 #include "txrec.h"
 
@@ -50,8 +65,15 @@
 #define B67_RC_MS			100	/* Between two updates */
 #define B67_RC_TRIAL_MS			20	/* To the end of a trial */
 #define B67_RC_WAIT_MAX			16	/* s */
+#define B67_RC_LOST			(7 * B67_RC_SHARE / 8)
 #define B67_RC_BITS			12000	/* Of an MPDU */
 #define B67_RC_US			300	/* Of a PPDU besides its MPDUs */
+
+/* And of users of DL OFDMA */
+#define B67_RC_MU_S			3	/* To the end of a share */
+#define B67_RC_MU_LOST			16	/* Lost in a row: an update */
+#define B67_RC_MU_WAIT_MAX		4	/* s: as the RUs change */
+#define B67_RC_MU_LEAST			(B67_RC_SHARE / 16)
 
 /*
  * Not chosen: the stock driver's is above 97.5 and at most 102.083 MBit/s, of
@@ -61,22 +83,20 @@
 #define B67_RC_FAST			1000
 
 /*
- * Off by default. The microcode sounds a station for its beamformed rate
- * entries alone, and its first sounding of an HE beamformee (an RTL8852CE)
- * wedged the MAC right after the station's report, each time, at 149/80 and
- * 36/80: no beacon, no ACK, no TX status. Without such entries nothing was
- * sounded and nothing wedged. The stock driver sounds the same station at HE
- * with the same NDPA; what of its set-up keeps the microcode from wedging is
- * not known (BFFIX.md). At VHT no beamformee that answers a sounding has met
- * this driver yet. The microcode also sounds the users of DL OFDMA, without
- * such entries, with an HE NDPA of one STA, and that wedged the MAC the same
- * way at an MT7922's report (DLSOUND.md): so DL OFDMA takes no users without
- * this either (b67_ofdma_stays()).
+ * On by default. The microcode sounds a station for its beamformed rate entries
+ * alone, and the users of DL OFDMA without such entries and so whatever this
+ * is, with an HE NDPA of one STA, as the stock driver's with txbf 0
+ * (ofdma-dl.md 16.23 [M]). In early December the first sounding of an HE
+ * beamformee, of either kind, wedged the MAC right after its report, each time,
+ * on a router that had lost its power and not run the stock driver since; after
+ * a stock session and warm reboots none did. The cause is not known (BFFIX.md,
+ * BFGAP.md, DLSOUND.md). A station that joined with VHT alone was sounded and
+ * beamformed as well (2026-12-25).
  */
-static bool modparam_ax_txbf;
+static bool modparam_ax_txbf = true;
 module_param_named(ax_txbf, modparam_ax_txbf, bool, 0644);
 MODULE_PARM_DESC(ax_txbf,
-		 "802.11ax: beamform to SU beamformees, from their next rates; their sounding may wedge the MAC (default off). An RTL8852CE client's first HE sounding did, and other stations may lose their association during the stall. DL OFDMA's users are sounded too, and take none without it. A TX stall while a station is beamformed or a user of DL OFDMA turns it off until the module is reloaded");
+		 "802.11ax: beamform to SU beamformees (default on), 0: to none, from their next rates. DL OFDMA's users (ax_dlofdma) are sounded whatever this is");
 
 /* Six times the data bits of a subcarrier of a stream, by the MCS */
 static const u8 b67_rc_bits[] = {
@@ -154,6 +174,24 @@ static int b67_rc_near(unsigned int want, unsigned int have)
 	if (have == B67_RC_GI_LONGEST)
 		return -1;
 	return have == B67_RC_GI_LONG ? 1 : 2;
+}
+
+/*
+ * A step of a search for the rate with the GI @want, or with the nearest one:
+ * takes rate @i of the list if its GI is nearer than @best, that of the rate
+ * @found before (-1: none, INT_MAX). Returns whether it is @want itself, so
+ * that no later one is nearer.
+ */
+static bool b67_rc_nearer(const struct b67_rc *rc, unsigned int want, int i,
+			  int *found, int *best)
+{
+	int near = b67_rc_near(want, b67_rc_g(&rc->r[i].rate));
+
+	if (near >= 0 && near < *best) {
+		*found = i;
+		*best = near;
+	}
+	return !*best;
 }
 
 /*
@@ -248,7 +286,9 @@ static u8 b67_rc_he_gis(const struct b67_rc_mask *mask)
 
 /*
  * A format with rates, but none that a record may have of both cores at the
- * long GI, or of HE with LDPC at a GI that the user leaves, is refused
+ * long GI, or of HE with LDPC at a GI that the user leaves, is refused. Those
+ * of 20 MHz tell: of HE with LDPC each MCS is known at each GI and bandwidth
+ * (b67_rates_known), so that only a GI and an LTF that leave none are refused.
  */
 static bool b67_rc_mask_format(const struct b67_rc_mask *mask, u8 format)
 {
@@ -291,14 +331,15 @@ bool b67_rc_mask_longest(const struct b67_rc_mask *mask)
 	       b67_rc_he_gis(mask) & BIT(B67_RC_GI_LONGEST);
 }
 
-/* The fastest comes first */
+/* The fastest comes first, after those that may be a record's first */
 static void b67_rc_add(struct b67_rc *rc, const struct b67_rc_rate *r)
 {
 	unsigned int i;
 
 	if (WARN_ON_ONCE(rc->n >= B67_RC_RATES))
 		return;
-	for (i = rc->n; i && rc->r[i - 1].bitrate < r->bitrate; i--)
+	for (i = rc->n; i > rc->n_first && rc->r[i - 1].bitrate < r->bitrate;
+	     i--)
 		rc->r[i] = rc->r[i - 1];
 	rc->r[i] = *r;
 	rc->n++;
@@ -321,7 +362,8 @@ static u32 b67_rc_supp(const struct b67_wl *wl,
 		       const struct ieee80211_sta *sta)
 {
 	const struct ieee80211_supported_band *sband = &wl->sband;
-	u32 supp = sta->deflink.supp_rates[sband->band] & wl->ap.mask.legacy;
+	u32 supp = sta->deflink.supp_rates[sband->band] &
+		   b67_sta_mask(wl, b67_sta_priv(sta))->legacy;
 	struct b67_rate rate;
 	unsigned int i;
 
@@ -346,7 +388,7 @@ bool b67_rc_he_ldpc(const struct ieee80211_sta *sta)
  * alone, as BCC is of RUs of up to 242 tones [std] (b67_rates_known): such a
  * station is of HE only where it has no wider HE channel width on either band
  * (HE PHY byte 0), which mac80211 takes its bandwidth from. One that has is
- * of VHT or HT, as before there were rates of BCC.
+ * of VHT or HT.
  */
 u8 b67_rc_format(const struct ieee80211_sta *sta)
 {
@@ -396,25 +438,27 @@ static u16 b67_rc_sta_mcs(const struct ieee80211_sta *sta, u8 format,
 /*
  * The GIs of a format at a bandwidth that the station takes and the user
  * leaves, a bit for each B67_RC_GI_*. Every station of HE takes those of HE
- * (b67_rc_he_gis()) [std]; its 3.2 us, with ax_he32 or the user's mask, is
- * not taken where DL OFDMA may make the station a user: an HE MU PPDU has the
- * GI of its lower-RU user's entry 0, and only 0.8 and 1.6 us were seen there
- * (ofdma-dl.md 16.14 Q16 [M]). The mask of it is refused with ax_dlofdma on
- * 5 GHz (b67_op_set_bitrate_mask()). That of VHT at 20 and 40 MHz is in the HT
- * capabilities, as minstrel_ht has it.
+ * (b67_rc_he_gis()) [std]; its 3.2 us, with ax_he32, is not taken where DL
+ * OFDMA may make the station a user: an HE MU PPDU has the GI of its lower-RU
+ * user's entry 0, and only 0.8 and 1.6 us were seen there (ofdma-dl.md 16.14
+ * Q16 [M]). The mask of it is refused with ax_dlofdma there
+ * (b67_op_set_bitrate_mask()), and a station that has one of before is no user
+ * (b67_ofdma_stays()). That of VHT at 20 and 40 MHz is in the HT capabilities,
+ * as minstrel_ht has it.
  */
 static u8 b67_rc_gis(const struct b67_wl *wl,
 		     const struct ieee80211_sta *sta, u8 format, u8 bw)
 {
 	static const u16 ht[] = { IEEE80211_HT_CAP_SGI_20,
 				  IEEE80211_HT_CAP_SGI_40 };
+	const struct b67_rc_mask *mask = b67_sta_mask(wl, b67_sta_priv(sta));
 	const struct ieee80211_link_sta *link = &sta->deflink;
 	bool sgi;
 	u8 gis;
 
 	if (format == B67_FORMAT_HE) {
-		gis = b67_rc_he_gis(&wl->ap.mask);
-		if (b67_ofdma_on(wl))
+		gis = b67_rc_he_gis(mask);
+		if (b67_ofdma_on(wl) && !b67_rc_mask_longest(mask))
 			gis &= ~BIT(B67_RC_GI_LONGEST);
 		return gis;
 	}
@@ -422,7 +466,7 @@ static u8 b67_rc_gis(const struct b67_wl *wl,
 		sgi = link->vht_cap.cap & IEEE80211_VHT_CAP_SHORT_GI_80;
 	else
 		sgi = link->ht_cap.cap & ht[bw];
-	return sgi && wl->ap.mask.gi != NL80211_TXRATE_FORCE_LGI ?
+	return sgi && mask->gi != NL80211_TXRATE_FORCE_LGI ?
 	       BIT(B67_RC_GI_LONG) | BIT(B67_RC_GI_SHORT) :
 	       BIT(B67_RC_GI_LONG);
 }
@@ -493,61 +537,32 @@ static bool b67_rc_bfer(const struct ieee80211_bss_conf *conf, u8 format)
 }
 
 /*
- * Whether stations may be beamformed, and so sounded: with ax_txbf, until a
- * TX stall comes while one is, or is a user of DL OFDMA (b67_watch_txbf()).
- * DL OFDMA's users wait for it too (b67_ofdma_stays()).
- */
-bool b67_rc_txbf(const struct b67_wl *wl)
-{
-	return READ_ONCE(modparam_ax_txbf) && !READ_ONCE(wl->watch.txbf_off);
-}
-
-/*
  * At the station's first ADDBA request, with the mutex held: from then on it
  * may be beamformed, where its BSS announces the SU beamformer of its format.
  * The stock driver's first record with beamformed entries is the one of its
  * first ADDBA request, after link word 10, in all 34 captured associations
  * (rates-vht-he.md 9.1 and 9.6). Returns whether the rates change.
  */
-bool b67_rc_steer(struct b67_rc *rc, const struct b67_wl *wl,
-		  const struct ieee80211_sta *sta,
+bool b67_rc_steer(struct b67_rc *rc, const struct ieee80211_sta *sta,
 		  const struct ieee80211_bss_conf *conf)
 {
 	u8 format = b67_rc_format(sta);
 	bool was = rc->steer;
 
 	rc->steer = b67_rc_bfer(conf, format);
-	return !was && rc->steer && b67_rc_txbf(wl) &&
+	return !was && rc->steer && READ_ONCE(modparam_ax_txbf) &&
 	       b67_rc_bfee(sta, format);
 }
 
 /*
- * Whether the station has a beamformed rate, with the mutex held: then the
- * microcode may sound it
- */
-bool b67_rc_steered(struct b67_rc *rc)
-{
-	bool bf = false;
-	unsigned int i;
-
-	spin_lock_bh(&rc->lock);
-	for (i = 0; i < rc->n && !bf; i++)
-		bf = rc->r[i].rate.bf;
-	spin_unlock_bh(&rc->lock);
-	return bf;
-}
-
-/*
- * A rate if a record may have it, with LDPC if it may and then of one stream
- * beamformed or with STBC if it may; returns whether. Of HE, of the station's
- * own coding alone: LDPC where it has it, as before there were rates of BCC,
- * and BCC where it has not (b67_rates_known). The stock driver
- * beamforms one stream of VHT and HE to an SU beamformee, and then has no STBC
- * (rates-vht-he.md 8.3). Here that is of the station's own format alone, which
- * its link record has, and not of VHT MCS 8 and 9, which have no beamformed
- * power; from the first ADDBA request on, where the BSS announces it. Neither
- * is of one TX core: the stock driver's records of one have no beamforming
- * (phy/chains.md 6).
+ * A rate if a record may have it, with LDPC where the station takes it and BCC
+ * where not, and of one stream beamformed, or with STBC if it may and the rate
+ * is known with it; returns whether. The stock driver beamforms one stream of
+ * VHT and HE to an SU beamformee, and then has no STBC (rates-vht-he.md 8.3).
+ * Here that is of the station's own format alone, which its link record has,
+ * and not of VHT MCS 8 and 9, which have no beamformed power; from the first
+ * ADDBA request on, where the BSS announces it. Neither is of one TX core: the
+ * stock driver's records of one have no beamforming (phy/chains.md 6).
  */
 static bool b67_rc_add_mcs(struct b67_rc *rc, const struct b67_wl *wl,
 			   const struct ieee80211_sta *sta, u8 format,
@@ -555,23 +570,20 @@ static bool b67_rc_add_mcs(struct b67_rc *rc, const struct b67_wl *wl,
 {
 	bool both = wl->ax.txchain == B67_PHY_AX_CORE_MASK;
 	bool ldpc = b67_rc_ldpc(sta, format);
-	bool bf = both && streams == 1 && rc->steer && b67_rc_txbf(wl) &&
+	bool bf = both && streams == 1 && rc->steer &&
+		  READ_ONCE(modparam_ax_txbf) &&
 		  format == b67_rc_format(sta) &&
 		  b67_rc_bfee(sta, format) &&
 		  b67_rate_bf_power(format, streams, mcs);
 	bool stbc = both && streams == 1 && !bf && b67_rc_stbc(sta, format);
-	const struct b67_sta *s = (const void *)sta->drv_priv;
+	const struct b67_sta *s = b67_sta_priv(sta);
 	struct b67_rc_rate r = {};
 	const u8 *bssid;
-	unsigned int i;
 
-	for (i = 0; i < 4; i++)
-		if (b67_rc_rate_mcs(&r.rate, format, streams, mcs, g,
-				    ldpc && (!(i & 2) ||
-					     format == B67_FORMAT_HE),
-				    stbc && !(i & 1), bw, wl->ax.txchain))
-			break;
-	if (i == 4)
+	if (!b67_rc_rate_mcs(&r.rate, format, streams, mcs, g, ldpc, stbc, bw,
+			     wl->ax.txchain) &&
+	    !b67_rc_rate_mcs(&r.rate, format, streams, mcs, g, ldpc, false, bw,
+			     wl->ax.txchain))
 		return false;
 	r.rate.bf = bf;
 	if (format == B67_FORMAT_HE)
@@ -595,14 +607,14 @@ static bool b67_rc_add_mcs(struct b67_rc *rc, const struct b67_wl *wl,
 
 /*
  * Those of a format that the station and the user leave of the known ones, at
- * a bandwidth, each MCS with each GI: HT has none of 80 MHz. VHT of one stream
- * has LDPC at 80 MHz at MCS 9 alone. Of one TX core, one stream.
+ * a bandwidth, each MCS with each GI: HT has none of 80 MHz. Of one TX core,
+ * one stream.
  */
 static void b67_rc_init_mcs(struct b67_rc *rc, const struct b67_wl *wl,
 			    const struct ieee80211_sta *sta, u8 format,
 			    u8 bw)
 {
-	const struct ieee80211_link_sta *link = &sta->deflink;
+	const struct b67_rc_mask *mask = b67_sta_mask(wl, b67_sta_priv(sta));
 	unsigned int s, mcs, g, streams;
 	u16 left;
 	u8 gis;
@@ -610,13 +622,14 @@ static void b67_rc_init_mcs(struct b67_rc *rc, const struct b67_wl *wl,
 	if (format == B67_FORMAT_HT)
 		bw = min_t(u8, bw, 1);
 	gis = b67_rc_gis(wl, sta, format, bw);
-	streams = clamp_t(unsigned int, link->rx_nss, 1, B67_RC_STREAMS);
-	if (link->smps_mode == IEEE80211_SMPS_STATIC)
+	streams = clamp_t(unsigned int, b67_sta_rx_nss(b67_sta_priv(sta)), 1,
+			  B67_RC_STREAMS);
+	if (sta->deflink.smps_mode == IEEE80211_SMPS_STATIC)
 		streams = 1;
 	streams = min_t(unsigned int, streams, hweight8(wl->ax.txchain));
 	for (s = 0; s < streams; s++) {
 		left = b67_rc_sta_mcs(sta, format, s) &
-		       b67_rc_mask_mcs(&wl->ap.mask, format, s);
+		       b67_rc_mask_mcs(mask, format, s);
 		for (mcs = 0; mcs < B67_RC_MCSES; mcs++)
 			for (g = 0; g < B67_RC_GIS; g++)
 				if (left & BIT(mcs) && gis & BIT(g))
@@ -633,7 +646,7 @@ static void b67_rc_init_mcs(struct b67_rc *rc, const struct b67_wl *wl,
 static int b67_rc_lower(const struct b67_rc *rc, unsigned int from,
 			u8 streams, u8 mcs, unsigned int want)
 {
-	int i, found = -1, near, best = INT_MAX;
+	int i, found = -1, best = INT_MAX;
 	const struct b67_rate *b;
 
 	for (i = from + 1; i < rc->n_first; i++) {
@@ -641,13 +654,8 @@ static int b67_rc_lower(const struct b67_rc *rc, unsigned int from,
 		if (b->streams > streams ||
 		    (b->streams == streams && b->mcs >= mcs))
 			continue;
-		near = b67_rc_near(want, b67_rc_g(b));
-		if (near >= 0 && near < best) {
-			found = i;
-			best = near;
-			if (!near)
-				break;
-		}
+		if (b67_rc_nearer(rc, want, i, &found, &best))
+			break;
 	}
 	return found;
 }
@@ -671,17 +679,200 @@ static u8 b67_rc_below(const struct b67_rc *rc, u8 i)
 	return j >= 0 ? j : rc->n_first - 1;
 }
 
-/* The rates of a record: that of a trial, or -1, then the best one */
-static void b67_rc_chain(struct b67_rc *rc, int trial, u8 best)
+/* Whether @a and @b are the same rate but for the GI */
+static bool b67_rc_same_but_gi(const struct b67_rate *a,
+			       const struct b67_rate *b)
 {
+	return a->format == b->format && a->streams == b->streams &&
+	       a->mcs == b->mcs && a->bw == b->bw;
+}
+
+/*
+ * The rate of the list like another but of so many streams and that MCS, with
+ * the GI @want, or with the nearest one if the list has not that one
+ * (b67_rc_near()); -1 none
+ */
+static int b67_rc_find(const struct b67_rc *rc, const struct b67_rate *like,
+		       u8 streams, u8 mcs, unsigned int want)
+{
+	int i, found = -1, best = INT_MAX;
+	const struct b67_rate *b;
+
+	for (i = 0; i < rc->n; i++) {
+		b = &rc->r[i].rate;
+		if (b->format != like->format || b->streams != streams ||
+		    b->mcs != mcs || b->bw != like->bw)
+			continue;
+		if (b67_rc_nearer(rc, want, i, &found, &best))
+			break;
+	}
+	return found;
+}
+
+/* Whether a rate has had an ack, alone or in an HE MU PPDU */
+static bool b67_rc_acked(const struct b67_rc_rate *r)
+{
+	return r->acked_all || r->mu.acked_all;
+}
+
+/*
+ * The start: the record has no trial, and neither its first rate nor a faster
+ * one has had an ack since the rates were set up
+ */
+static bool b67_rc_start(const struct b67_rc *rc)
+{
+	unsigned int i;
+
+	if (rc->n_first < 2 || rc->chain[0] != rc->best)
+		return false;
+	for (i = 0; i <= rc->best; i++)
+		if (b67_rc_acked(&rc->r[i]))
+			return false;
+	return true;
+}
+
+/*
+ * The slower rates of the stock driver's records, of as many streams as the
+ * first one (rates-vht-he.md 10.4, 10.8 q20 [M]): each MCS below it down to 2
+ * at its bandwidth, then these, by the streams and the bandwidth. A rate's
+ * place is that in this list, from MCS 1 at 0 on; a faster one's is below 0.
+ * What comes after MCS 0 of one stream at 20 MHz, and of two at 80 MHz after
+ * that at 40, was not seen.
+ */
+#define B67_RC_RUNG(bw, mcs)		((bw) << 4 | (mcs))
+#define B67_RC_RUNG_BW			GENMASK(5, 4)
+#define B67_RC_RUNG_MCS			GENMASK(3, 0)
+
+static const struct {
+	u8 n;
+	u8 rung[5];
+} b67_rc_rungs[B67_RC_STREAMS][3] = {
+	{
+		{ 2, { B67_RC_RUNG(0, 1), B67_RC_RUNG(0, 0) } },
+		{ 3, { B67_RC_RUNG(1, 1), B67_RC_RUNG(0, 1),
+		       B67_RC_RUNG(0, 0) } },
+		{ 5, { B67_RC_RUNG(2, 1), B67_RC_RUNG(1, 2), B67_RC_RUNG(1, 1),
+		       B67_RC_RUNG(0, 1), B67_RC_RUNG(0, 0) } },
+	}, {
+		{ 2, { B67_RC_RUNG(0, 1), B67_RC_RUNG(0, 0) } },
+		{ 4, { B67_RC_RUNG(1, 1), B67_RC_RUNG(0, 2), B67_RC_RUNG(0, 1),
+		       B67_RC_RUNG(0, 0) } },
+		{ 5, { B67_RC_RUNG(2, 1), B67_RC_RUNG(2, 0), B67_RC_RUNG(1, 1),
+		       B67_RC_RUNG(1, 0), B67_RC_RUNG(0, 0) } },
+	},
+};
+
+/*
+ * The rate at a place below @a, with the GI that a step down keeps
+ * (b67_rc_held()), or the nearest; -1 if the list has not that MCS
+ */
+static int b67_rc_rung(const struct b67_rc *rc, const struct b67_rate *a,
+		       int at)
+{
+	u8 rung = at < 0 ? B67_RC_RUNG(a->bw, 1 - at) :
+			   b67_rc_rungs[a->streams - 1][a->bw].rung[at];
+	struct b67_rate like = *a;
+
+	like.bw = FIELD_GET(B67_RC_RUNG_BW, rung);
+	return b67_rc_find(rc, &like, a->streams,
+			   FIELD_GET(B67_RC_RUNG_MCS, rung), b67_rc_held(a));
+}
+
+/*
+ * The rates of a record: that of a trial, or -1, then the best one, and slower
+ * ones, as the stock driver's (rates-vht-he.md 10.4): the first is two places
+ * below the best, or three below MCS 7, and each next one a place below. With
+ * the next slower rates instead, which reach one stream, a client at -65 dBm
+ * got 95 % at MCS 5 of two streams and none at MCS 11 and 10 of one: MPDUs that
+ * were lost held its session's window, for 270 MBit/s in place of 400.
+ * Those that the user does not leave are left out. Where none is left comes the
+ * slowest first rate, or the one before again if that is a narrower one, and as
+ * the fourth the last rate, which is that at the start too, while neither the
+ * best nor a faster one has had an ack, and again after none of a record had
+ * one (10.3, 10.8 q18; what the stock driver goes by was not seen).
+ */
+static void b67_rc_chain(struct b67_rc *rc, int trial)
+{
+	const struct b67_rate *a = &rc->r[rc->best].rate;
 	unsigned int i = 0;
+	int at, n, j;
 
 	if (trial >= 0)
 		rc->chain[i++] = trial;
-	rc->chain[i++] = best;
-	for (; i < B67_STA_RATES - 1; i++)
-		rc->chain[i] = b67_rc_below(rc, rc->chain[i - 1]);
-	rc->chain[i] = rc->n - 1;
+	rc->chain[i++] = rc->best;
+	if (a->format < B67_FORMAT_HT) {
+		for (; i < B67_STA_RATES - 1; i++)
+			rc->chain[i] = b67_rc_below(rc, rc->chain[i - 1]);
+		rc->chain[i] = rc->n - 1;
+		return;
+	}
+	n = b67_rc_rungs[a->streams - 1][a->bw].n;
+	at = 1 - a->mcs;
+	/* To the last of them where there is only that one below the best */
+	at = min(at + (a->mcs == 7 ? 3 : 2), max(n - 1, at + 1));
+	for (; i < B67_STA_RATES; i++) {
+		for (j = -1; j < 0 && at < n; at++)
+			j = b67_rc_rung(rc, a, at);
+		if (j < 0)
+			j = i == B67_STA_RATES - 1 ? rc->n - 1 :
+			    max(rc->chain[i - 1], rc->n_first - 1);
+		rc->chain[i] = j;
+	}
+	if (b67_rc_start(rc) || rc->lost)
+		rc->chain[B67_STA_RATES - 1] = rc->n - 1;
+}
+
+/*
+ * A slow rate for the end of the list, if the station has it and the user
+ * leaves it: with the first of the GIs @order that it may have
+ */
+static void b67_rc_add_slow(struct b67_rc *rc, const struct b67_wl *wl,
+			    const struct ieee80211_sta *sta, u8 streams,
+			    u8 mcs, u8 bw, const u8 *order)
+{
+	const struct b67_rc_mask *mask = b67_sta_mask(wl, b67_sta_priv(sta));
+	u8 format = rc->r[0].rate.format;
+	u8 gis = b67_rc_gis(wl, sta, format, bw);
+	unsigned int i;
+
+	if (!(b67_rc_sta_mcs(sta, format, streams - 1) &
+	      b67_rc_mask_mcs(mask, format, streams - 1) & BIT(mcs)))
+		return;
+	for (i = 0; i < B67_RC_GIS; i++)
+		if (gis & BIT(order[i]) &&
+		    b67_rc_add_mcs(rc, wl, sta, format, streams, mcs, order[i],
+				   bw))
+			return;
+}
+
+/*
+ * The rates of b67_rc_rungs[] at a narrower bandwidth than the station's, for
+ * the records of its slow ones: they come before the last one, which is not
+ * added again, and are never a first one
+ */
+static void b67_rc_narrow(struct b67_rc *rc, const struct b67_wl *wl,
+			  const struct ieee80211_sta *sta)
+{
+	static const u8 order[B67_RC_GIS] = {
+		B67_RC_GI_LONG, B67_RC_GI_SHORT, B67_RC_GI_LONGEST,
+	};
+	struct b67_rate like = rc->r[0].rate;
+	u8 own = like.bw, streams = 0, rung;
+	unsigned int i;
+
+	for (i = 0; i < rc->n_first; i++)
+		streams = max(streams, rc->r[i].rate.streams);
+	for (like.streams = 1; like.streams <= streams; like.streams++)
+		for (i = 0; i < b67_rc_rungs[like.streams - 1][own].n; i++) {
+			rung = b67_rc_rungs[like.streams - 1][own].rung[i];
+			like.bw = FIELD_GET(B67_RC_RUNG_BW, rung);
+			like.mcs = FIELD_GET(B67_RC_RUNG_MCS, rung);
+			if (like.bw < own &&
+			    !b67_rc_same_but_gi(&like,
+						&rc->r[rc->n - 1].rate))
+				b67_rc_add_slow(rc, wl, sta, like.streams,
+						like.mcs, like.bw, order);
+		}
 }
 
 /*
@@ -701,11 +892,11 @@ static void b67_rc_chain_mcs(struct b67_rc *rc,
 			     const struct b67_wl *wl,
 			     const struct ieee80211_sta *sta)
 {
-	static const u8 last[] = { B67_RC_GI_LONGEST, B67_RC_GI_LONG,
-				   B67_RC_GI_SHORT };
-	int i, first = -1, near, best = INT_MAX;
+	static const u8 last[B67_RC_GIS] = {
+		B67_RC_GI_LONGEST, B67_RC_GI_LONG, B67_RC_GI_SHORT,
+	};
+	int i, first = -1, best = INT_MAX;
 	struct b67_rc_rate r;
-	u8 format, gis;
 
 	rc->n_first = rc->n;
 	/* A single rate is one to be tested */
@@ -713,27 +904,15 @@ static void b67_rc_chain_mcs(struct b67_rc *rc,
 	    b67_rc_supp(wl, sta) & BIT(0)) {
 		b67_rc_legacy(&r, wl, 0);
 		b67_rc_add(rc, &r);
-	} else if (rc->n > 1 && rc->r[rc->n - 1].rate.bw) {
-		format = rc->r[rc->n - 1].rate.format;
-		gis = b67_rc_gis(wl, sta, format, 0);
-		if (b67_rc_sta_mcs(sta, format, 0) &
-		    b67_rc_mask_mcs(&wl->ap.mask, format, 0) & BIT(0))
-			for (i = 0; i < ARRAY_SIZE(last); i++)
-				if (gis & BIT(last[i]) &&
-				    b67_rc_add_mcs(rc, wl, sta, format, 1, 0,
-						   last[i], 0))
-					break;
+	} else if (rc->n > 1 && rc->r[0].rate.bw) {
+		b67_rc_add_slow(rc, wl, sta, 1, 0, 0, last);
 	}
-	for (i = 0; i < rc->n_first; i++) {
-		near = b67_rc_near(B67_RC_GI_LONG, b67_rc_g(&rc->r[i].rate));
-		if (near >= 0 && near < best) {
-			first = i;
-			best = near;
-			if (!near)
-				break;
-		}
-	}
-	b67_rc_chain(rc, -1, first >= 0 ? first : 0);
+	if (rc->n_first > 1)
+		b67_rc_narrow(rc, wl, sta);
+	for (i = 0; i < rc->n_first; i++)
+		if (b67_rc_nearer(rc, B67_RC_GI_LONG, i, &first, &best))
+			break;
+	rc->best = first >= 0 ? first : 0;
 }
 
 /*
@@ -755,26 +934,26 @@ static void b67_rc_chain_legacy(struct b67_rc *rc,
 			b67_rc_add(rc, &r);
 		}
 	rc->n_first = rc->n;
-	b67_rc_chain(rc, -1, 0);
+	rc->best = 0;
 }
 
-/* A station's bandwidth: that of its records (b67_sta_bw()) */
+/* A station's bandwidth: of its records, or its OM Control's if less */
 static u8 b67_rc_bw(const struct b67_wl *wl, const struct ieee80211_sta *sta)
 {
-	return b67_sta_bw(wl, (const struct b67_sta *)sta->drv_priv);
+	const struct b67_sta *s = b67_sta_priv(sta);
+
+	return b67_sta_om_bw(s, b67_sta_bw(wl, s));
 }
 
 /*
- * What there is for a station; with the mutex held. Of 40 and 80 MHz fewer
- * rates are known: a format is taken there with the rates of a whole record
- * if one has them, or else with as many of them as there are.
+ * What there is for a station; with the mutex held: the rates of its best
+ * format that has any of those that the user leaves
  */
 void b67_rc_init(struct b67_rc *rc, const struct b67_wl *wl,
 		 const struct ieee80211_sta *sta)
 {
-	u8 format, least;
 	unsigned int i;
-	u8 bw;
+	u8 format, bw;
 
 	/*
 	 * Before its capabilities are read: test_and_clear_bit() is ordered
@@ -783,37 +962,44 @@ void b67_rc_init(struct b67_rc *rc, const struct b67_wl *wl,
 	test_and_clear_bit(B67_RC_STALE_RESET, &rc->stale);
 	test_and_clear_bit(B67_RC_STALE_CHECK, &rc->stale);
 	bw = b67_rc_bw(wl, sta);
-	rc->nss = sta->deflink.rx_nss;
+	rc->nss = b67_sta_rx_nss(b67_sta_priv(sta));
 	rc->smps = sta->deflink.smps_mode;
 	spin_lock_bh(&rc->lock);
 	/* With the rates, for b67_rc_settled() */
 	rc->bw = bw;
 	rc->n = 0;
+	rc->n_first = 0;
 	rc->images = 0;
 	rc->mpdus = 0;
 	rc->status = 0;
 	rc->next = jiffies + msecs_to_jiffies(B67_RC_MS);
+	rc->su_tries = 0;
+	rc->mu_tries = 0;
+	rc->mu_lost = 0;
+	rc->mu_part = 0;
 	rc->fall = false;
+	rc->lost = false;
+	rc->none = 0;
+	rc->back = -1;
+	rc->cut = false;
 	rc->down = -1;
 	/* Each set-up has a start of its own, as at the first ADDBA request */
 	rc->setups++;
 	rc->setup_falls = 0;
-	for (least = bw ? B67_STA_RATES : 1; least && !rc->n; least--)
-		for (format = b67_rc_format(sta);
-		     format >= B67_FORMAT_HT && !rc->n; format--) {
-			b67_rc_init_mcs(rc, wl, sta, format, bw);
-			if (rc->n < least)
-				rc->n = 0;
-		}
+	for (format = b67_rc_format(sta); format >= B67_FORMAT_HT && !rc->n;
+	     format--)
+		b67_rc_init_mcs(rc, wl, sta, format, bw);
 	if (rc->n)
 		b67_rc_chain_mcs(rc, wl, sta);
 	else
 		b67_rc_chain_legacy(rc, wl, sta);
-	rc->best = rc->chain[0];
+	b67_rc_chain(rc, -1);
 	rc->last = rc->chain[0];
 	rc->all_vht = true;
 	for (i = 0; i < rc->n; i++)
 		rc->all_vht &= rc->r[i].rate.format >= B67_FORMAT_VHT;
+	/* Also read without the mutex: b67_sta_ampdu_log() */
+	WRITE_ONCE(rc->format, rc->r[0].rate.format);
 	spin_unlock_bh(&rc->lock);
 }
 
@@ -829,7 +1015,7 @@ bool b67_rc_other(const struct b67_rc *rc, const struct b67_wl *wl,
 		  const struct ieee80211_sta *sta)
 {
 	return b67_rc_bw(wl, sta) != rc->bw ||
-	       sta->deflink.rx_nss != rc->nss ||
+	       b67_sta_rx_nss(b67_sta_priv(sta)) != rc->nss ||
 	       sta->deflink.smps_mode != rc->smps;
 }
 
@@ -869,8 +1055,6 @@ void b67_rc_image(struct b67_rc *rc, u8 count, struct b67_rate *rates)
 static void b67_rc_rate_info(const struct b67_rc_rate *r,
 			     struct rate_info *info)
 {
-	static const u8 bw[] = { RATE_INFO_BW_20, RATE_INFO_BW_40,
-				 RATE_INFO_BW_80 };
 	static const u8 he_gi[B67_RC_GIS] = {
 		NL80211_RATE_INFO_HE_GI_1_6, NL80211_RATE_INFO_HE_GI_0_8,
 		NL80211_RATE_INFO_HE_GI_3_2,
@@ -878,7 +1062,7 @@ static void b67_rc_rate_info(const struct b67_rc_rate *r,
 	const struct b67_rate *rate = &r->rate;
 	bool sgi = b67_rc_sgi(rate);
 
-	*info = (struct rate_info) { .bw = bw[rate->bw] };
+	*info = (struct rate_info) { .bw = b67_bws[rate->bw] };
 	switch (rate->format) {
 	case B67_FORMAT_HE:
 		info->flags = RATE_INFO_FLAGS_HE_MCS;
@@ -904,16 +1088,14 @@ static void b67_rc_rate_info(const struct b67_rc_rate *r,
 }
 
 /*
- * Of a status: whether it has an image that is known, and its rate @i, the
- * last one tried, in one look. BHs are off.
+ * Of a status: the rate @i of its image, the last one tried. @info stays as it
+ * is if the image is not known. BHs are off.
  */
-void b67_rc_report(struct b67_rc *rc, u8 count, u8 i,
-		   struct b67_rc_report *report)
+void b67_rc_report(struct b67_rc *rc, u8 count, u8 i, struct rate_info *info)
 {
 	spin_lock(&rc->lock);
-	report->known = rc->images & BIT(count);
-	if (report->known)
-		b67_rc_rate_info(&rc->r[rc->image[count][i]], &report->info);
+	if (rc->images & BIT(count))
+		b67_rc_rate_info(&rc->r[rc->image[count][i]], info);
 	spin_unlock(&rc->lock);
 }
 
@@ -925,26 +1107,27 @@ void b67_rc_last(struct b67_rc *rc, struct rate_info *info)
 	spin_unlock_bh(&rc->lock);
 }
 
-static bool b67_rc_due(const struct b67_rc *rc)
+/*
+ * The best that a loss (b67_rc_lost()) went down to works, half of its tries
+ * or more: the one from before is to be tried
+ */
+static bool b67_rc_back(const struct b67_rc *rc)
 {
-	return rc->n_first > 1 && time_after_eq(jiffies, rc->next) &&
-	       rc->r[rc->chain[0]].tries >= B67_RC_TRIES;
+	const struct b67_rc_rate *r = &rc->r[rc->best];
+
+	return rc->back >= 0 && r->acked && 2 * r->acked >= r->tries;
 }
 
-/*
- * The start: the record has no trial, and neither its first rate nor a faster
- * one has had an ack since the rates were set up
- */
-static bool b67_rc_start(const struct b67_rc *rc)
+static bool b67_rc_due(const struct b67_rc *rc)
 {
-	unsigned int i;
+	const struct b67_rc_rate *first = &rc->r[rc->chain[0]];
 
-	if (rc->n_first < 2 || rc->chain[0] != rc->best)
-		return false;
-	for (i = 0; i <= rc->best; i++)
-		if (rc->r[i].acked_all)
-			return false;
-	return true;
+	if (b67_rc_back(rc))
+		return true;
+	return rc->n_first > 1 &&
+	       (time_after_eq(jiffies, rc->next) ||
+		rc->mu_lost >= B67_RC_MU_LOST) &&
+	       first->tries + first->mu.tries >= B67_RC_TRIES;
 }
 
 /*
@@ -961,23 +1144,74 @@ bool b67_rc_settled(struct b67_rc *rc, u8 bw)
 	return settled;
 }
 
-/*
- * Of the status of a user of an HE MU PPDU: whether its tries are of entry 0 of
- * its record, by the GI of the PPDU, a code of records (B67_RATE_HE_GI_*).
- * The PPDU has the first user's GI (ofdma-dl.md 16.14 Q16), and the tries of
- * another one at another GI tell nothing of its entry 0. BHs are off.
- */
-bool b67_rc_mu_gi(struct b67_rc *rc, u8 count, u8 gi)
+/* Whether a status says anything of the rates of the image with its count */
+static bool b67_rc_tells(struct b67_rc *rc, u8 count, bool no_cts)
 {
-	bool same;
+	if (no_cts) {
+		rc->no_cts++;
+		return false;
+	}
+	if (!(rc->images & BIT(count))) {
+		rc->unknown++;
+		return false;
+	}
+	return true;
+}
 
-	spin_lock(&rc->lock);
-	same = !(rc->images & BIT(count)) ||
-	       rc->r[rc->image[count][0]].rate.gi == gi;
-	if (!same)
-		rc->other_gi++;
-	spin_unlock(&rc->lock);
-	return same;
+/*
+ * A loss: a status of the record as it is has tries at its slower rates too,
+ * and no ack at any. The link is far worse than it was, or the station is away
+ * for a while. By the shares it would take 8 tries of the first rate for each
+ * step, seconds for a station with few frames. So from then on, until the best
+ * rate or a faster one has an ack, it goes as at the start: a step at each
+ * status in which the first rate had none, and the slowest rate as the record's
+ * last. One that was away is soon back at the best from before (b67_rc_back()).
+ * After a trial's record that goes first again, without a step.
+ *
+ * One such status will do where the best rate had B67_RC_LOST or more of its
+ * tries acked. With less it takes two in a row, from 5/8 down three, at a half
+ * four, and more below: where every rate loses many, as beside a hidden
+ * station, they come by chance, and a step for each would end at the slowest
+ * rate. None will do before the best has a share, as at the start.
+ *
+ * Not of a user of DL OFDMA, whose tries alone are a part of its rates' shares,
+ * nor where a service period cut the tries short.
+ */
+static void b67_rc_lost(struct b67_rc *rc, const u8 *tries)
+{
+	const struct b67_rc_rate *best = &rc->r[rc->best];
+	unsigned int share = best->seen ? best->share : 0;
+
+	if (rc->mu_part || rc->cut || rc->n_first < 2 || rc->lost ||
+	    !(tries[1] | tries[2] | tries[3]))
+		return;
+	rc->none++;
+	if (rc->none * share * share < B67_RC_LOST * B67_RC_LOST)
+		return;
+	rc->lost = true;
+	rc->losses++;
+	if (rc->back < 0)
+		rc->back = rc->best;
+	/* A step, or a trial's end: b67_rc_update() */
+	rc->fall = true;
+}
+
+/*
+ * The end of a status, with its MPDUs and whether the first rate of its image
+ * had none acked; returns whether an update is due. At the start, or after a
+ * loss, a first rate that had no ack is left at once: the stock driver's
+ * records go down an MCS a record, a few ms apart (rates-vht-he.md 10.2, 10.3).
+ * Not for a status of an older record, whose first rate was left already.
+ */
+static bool b67_rc_counted(struct b67_rc *rc, u8 count, unsigned int mpdus,
+			   bool failed)
+{
+	if (failed && rc->image[count][0] == rc->chain[0] &&
+	    (rc->lost || b67_rc_start(rc)))
+		rc->fall = true;
+	rc->mpdus += mpdus;
+	rc->status++;
+	return rc->fall || b67_rc_due(rc);
 }
 
 /*
@@ -990,58 +1224,235 @@ bool b67_rc_status(struct b67_rc *rc, u8 count, const u8 *tries,
 {
 	struct b67_rc_rate *r;
 	unsigned int i, n, acked;
-	bool due = false, failed;
+	bool due = false, any = false;
 
 	spin_lock(&rc->lock);
-	if (no_cts) {
-		rc->no_cts++;
+	if (!b67_rc_tells(rc, count, no_cts))
 		goto out;
-	}
-	if (!(rc->images & BIT(count))) {
-		rc->unknown++;
-		goto out;
-	}
 	for (i = 0; i < B67_STA_RATES; i++) {
 		n = tries[i];
 		acked = min_t(unsigned int, acks[i], n);
 		r = &rc->r[rc->image[count][i]];
-		if (acked)
+		if (acked) {
 			rc->last = rc->image[count][i];
+			any = true;
+			rc->none = 0;
+			if (rc->last <= rc->best)
+				rc->lost = false;
+		}
 		r->tries += n;
 		r->acked += acked;
 		r->tries_all += n;
 		r->acked_all += acked;
 	}
-	/*
-	 * At the start a first rate that had no ack is left at once: the stock
-	 * driver's records go down an MCS a record, a few ms apart
-	 * (rates-vht-he.md 10.2, 10.3). Not for a status of an older record,
-	 * whose first rate was left already.
-	 */
-	failed = tries[0] && !acks[0];
-	if (failed && rc->image[count][0] == rc->chain[0] &&
-	    b67_rc_start(rc))
-		rc->fall = true;
-	rc->mpdus += mpdus;
-	rc->status++;
-	due = rc->fall || b67_rc_due(rc);
+	rc->su_tries += tries[0];
+	if (!any && rc->image[count][0] == rc->chain[0])
+		b67_rc_lost(rc, tries);
+	due = b67_rc_counted(rc, count, mpdus, tries[0] && !acks[0]);
 out:
 	spin_unlock(&rc->lock);
 	return due;
 }
 
 /*
- * What a rate is worth: MPDUs for a time, that of one in ns. In us the fastest
- * rates are not told apart: an MPDU takes 11 us at 1081 MBit/s and at 1021.
+ * The MPDUs sent and acked of a status of an HE MU PPDU to the station: at the
+ * MCS and the streams of the first rate of the image (ofdma-dl.md 16.6), and at
+ * the GI of the first user's (16.14 Q16), another user's choice on the upper
+ * RU. They count for that first rate at any GI, as it is all that the station's
+ * record has to say in an HE MU PPDU. Returns whether an update is due. BHs are
+ * off.
  */
-static u32 b67_rc_worth(const struct b67_rc *rc, unsigned int i)
+bool b67_rc_mu_status(struct b67_rc *rc, u8 count, u8 sent, u8 acked,
+		      bool no_cts)
+{
+	struct b67_rc_mu *mu;
+	bool due = false;
+	u8 first;
+
+	spin_lock(&rc->lock);
+	if (!b67_rc_tells(rc, count, no_cts))
+		goto out;
+	/* It is a user of DL OFDMA, with rules of its own */
+	rc->lost = false;
+	rc->none = 0;
+	rc->back = -1;
+	first = rc->image[count][0];
+	mu = &rc->r[first].mu;
+	acked = min(acked, sent);
+	if (acked)
+		rc->last = first;
+	mu->tries += sent;
+	mu->acked += acked;
+	mu->tries_all += sent;
+	mu->acked_all += acked;
+	rc->mu_tries += sent;
+	if (first == rc->chain[0])
+		rc->mu_lost = acked ? 0 : rc->mu_lost + 1;
+	due = b67_rc_counted(rc, count, sent, sent && !acked);
+out:
+	spin_unlock(&rc->lock);
+	return due;
+}
+
+/*
+ * The tries of the next status were cut short by the end of a TWT service
+ * period: the rates after the first may have had no time (b67_rc_update()).
+ * BHs are off.
+ */
+void b67_rc_cut(struct b67_rc *rc)
+{
+	spin_lock(&rc->lock);
+	rc->cut = true;
+	spin_unlock(&rc->lock);
+}
+
+/*
+ * A rate's share of one kind of PPDU, HE MU ones or those to the station alone:
+ * its own if it was tried in them, or else a guess by the nearest faster and
+ * slower rates of as many streams that were: between those of both, as good as
+ * the slower one, or with a faster one alone in full, that the next one below a
+ * rate that fails is tried. -1 without any.
+ */
+static int b67_rc_share(const struct b67_rc *rc, unsigned int i, bool mu)
+{
+	int j, step, share[2] = { -1, -1 };
+	const struct b67_rc_rate *r;
+	unsigned int slower;
+
+	for (slower = 0; slower < 2; slower++) {
+		step = slower ? 1 : -1;
+		for (j = i; j >= 0 && j < rc->n_first; j += step) {
+			r = &rc->r[j];
+			if (r->rate.streams != rc->r[i].rate.streams ||
+			    !(mu ? r->mu.seen : r->seen))
+				continue;
+			share[slower] = mu ? r->mu.share : r->share;
+			if (j == i)
+				return share[slower];
+			break;
+		}
+	}
+	if (share[0] < 0)
+		return share[1];
+	return share[1] < 0 ? B67_RC_SHARE : (share[0] + share[1]) / 2;
+}
+
+/*
+ * A rate's share of what the station gets lately: of a user of DL OFDMA the
+ * mean of its two, by the part that each kind of PPDU has of the first rate's
+ * tries. MPDUs of one rate take the same time in both, as a user of half the
+ * channel has half of the time too: so this is what is delivered in a time.
+ */
+static unsigned int b67_rc_mixed(const struct b67_rc *rc, unsigned int i)
+{
+	int alone, mu;
+
+	if (!rc->mu_part)
+		return rc->r[i].share;
+	alone = b67_rc_share(rc, i, false);
+	mu = b67_rc_share(rc, i, true);
+	if (alone < 0)
+		alone = max(mu, 0);
+	if (mu < 0)
+		mu = alone;
+	return (rc->mu_part * mu + (B67_RC_SHARE - rc->mu_part) * alone) /
+	       B67_RC_SHARE;
+}
+
+/*
+ * What a rate is worth with a share: MPDUs for a time, that of one in ns. In us
+ * the fastest rates are not told apart: an MPDU takes 11 us at 1081 MBit/s and
+ * at 1021.
+ */
+static u32 b67_rc_worth_at(const struct b67_rc *rc, unsigned int i,
+			   unsigned int share)
 {
 	const struct b67_rc_rate *r = &rc->r[i];
 	unsigned int mpdus = rc->status ? max(rc->mpdus / rc->status, 1) : 1;
 
-	return div_u64((u64)r->share << 28,
+	return div_u64((u64)share << 28,
 		       b67_rc_ns(B67_RC_BITS, r->bitrate) +
 		       B67_RC_US * 1000 / mpdus);
+}
+
+static u32 b67_rc_worth(const struct b67_rc *rc, unsigned int i)
+{
+	return b67_rc_worth_at(rc, i, b67_rc_mixed(rc, i));
+}
+
+/*
+ * The station is no user of DL OFDMA, or has had no HE MU PPDU for a while: its
+ * rates are by what they do alone again. The waits were for the sake of such
+ * PPDUs, so each rate may be tried at once: also one that has a share of its
+ * own, which may be of few MPDUs, left by a faster one of the same record. The
+ * shares of those PPDUs stay until they are too old, for a user that is one
+ * again soon.
+ */
+static void b67_rc_alone(struct b67_rc *rc)
+{
+	unsigned int i;
+
+	rc->mu_part = 0;
+	rc->mu_tries = 0;
+	rc->mu_lost = 0;
+	for (i = 0; i < rc->n; i++)
+		rc->r[i].wait = 0;
+}
+
+/* The same, of a user that is to be none. BHs are off. */
+void b67_rc_mu_end(struct b67_rc *rc)
+{
+	spin_lock(&rc->lock);
+	b67_rc_alone(rc);
+	spin_unlock(&rc->lock);
+}
+
+/*
+ * The part of HE MU PPDUs in the first rate's tries, averaged as the shares; of
+ * those that are over it ends at a small one
+ */
+static void b67_rc_part(struct b67_rc *rc)
+{
+	unsigned int tries = rc->su_tries + rc->mu_tries;
+
+	if (!tries)
+		return;
+	rc->mu_part = (3 * rc->mu_part +
+		       rc->mu_tries * B67_RC_SHARE / tries) / 4;
+	if (rc->mu_part && rc->mu_part < B67_RC_MU_LEAST && !rc->mu_tries)
+		b67_rc_alone(rc);
+	rc->su_tries = 0;
+	rc->mu_tries = 0;
+}
+
+/*
+ * As b67_rc_shares() of a rate's share of HE MU PPDUs. The RU of a user changes
+ * within seconds, and a trial has but one of them: so the share of before is
+ * kept at a trial, and counts the less the older it is, as nothing after
+ * B67_RC_MU_S s. None acked of a few tries is no more than chance, as on the
+ * upper RU whole PPDUs are lost at a rate that delivers: it is worth nothing at
+ * once only if @lost, after B67_RC_MU_LOST of them in a row.
+ */
+static void b67_rc_mu_share(struct b67_rc_mu *mu, bool lost)
+{
+	unsigned long age = (jiffies - mu->at) / HZ;
+	unsigned int share;
+
+	if (!mu->seen && !mu->tries)
+		return;
+	if (age >= B67_RC_MU_S)
+		mu->seen = false;
+	if (!mu->tries)
+		return;
+	share = mu->acked * B67_RC_SHARE / mu->tries;
+	if (mu->seen && (mu->acked || !lost))
+		share = ((B67_RC_MU_S - age) * mu->share + (age + 1) * share) /
+			(B67_RC_MU_S + 1);
+	mu->share = share;
+	mu->seen = true;
+	mu->at = jiffies;
+	mu->tries = 0;
+	mu->acked = 0;
 }
 
 /*
@@ -1052,11 +1463,13 @@ static u32 b67_rc_worth(const struct b67_rc *rc, unsigned int i)
  */
 static void b67_rc_shares(struct b67_rc *rc)
 {
+	bool lost = rc->mu_lost >= B67_RC_MU_LOST;
 	struct b67_rc_rate *r;
 	unsigned int i, share;
 
 	for (i = 0; i < rc->n; i++) {
 		r = &rc->r[i];
+		b67_rc_mu_share(&r->mu, lost && i == rc->chain[0]);
 		if (!r->tries)
 			continue;
 		share = r->acked * B67_RC_SHARE / r->tries;
@@ -1066,15 +1479,31 @@ static void b67_rc_shares(struct b67_rc *rc)
 		r->tries = 0;
 		r->acked = 0;
 	}
+	b67_rc_part(rc);
 }
 
-/* The first rate has been tried since the last update: it is seen */
-static unsigned int b67_rc_best(const struct b67_rc *rc)
+/*
+ * Whether a rate may be the best: one that was tried, of a user of DL OFDMA in
+ * HE MU PPDUs, or there the first of the record, the last best, or @next
+ */
+static bool b67_rc_may(const struct b67_rc *rc, int i, int next)
+{
+	if (!rc->mu_part)
+		return rc->r[i].seen;
+	return rc->r[i].mu.seen || i == rc->chain[0] || i == rc->best ||
+	       i == next;
+}
+
+/*
+ * The first rate has been tried since the last update: it is seen. @next: of a
+ * user of DL OFDMA, the rate to go down to untried, or -1 (b67_rc_untried())
+ */
+static unsigned int b67_rc_best(const struct b67_rc *rc, int next)
 {
 	unsigned int i, best = rc->chain[0];
 
 	for (i = 0; i < rc->n_first; i++)
-		if (rc->r[i].seen &&
+		if (b67_rc_may(rc, i, next) &&
 		    (b67_rc_worth(rc, i) > b67_rc_worth(rc, best) ||
 		     /* The slower one */
 		     (i > best && b67_rc_worth(rc, i) ==
@@ -1089,7 +1518,8 @@ static bool b67_rc_streams_acked(const struct b67_rc *rc, u8 streams)
 	unsigned int i;
 
 	for (i = 0; i < rc->n_first; i++)
-		if (rc->r[i].rate.streams == streams && rc->r[i].acked_all)
+		if (rc->r[i].rate.streams == streams &&
+		    b67_rc_acked(&rc->r[i]))
 			return true;
 	return false;
 }
@@ -1120,14 +1550,6 @@ static bool b67_rc_waits(const struct b67_rc_rate *r)
 	return r->wait && time_before(jiffies, r->trial);
 }
 
-/* Whether @a and @b are the same rate but for the GI */
-static bool b67_rc_same_but_gi(const struct b67_rate *a,
-			       const struct b67_rate *b)
-{
-	return a->format == b->format && a->streams == b->streams &&
-	       a->mcs == b->mcs && a->bw == b->bw;
-}
-
 /*
  * Whether a rate is the one of its MCS at the GI @want: of that GI, or of the
  * nearest one that the list has the same but for it (b67_rc_near())
@@ -1153,11 +1575,12 @@ static bool b67_rc_at_gi(const struct b67_rc *rc,
  * streams, the format from HT on and the MCS, or -1 where it was not seen
  * (rates-vht-he.md 10.5, 10.8, 10.9 Q1). It has none from two streams at HE
  * MCS 7 to 11 and VHT 6 to 8. Of HT only MCS 7 and 12 were seen, each probing
- * the other (rates-ax-qa.md); from MCS 7 the rule of b67_rc_probe() gives 12.
+ * the other (rates-ax-qa.md), as VHT does; from one stream at MCS 4 to 6 it is
+ * inferred to be as VHT too, whose rates these are.
  */
 static const s8 b67_rc_probes[B67_RC_STREAMS][3][B67_RC_MCSES] = {
 	{
-		{ -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 },
+		{ -1, -1, -1, -1, 2, 3, 4, 4, -1, -1, -1, -1 },
 		{ -1, -1, -1, -1, 2, 3, 4, 4, 5, 5, -1, -1 },
 		{ -1, -1, -1, 1, 2, 3, 4, 4, 5, 5, 5, 6 },
 	}, {
@@ -1168,30 +1591,23 @@ static const s8 b67_rc_probes[B67_RC_STREAMS][3][B67_RC_MCSES] = {
 };
 
 /*
- * The rate of the list like another but of so many streams and that MCS, with
- * the GI @want, or with the nearest one if the list has not that one
- * (b67_rc_near()); -1 none
+ * The next lower MCS than the best's that has no share of HE MU PPDUs, at as
+ * many streams and the GI that a step keeps; -1 none, or no user of DL OFDMA
  */
-static int b67_rc_find(const struct b67_rc *rc, const struct b67_rate *like,
-		       u8 streams, u8 mcs, unsigned int want)
+static int b67_rc_untried(const struct b67_rc *rc)
 {
-	int i, found = -1, near, best = INT_MAX;
-	const struct b67_rate *b;
+	const struct b67_rate *a = &rc->r[rc->best].rate;
+	unsigned int held = b67_rc_held(a);
+	int i, mcs;
 
-	for (i = 0; i < rc->n_first; i++) {
-		b = &rc->r[i].rate;
-		if (b->format != like->format || b->streams != streams ||
-		    b->mcs != mcs || b->bw != like->bw)
-			continue;
-		near = b67_rc_near(want, b67_rc_g(b));
-		if (near >= 0 && near < best) {
-			found = i;
-			best = near;
-			if (!near)
-				break;
-		}
+	if (!rc->mu_part || a->format < B67_FORMAT_HT)
+		return -1;
+	for (mcs = a->mcs - 1; mcs >= 0; mcs--) {
+		i = b67_rc_find(rc, a, a->streams, mcs, held);
+		if (i >= 0 && !rc->r[i].mu.seen)
+			return i;
 	}
-	return found;
+	return -1;
 }
 
 /*
@@ -1199,11 +1615,11 @@ static int b67_rc_find(const struct b67_rc *rc, const struct b67_rate *like,
  * The stock driver's records change the stream count only by taking over a
  * probed rate, or at a new start (rates-vht-he.md 10.3, 10.5, 10.7). This is
  * the rate that it probes, with the long GI (10.5, 10.9 Q1), or with the
- * longest from a best of it (b67_rc_held()): from one stream at
- * MCS 3 of HE and 4 of VHT to 5 one as fast but for the GI, from 6 on a faster
- * one; from two a slower one or one as fast. Of one stream, where none was seen
- * (HE MCS 0 to 2, VHT 0 to 3, HT) or the list has not that MCS, the slowest of
- * two streams that is faster, at that GI if the list has its MCS with it
+ * longest from a best of it (b67_rc_held()): from one stream at MCS 3 of HE and
+ * 4 of the others to 5 one as fast but for the GI, from 6 on a faster one; from
+ * two a slower one or one as fast. Of one stream, where none was seen (HE MCS 0
+ * to 2, the others 0 to 3) or the list has not that MCS, the slowest of two
+ * streams that is faster, at that GI if the list has its MCS with it
  * (b67_rc_at_gi()): or a station whose start ended at one stream on a weak link
  * would not try two again. Of two none else: there is no faster rate of more
  * streams.
@@ -1246,10 +1662,8 @@ static bool b67_rc_probed(const struct b67_rc *rc)
  * two: it leaves two streams only through a probe, at once or at the next step
  * down after one that was all acked (rates-vht-he.md 10.5, 10.9 Q2, Q3).
  * Elsewhere the next slower rate: there its records keep two streams below (HE
- * MCS 7 to 11, VHT 6 to 8, 10.8), or that is not known. The rates of a record
- * below its first stay those of b67_rc_below(), which reach one stream: the
- * stock driver's stay at the stream count (10.4), and where two streams fail
- * its MPDUs go at the last, slowest rate.
+ * MCS 7 to 11, VHT 6 to 8, 10.8), or that is not known. It is not one of the
+ * record's slower rates, which are further below (b67_rc_chain()).
  */
 static u8 b67_rc_step(const struct b67_rc *rc)
 {
@@ -1271,6 +1685,24 @@ static u8 b67_rc_step(const struct b67_rc *rc)
 }
 
 /*
+ * The next step down from the best, for a trial, if it does not wait and would
+ * deliver more than the best does, were all of its tries acked; or -1. Nothing
+ * else tells of it: the record's slower rates are further below, and are not
+ * tried for an A-MPDU of which the first rate got one MPDU through. Without it
+ * a best that loses most of its MPDUs may stay.
+ */
+static int b67_rc_trial_down(const struct b67_rc *rc)
+{
+	unsigned int step = b67_rc_step(rc);
+
+	if (step == rc->best || b67_rc_waits(&rc->r[step]) ||
+	    b67_rc_worth_at(rc, step, B67_RC_SHARE) <=
+	    b67_rc_worth(rc, rc->best))
+		return -1;
+	return step;
+}
+
+/*
  * The next faster rate that does not wait, or -1: of more streams than the best
  * only its probe, and that first if it is no faster, as no faster rate leads to
  * them. The probe of fewer streams first if down (the best was just stepped
@@ -1280,6 +1712,8 @@ static u8 b67_rc_step(const struct b67_rc *rc)
  * of as many streams, which only a longer GI of the best's makes slower. One of
  * the longest GI only from a best of it. One with the short GI waits while one
  * of its MCS with a longer GI does: it is no better where that one fails.
+ * Before a faster one comes the next step down if the best, which has just been
+ * tried, loses so many that it may do better; not of a user of DL OFDMA.
  */
 static int b67_rc_trial(const struct b67_rc *rc, unsigned int best,
 			bool down)
@@ -1293,6 +1727,9 @@ static int b67_rc_trial(const struct b67_rc *rc, unsigned int best,
 	if (probe >= 0 && !b67_rc_waits(&rc->r[probe]) &&
 	    (more ? rc->r[probe].bitrate <= rc->r[best].bitrate : down))
 		return probe;
+	i = best == rc->best && !rc->mu_part ? b67_rc_trial_down(rc) : -1;
+	if (i >= 0)
+		return i;
 	for (i = best - 1; i >= 0; i--) {
 		if (b67_rc_waits(&rc->r[i]) ||
 		    rc->r[i].bitrate <= rc->r[best].bitrate)
@@ -1321,6 +1758,13 @@ static int b67_rc_trial(const struct b67_rc *rc, unsigned int best,
 	return i;
 }
 
+/* Whether all tries of the record's first rate were acked */
+static bool b67_rc_first_full(const struct b67_rc *rc)
+{
+	return (rc->mu_part || rc->r[rc->chain[0]].seen) &&
+	       b67_rc_mixed(rc, rc->chain[0]) == B67_RC_SHARE;
+}
+
 /*
  * Whether the record's first rate is the probe of more streams from the best,
  * no slower than it but for the GI, and all of its tries were acked: it is
@@ -1336,8 +1780,7 @@ static bool b67_rc_take(const struct b67_rc *rc)
 	struct b67_rate lgi = rc->r[rc->best].rate;
 
 	if (rc->chain[0] != b67_rc_probe(rc, rc->best) ||
-	    p->rate.streams <= lgi.streams ||
-	    !p->seen || p->share != B67_RC_SHARE)
+	    p->rate.streams <= lgi.streams || !b67_rc_first_full(rc))
 		return false;
 	lgi.gi = b67_rc_gi(lgi.format, b67_rc_held(&lgi));
 	return p->bitrate >= b67_rc_bitrate(&lgi);
@@ -1368,6 +1811,9 @@ void b67_rc_power_up(struct b67_rc *rc)
 		r->seen = false;
 		r->tries = 0;
 		r->acked = 0;
+		r->mu.seen = false;
+		r->mu.tries = 0;
+		r->mu.acked = 0;
 	}
 	spin_unlock_bh(&rc->lock);
 }
@@ -1375,34 +1821,56 @@ void b67_rc_power_up(struct b67_rc *rc)
 /* Returns whether there is a new record to load */
 bool b67_rc_update(struct b67_rc *rc)
 {
-	struct b67_rc_rate *first;
+	struct b67_rc_rate *first, *r;
 	u8 chain[B67_STA_RATES];
-	bool new = false, fall, weak;
-	unsigned int best, step, g;
-	int trial, via = -1;
+	bool new = false, fall, weak, down, cut, no_trial;
+	unsigned int best, step, g, i;
+	int trial, via = -1, back = -1;
 
 	spin_lock_bh(&rc->lock);
 	/* Not if a status since has had an ack */
-	fall = rc->fall && b67_rc_start(rc);
+	fall = rc->fall && (rc->lost || b67_rc_start(rc));
 	rc->fall = false;
 	if (!fall && !b67_rc_due(rc))
 		goto out;
-	weak = rc->r[rc->best].acked < rc->r[rc->best].tries;
-	b67_rc_shares(rc);
+	if (!fall) {
+		back = b67_rc_back(rc) ? rc->back : -1;
+		rc->back = -1;
+	}
+	r = &rc->r[rc->best];
+	weak = r->acked < r->tries || r->mu.acked < r->mu.tries;
 	first = &rc->r[rc->chain[0]];
+	/*
+	 * Where a service period has no time for more than the first rate, a
+	 * trial that fails says nothing of the best: that goes first again
+	 * before the next trial
+	 */
+	cut = rc->cut && !rc->mu_part;
+	rc->cut = false;
+	no_trial = cut && rc->chain[0] != rc->best && !first->acked &&
+		   !r->tries;
+	b67_rc_shares(rc);
 	/* A probe of fewer streams: all acked, it is the next step down */
 	if (!fall && rc->chain[0] != rc->best &&
 	    first->rate.streams < rc->r[rc->best].rate.streams &&
 	    rc->chain[0] == b67_rc_probe(rc, rc->best))
-		rc->down = first->seen && first->share == B67_RC_SHARE ?
-			   rc->chain[0] : -1;
+		rc->down = b67_rc_first_full(rc) ? rc->chain[0] : -1;
 	/*
 	 * Down by one step from the best at most, as the stock driver's
-	 * records go; up by a trial or a take, with the GI of the best
+	 * records go, but of a user of DL OFDMA, whose rates have no share of
+	 * HE MU PPDUs below the first until they are it: past those that were
+	 * and failed. Up by a trial or a take, with the GI of the best.
 	 */
 	g = b67_rc_g(&rc->r[rc->best].rate);
-	if (fall) {
+	if (fall && rc->lost) {
+		/* The shares are of the link as it was */
+		for (i = 0; i < rc->n; i++)
+			rc->r[i].seen = false;
+		best = rc->chain[0] == rc->best ? b67_rc_step(rc) : rc->best;
+	} else if (fall) {
 		best = b67_rc_fall(rc);
+	} else if (no_trial) {
+		best = rc->best;
 	} else if (b67_rc_take(rc)) {
 		best = b67_rc_find(rc, &first->rate, first->rate.streams,
 				   first->rate.mcs, g);
@@ -1414,12 +1882,23 @@ bool b67_rc_update(struct b67_rc *rc)
 		 * stream (rates-vht-he.md 10.9 Q2); up to a faster one by its
 		 * share, which the stock driver's records do not try (10.4)
 		 */
-		best = b67_rc_best(rc);
+		best = b67_rc_best(rc, b67_rc_untried(rc));
+		/*
+		 * A best that fails goes a step down though no slower one has
+		 * a share: those of its record may be none that can be first,
+		 * or had no time (@cut), then without a trial of a slower one
+		 */
+		if (!rc->mu_part && best == rc->best &&
+		    best < rc->n_first - 1 && !rc->r[best].share) {
+			best = rc->n_first - 1;
+			no_trial = cut;
+		}
 		if (best > rc->best) {
 			step = b67_rc_step(rc);
-			if (best > step || (b67_rc_probed(rc) &&
-					    rc->r[best].rate.streams <
-					    rc->r[rc->best].rate.streams))
+			if ((best > step && !rc->mu_part) ||
+			    (b67_rc_probed(rc) &&
+			     rc->r[best].rate.streams <
+			     rc->r[rc->best].rate.streams))
 				best = step;
 			if (best == step && b67_rc_probed(rc) && rc->down >= 0)
 				via = rc->down;
@@ -1430,32 +1909,45 @@ bool b67_rc_update(struct b67_rc *rc)
 	 * its share is the probe's, as its own is from before
 	 */
 	if (via >= 0 && via != best) {
-		rc->r[best].share = rc->r[via].share;
-		rc->r[best].seen = true;
+		r = &rc->r[best];
+		r->share = rc->r[via].share;
+		r->seen = true;
+		r->mu.share = rc->r[via].mu.share;
+		r->mu.seen = rc->r[via].mu.seen;
+		r->mu.at = rc->r[via].mu.at;
 	}
-	/* Taken, with its own GI or that of the best that it replaces */
-	if (best == rc->chain[0] ||
-	    (best != rc->best &&
-	     rc->r[best].rate.streams == first->rate.streams &&
-	     rc->r[best].rate.mcs == first->rate.mcs)) {
+	if (fall && rc->lost) {
+		/* The station may have been away: no longer than before */
+		first->wait = max(first->wait, 1);
+		first->trial = jiffies + first->wait * HZ;
+	} else if (best == rc->chain[0] ||
+		   (best != rc->best &&
+		    rc->r[best].rate.streams == first->rate.streams &&
+		    rc->r[best].rate.mcs == first->rate.mcs)) {
+		/* Taken, with its own GI or that of the best it replaces */
 		first->wait = 0;
 	} else {
-		first->wait = clamp(2 * first->wait, 1, B67_RC_WAIT_MAX);
+		first->wait = clamp(2 * first->wait, 1,
+				    rc->mu_part ? B67_RC_MU_WAIT_MAX :
+						  B67_RC_WAIT_MAX);
 		first->trial = jiffies + first->wait * HZ;
 	}
 	/*
 	 * Each new first rate of the stock driver has the long GI before the
 	 * short one is tried (rates-vht-he.md 10.6); at the start nothing
-	 * faster has worked
+	 * faster has worked. A user of DL OFDMA tries one in HE MU PPDUs first
+	 * that was hoped to do well.
 	 */
-	trial = fall ? -1 : b67_rc_trial(rc, best,
-					   (best > rc->best && via < 0) ||
-					   (weak && rc->down < 0));
+	down = (best > rc->best && via < 0) || (weak && rc->down < 0);
+	trial = no_trial || fall || (rc->mu_part && !rc->r[best].mu.seen) ? -1 :
+		b67_rc_trial(rc, best, down);
+	if (back >= 0 && back < best)
+		trial = back;
 	if (trial >= 0)
 		rc->r[trial].seen = false;
 
 	memcpy(chain, rc->chain, sizeof(chain));
-	if (fall && best != rc->best) {
+	if (fall && !rc->lost && best != rc->best) {
 		rc->falls++;
 		rc->setup_falls++;
 	}
@@ -1463,12 +1955,13 @@ bool b67_rc_update(struct b67_rc *rc)
 	    rc->r[best].rate.mcs != rc->r[rc->best].rate.mcs)
 		rc->down = -1;
 	rc->best = best;
-	b67_rc_chain(rc, trial, best);
+	b67_rc_chain(rc, trial);
 	new = memcmp(chain, rc->chain, sizeof(chain));
 	rc->next = jiffies + msecs_to_jiffies(trial >= 0 ? B67_RC_TRIAL_MS :
 							   B67_RC_MS);
 	rc->mpdus = 0;
 	rc->status = 0;
+	rc->mu_lost = 0;
 	rc->updates++;
 out:
 	spin_unlock_bh(&rc->lock);
@@ -1505,12 +1998,12 @@ void b67_rc_dump(struct b67_rc *rc, struct seq_file *s)
 	unsigned int i, j;
 
 	spin_lock_bh(&rc->lock);
-	seq_printf(s, "rates: %u updates, %u of them steps at the start, %u since the last of %u set-ups; status: %u of unknown records, %u without a CTS\n",
+	seq_printf(s, "rates: %u updates, %u of them steps at the start, %u since the last of %u set-ups; status: %u of unknown records, %u without a CTS, %u with no ack at any rate\n",
 		   rc->updates, rc->falls, rc->setup_falls, rc->setups,
-		   rc->unknown, rc->no_cts);
-	if (rc->other_gi)
-		seq_printf(s, "status of HE MU PPDUs at another GI than entry 0's: %u\n",
-			   rc->other_gi);
+		   rc->unknown, rc->no_cts, rc->losses);
+	if (rc->mu_part)
+		seq_printf(s, "in HE MU PPDUs: %u/%u of the first rate's tries of late\n",
+			   rc->mu_part, B67_RC_SHARE);
 	/* As its records have it (b67_rc_color()) */
 	for (i = 0; i < rc->n; i++)
 		if (rc->r[i].rate.format == B67_FORMAT_HE) {
@@ -1546,6 +2039,12 @@ void b67_rc_dump(struct b67_rc *rc, struct seq_file *s)
 			   r->acked_all);
 		if (r->seen)
 			seq_printf(s, ", share %u/%u", r->share,
+				   B67_RC_SHARE);
+		if (r->mu.tries_all || r->mu.seen)
+			seq_printf(s, ", in HE MU PPDUs %u tries, %u acked",
+				   r->mu.tries_all, r->mu.acked_all);
+		if (r->mu.seen)
+			seq_printf(s, ", share %u/%u", r->mu.share,
 				   B67_RC_SHARE);
 		if (r->wait)
 			seq_printf(s, ", waited %u s for a trial", r->wait);

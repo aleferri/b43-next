@@ -65,9 +65,16 @@ joins received A-MSDUs. On hardware, as AP and station, both bands, up to
 MCS 15 at 40 MHz (21f17db). Open:
 
 - A-MSDUs over 3839 bytes: wl announces 7935 and writes `MAXRXFRMLEN`
-  0x0800; b43 leaves it to the microcode.
-- wl sends MCS 23 with the short GI and LDPC, MCS 20 with LDPC; b43 sends
-  BCC.
+  0x0800. b43 now advertises `IEEE80211_HT_CAP_MAX_AMSDU` and sets
+  `MAXRXFRMLEN` to `B43_DMA_RX_MAX_FRAME_LEN` (0x1f3d) for the HT-PHY as
+  for the other HT-capable PHYs in `b43_wireless_core_init()`; the units
+  of wl's 0x0800 value are not established, and the DMA maximum covers a
+  7935-byte A-MSDU.
+- wl sends MCS 23 with the short GI and LDPC, MCS 20 with LDPC. b43 now
+  sets bit 0x40 of PHY register 0x217 in `b43_phy_ht_op_init()` (RX LDPC,
+  as wl's `wlc_phy_init_htphy()` -> `wlc_phy_update_rxldpc_htphy()`) and
+  carries LDPC in HT-SIG byte 3 for the HT-PHY (`b43_tx_rate_get()`), with
+  `test/txhdr` MCS 8/15/16/20/23 LDPC cases.
 - The mixed-mode length of the first header of an A-MPDU (Erik's
   `txh-ch11` capture, 2026-11-16, not in the traces repository yet): wl
   computes it without the short GI and with a long training field per

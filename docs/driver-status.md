@@ -125,7 +125,10 @@ end of each core reset and its release before the disable
   The files were unavailable for that test. Firmware loading and interface
   bring-up remain unverified. On rev 18, `op_init()` returns `-EOPNOTSUPP`
   and the PHY and radio write paths in `switch_analog` and `software_rfkill`
-  are gated off. See [the sources and test limits](../PROVENANCE.md#bcm43602-core-rev-49).
+  are gated off. `b43-next/phy_ac_rev18.c` has the operations of rev 18, for
+  2.4 GHz at 20 MHz, in `b43_phyops_ac_rev18`; `b43_phy_allocate()` does not
+  select them yet. See [the open items](retrace-todo.md#bcm43602-phy-rev-18)
+  and [the sources and test limits](../PROVENANCE.md#bcm43602-core-rev-49).
 - `op_switch_channel()` returns `-ESRCH` when the radio is not 2069 rev 4 or
   the channel table has no row for the frequency.
 - The 2069 channel table has 64 rows, 2412–2484 MHz and 5170–5825 MHz, keyed

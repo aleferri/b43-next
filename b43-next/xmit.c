@@ -357,7 +357,15 @@ static bool b43_tx_rate_get(struct b43_wldev *dev,
 	r->stbc = fh && fh->tx_stbc && r->enc == B43_TX_HT && r->nss == 1 &&
 		  hweight8(dev->txchain) > 1 &&
 		  (info->flags & IEEE80211_TX_CTL_STBC);
-	r->ldpc = fh && fh->tx_ldpc && (info->flags & IEEE80211_TX_CTL_LDPC);
+	/*
+	 * The HT-PHY sends LDPC on HT rates too: wl 6.30's
+	 * wlc_phytxctl1_calc() sets the ratespec LDPC flag and
+	 * wlc_compute_plcp() puts it in HT-SIG byte 3 (0x40).  The
+	 * pre-AC header has no separate descriptor bit for it.
+	 */
+	r->ldpc = fh &&
+		(fh->tx_ldpc || dev->phy.type == B43_PHYTYPE_HT) &&
+		(info->flags & IEEE80211_TX_CTL_LDPC);
 	return true;
 }
 

@@ -1242,6 +1242,13 @@ static const struct b67_phy_ax_widedata b67_phy_ax_widedata_e09b_e39b = {
 	},
 };
 
+/*
+ * 40 MHz of 2.4 GHz, by two rules that hold at all 14 chanspecs
+ * (phy/ht40-2g.md 2.2, 6.1, 6.2 [M]). The target and what is of 20 MHz are
+ * the control channel's. The power of a rate at 40 MHz is of the centre
+ * channel, the same at each MCS: 13.5 dBm on 3, 14 on 4, 16.5 on 5 to 7, 13
+ * on 8 and 12.5 on 9, and the byte is the target less that.
+ */
 static const struct b67_phy_ax_widedata b67_phy_ax_widedata_1803 = {
 	.shm_0512	= { 0x001e },
 	.shm_05d2	= { 0x001e },
@@ -1278,7 +1285,7 @@ static const struct b67_phy_ax_widedata b67_phy_ax_widedata_1804 = {
 	},
 };
 
-/* Of 0x1905 too */
+/* Of 5l, 7u, 8u and 9u too: 0x1807 and 0x1905 to 0x1907 */
 static const struct b67_phy_ax_widedata b67_phy_ax_widedata_1805_1806 = {
 	.shm_0512	= { 0x001e },
 	.shm_05d2	= { 0x001e },
@@ -1294,6 +1301,44 @@ static const struct b67_phy_ax_widedata b67_phy_ax_widedata_1805_1806 = {
 		{
 			0x1e1e1e1e, 0x1e1e1e1e, 0x1e1e1e1e, 0x1e1e1e1e,
 			0x1e1e1e1e, 0x1e1e1e1e,
+		},
+	},
+};
+
+static const struct b67_phy_ax_widedata b67_phy_ax_widedata_1809 = {
+	.shm_0512	= { 0x002e },
+	.shm_05d2	= { 0x002e },
+	.shm_2958	= {
+		[17] = 0x0002, [20] = 0x0004, [23] = 0x0008,
+		[26] = 0x000a, [29] = 0x000a, [42] = 0x2424,
+		[44] = 0x2400, [46] = 0x2828, [48] = 0x2800,
+	},
+	.shmx_1878	= {
+		0x2e2e, 0x2e2e, 0x2e2e, 0x2e2e, 0x2e2e, 0x2e2e,
+	},
+	.tab_30		= {
+		{
+			0x2e2e2e2e, 0x2e2e2e2e, 0x2e2e2e2e, 0x2e2e2e2e,
+			0x2e2e2e2e, 0x2e2e2e2e,
+		},
+	},
+};
+
+static const struct b67_phy_ax_widedata b67_phy_ax_widedata_1903 = {
+	.shm_0512	= { 0x002a },
+	.shm_05d2	= { 0x002a },
+	.shm_2958	= {
+		[17] = 0x0002, [20] = 0x0004, [23] = 0x0008,
+		[26] = 0x000a, [29] = 0x000a, [42] = 0x2424,
+		[44] = 0x2400, [46] = 0x2424, [48] = 0x2400,
+	},
+	.shmx_1878	= {
+		0x2a2a, 0x2a2a, 0x2a2a, 0x2a2a, 0x2a2a, 0x2a2a,
+	},
+	.tab_30		= {
+		{
+			0x2a2a2a2a, 0x2a2a2a2a, 0x2a2a2a2a, 0x2a2a2a2a,
+			0x2a2a2a2a, 0x2a2a2a2a,
 		},
 	},
 };
@@ -1317,6 +1362,7 @@ static const struct b67_phy_ax_widedata b67_phy_ax_widedata_1904 = {
 	},
 };
 
+/* Of 6l too: 0x1808 */
 static const struct b67_phy_ax_widedata b67_phy_ax_widedata_1908 = {
 	.shm_0512	= { 0x002c },
 	.shm_05d2	= { 0x002c },
@@ -1332,6 +1378,24 @@ static const struct b67_phy_ax_widedata b67_phy_ax_widedata_1908 = {
 		{
 			0x2c2c2c2c, 0x2c2c2c2c, 0x2c2c2c2c, 0x2c2c2c2c,
 			0x2c2c2c2c, 0x2c2c2c2c,
+		},
+	},
+};
+
+static const struct b67_phy_ax_widedata b67_phy_ax_widedata_1909 = {
+	.shm_0512	= { 0x0022 },
+	.shm_05d2	= { 0x0022 },
+	.shm_2958	= {
+		[42] = 0x1818, [44] = 0x1800, [46] = 0x1c1c,
+		[48] = 0x1c00,
+	},
+	.shmx_1878	= {
+		0x2222, 0x2222, 0x2222, 0x2222, 0x2222, 0x2222,
+	},
+	.tab_30		= {
+		{
+			0x22222222, 0x22222222, 0x22222222, 0x22222222,
+			0x22222222, 0x22222222,
 		},
 	},
 };
@@ -2765,6 +2829,7 @@ static const struct b67_phy_ax_widedata b67_phy_ax_dfs_us0_wide[B67_DFS_WIDE] = 
 static const struct b67_phy_ax_onedata b67_phy_ax_onedata_d024 = {
 	.shm_0190	= 0x0000,
 	.shm_0512	= { 0x0000 },
+	.shm_0592	= { 0x0000 },
 	.shm_05d2	= { 0x0000 },
 	.rec		= {
 		0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0808,
@@ -2782,11 +2847,33 @@ static const struct b67_phy_ax_onedata b67_phy_ax_onedata_d024 = {
 static const struct b67_phy_ax_onedata b67_phy_ax_onedata_e09b = {
 	.shm_0190	= 0x0000,
 	.shm_0512	= { 0x0000, 0x0000, 0x0002 },
+	.shm_0592	= { 0x0000, 0x0000, 0x0002 },
 	.shm_05d2	= { 0x0004, 0x0004, 0x0004 },
 	.rec		= {
 		0x0000, 0x0000, 0x0000, 0x0404, 0x0c08, 0x1818,
 	},
 	.rec_mcs	= GENMASK(11, 6),
+};
+
+/*
+ * On channel 6 under "auto", at 20 MHz and at 40 MHz with channel 2
+ * (phy/chains.md 8.3.12 [M]): the byte of the rate, but not less than two
+ * cores' least of the bandwidth less 3 dB, 0 at 20 MHz and of CCK and 0x1c at
+ * 40 MHz (mac/tx.md 11.1.9, "The one-core default"). HE MCS 1 and HT MCS 1 to
+ * 6 are not captured: at 20 MHz they have both cores' 0x06, which their own
+ * is not above (inferred). OFDM's 0x04 are of 24 Mbps on.
+ */
+static const struct b67_phy_ax_onedata b67_phy_ax_onedata_6 = {
+	.shm_0190	= 0x0000,
+	.shm_0512	= { 0x0006, 0x001c },
+	.shm_0592	= { 0x0004, 0x001c },
+	.shm_05d2	= { 0x0004, 0x001c },
+	.rec		= {
+		0x0604, 0x0406, 0x0404, 0x0806, 0x0e0a, 0x1010,
+	},
+	.rec_mcs	= GENMASK(11, 0),
+	.rec_ht		= 0x06,
+	.rec_least	= { 0x00, 0x1c },
 };
 
 /* Of 20 MHz; mac80211 is given their band by frequency (b67_band_init()) */
@@ -2805,7 +2892,7 @@ const struct b67_phy_ax_chanspec b67_phy_ax_chanspecs[] = {
 	{ 0x1003, &b67_phy_ax_chandata_3_9 },
 	{ 0x1004, &b67_phy_ax_chandata_3_9 },
 	{ 0x1005, &b67_phy_ax_chandata_3_9 },
-	{ 0x1006, &b67_phy_ax_chandata_3_9 },
+	{ 0x1006, &b67_phy_ax_chandata_3_9, NULL, &b67_phy_ax_onedata_6 },
 	{ 0x1007, &b67_phy_ax_chandata_3_9 },
 	{ 0x1008, &b67_phy_ax_chandata_3_9 },
 	{ 0x1009, &b67_phy_ax_chandata_3_9 },
@@ -2853,9 +2940,17 @@ const struct b67_phy_ax_chanspec b67_phy_ax_wide_chanspecs[] = {
 	{ 0x1804, &b67_phy_ax_chandata_2, &b67_phy_ax_widedata_1804 },
 	{ 0x1805, &b67_phy_ax_chandata_3_9, &b67_phy_ax_widedata_1805_1806 },
 	{ 0x1806, &b67_phy_ax_chandata_3_9, &b67_phy_ax_widedata_1805_1806 },
-	{ 0x1904, &b67_phy_ax_chandata_3_9, &b67_phy_ax_widedata_1904 },
+	{ 0x1807, &b67_phy_ax_chandata_3_9, &b67_phy_ax_widedata_1805_1806 },
+	{ 0x1808, &b67_phy_ax_chandata_3_9, &b67_phy_ax_widedata_1908 },
+	{ 0x1809, &b67_phy_ax_chandata_3_9, &b67_phy_ax_widedata_1809 },
+	{ 0x1903, &b67_phy_ax_chandata_3_9, &b67_phy_ax_widedata_1903 },
+	{ 0x1904, &b67_phy_ax_chandata_3_9, &b67_phy_ax_widedata_1904,
+	  &b67_phy_ax_onedata_6 },
 	{ 0x1905, &b67_phy_ax_chandata_3_9, &b67_phy_ax_widedata_1805_1806 },
+	{ 0x1906, &b67_phy_ax_chandata_3_9, &b67_phy_ax_widedata_1805_1806 },
+	{ 0x1907, &b67_phy_ax_chandata_3_9, &b67_phy_ax_widedata_1805_1806 },
 	{ 0x1908, &b67_phy_ax_chandata_10, &b67_phy_ax_widedata_1908 },
+	{ 0x1909, &b67_phy_ax_chandata_1_11, &b67_phy_ax_widedata_1909 },
 	{ 0xd836, &b67_phy_ax_dfs_us0[B67_DFS_52_40L],
 	  &b67_phy_ax_dfs_us0_wide[B67_DFS_52_40L] },
 	{ 0xd936, &b67_phy_ax_dfs_us0[B67_DFS_56_40U],

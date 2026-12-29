@@ -90,7 +90,6 @@ int b67_radar_alloc(struct b67_wl *wl);
 void b67_radar_free(struct b67_wl *wl);
 const struct ieee80211_iface_combination *
 b67_radar_comb(struct b67_wl *wl, const struct ieee80211_iface_combination *c);
-bool b67_radar_listed(const struct b67_wl *wl, u16 chanspec);
 void b67_radar_want(struct b67_wl *wl, bool on);
 void b67_radar_apply(struct b67_wl *wl);
 void b67_radar_update(struct b67_wl *wl);

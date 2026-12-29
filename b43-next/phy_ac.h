@@ -340,7 +340,47 @@ struct b43_phy_ac_txiqlo_res {
 	u8 n;
 };
 
+/*
+ * TX limits measured on a board, for the primary channels @first to @last:
+ * the limits of the power target and of the legacy rates on one chain, in
+ * quarter dBm before the margin, and the chain masks of the OFDM and the
+ * one-stream rates. A row with @first 0 ends a table.
+ */
+struct b43_phy_ac_tx_limit {
+	u8 first, last;
+	u8 target;
+	u8 legacy;
+	u8 ofdm;
+	u8 nsts1;
+};
+
+/*
+ * What the code shared by the PHY revisions takes from each of them. The steps
+ * of the bring-up and of the channel switch that a revision does in its own way
+ * are in its ops table.
+ */
+struct b43_phy_ac_rev {
+	const u16 (*txgain_2g)[3];
+	/* NULL where the limits are those of the locale tables */
+	const struct b43_phy_ac_tx_limit *tx_limits;
+	/* The low byte of 0x0071 and bit 10 of 0x0070 with the TX power control on */
+	u16 txpwrctrl_0071;
+	u16 txpwrctrl_0070;
+	/* The CRS threshold registers, in the order of the stock driver */
+	const u16 *crs_regs;
+	/* The watchdog's peek writes the tone pair 0x0554/0x0555 */
+	bool wd_tone;
+	void (*cca_pulse)(struct b43_wldev *dev);
+	void (*idle_tssi_meas)(struct b43_wldev *dev);
+	/* The TX power index of each core, 0x0644 */
+	void (*txpwr_index)(struct b43_wldev *dev);
+	void (*est_pwr_lut)(struct b43_wldev *dev, unsigned int core,
+			    unsigned int grp, u16 *lut);
+};
+
 struct b43_phy_ac {
+	/* Set by the allocate op, never NULL */
+	const struct b43_phy_ac_rev *rev;
 	/* physical core count (PHY reg 0x0b & 0x07), set by probe_cores */
 	u8 num_cores;
 	/*
@@ -682,7 +722,10 @@ bool b43_phy_ac_require_failed(struct b43_wldev *dev, u16 want, u16 forbid,
 	B43_PHY_AC_REQUIRE(dev, B43_PHY_AC_STATE_HELD,			\
 			   B43_PHY_AC_STATE_HELD_FORBID | (forbid))
 
+extern const struct b43_phy_ac_rev b43_phy_ac_rev1;
+extern const struct b43_phy_ac_rev b43_phy_ac_rev18;
 extern const struct b43_phy_operations b43_phyops_ac;
+extern const struct b43_phy_operations b43_phyops_ac_rev18;
 
 /* The entries of the calibration statistics, see b43_phy_ac_cal_entries[] */
 enum {

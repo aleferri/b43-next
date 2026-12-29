@@ -46,6 +46,10 @@ static const struct dev_spec devs[] = {
 	  2462, 2462, NL80211_CHAN_WIDTH_20, 7, 7, true },
 	{ "ht-40", B43_PHYTYPE_HT, false, &b43_hdr_598, NL80211_BAND_2GHZ,
 	  2437, 2447, NL80211_CHAN_WIDTH_40, 7, 7, true },
+	{ "ht-5g20", B43_PHYTYPE_HT, false, &b43_hdr_598, NL80211_BAND_5GHZ,
+	  5180, 5180, NL80211_CHAN_WIDTH_20, 7, 7, true },
+	{ "ht-5g40", B43_PHYTYPE_HT, false, &b43_hdr_598, NL80211_BAND_5GHZ,
+	  5180, 5190, NL80211_CHAN_WIDTH_40, 7, 7, true },
 	{ "lcn-20", B43_PHYTYPE_LCN, false, &b43_hdr_598, NL80211_BAND_2GHZ,
 	  2437, 2437, NL80211_CHAN_WIDTH_20, 1, 1, true },
 	{ "ac-2g", B43_PHYTYPE_AC, false, &b43_ac_hdr_784, NL80211_BAND_2GHZ,
@@ -407,6 +411,29 @@ static void ht(void)
 			}
 		}
 	}
+
+	/* wl sends LDPC on the HT-PHY's multi-stream rates too. */
+	if (cur->phy_type == B43_PHYTYPE_HT) {
+		static const u8 ldpc_mcs[] = { 8, 15, 16, 20, 23 };
+
+		for (i = 0; i < ARRAY_SIZE(ldpc_mcs); i++) {
+			for (f = 0; f < 2; f++) {
+				u16 fl = MCS | (w40 ? W40 : 0) |
+					 (f ? SGI : 0);
+				struct tx_case c = {
+					.name = name,
+					.r = { { ldpc_mcs[i], fl }, { -1, fl } },
+					.info_flags = IEEE80211_TX_CTL_LDPC,
+				};
+
+				if (!mcs_ok(ldpc_mcs[i]))
+					continue;
+				snprintf(name, sizeof(name),
+					 "mcs %u/%#x ldpc", ldpc_mcs[i], fl);
+				run(&c);
+			}
+		}
+	}
 }
 
 static void ht_frames(void)
@@ -542,6 +569,7 @@ static void ampdu_limits(void)
 			if (((fl & W40) && !w40) || !mcs_ok(mcs[i]))
 				continue;
 			memset(info, 0, sizeof(*info));
+			info->band = cur->band;
 			info->control.rates[0].idx = mcs[i];
 			info->control.rates[0].flags = fl;
 			info->control.rates[1].idx = -1;
