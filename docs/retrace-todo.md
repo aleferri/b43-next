@@ -1302,7 +1302,9 @@ at 20 MHz, and any capture of a second board.
   eight bytes at `0x14048`. What the microcode does with them is not known.
 - **A channel change takes the PHY and the radio down and up,** as on rev 1.
   macOS only tunes. No loss was seen on channels 4, 6 and 10.
-- **Not tested:** access point mode, beamforming, a weak signal, and transfers
+- **Not tested as an access point:** HT, more than one station, a sleeping
+  station, more than one access point, and WPA3.
+- **Not tested:** beamforming, a weak signal, and transfers
   longer than one hour.
 
 ## Working rules
