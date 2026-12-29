@@ -85,7 +85,10 @@ def words(data):
 
 
 def elf_symbols(image):
-    """The data symbols of a 32-bit little-endian ELF file: (offset, bytes)"""
+    """
+    The data symbols of a 32-bit little-endian ELF file: of each name a list,
+    as static ones can have the same, of (offset, bytes)
+    """
     if image[4:6] != b"\x01\x01":
         raise ValueError("not a 32-bit little-endian ELF file")
     shoff, = struct.unpack_from("<I", image, 0x20)
@@ -102,10 +105,17 @@ def elf_symbols(image):
                 struct.unpack_from("<IIIBBH", image, pos)
             if info & 0xf != 1 or not 0 < index < shnum:   # STT_OBJECT
                 continue
+            if sections[index][1] == 8:     # SHT_NOBITS: no data in the file
+                continue
             start = names + name
             name = image[start:image.index(b"\0", start)].decode("latin-1")
-            symbols[name] = (sections[index][4] + value, length)
+            symbols.setdefault(name, []).append((sections[index][4] + value,
+                                                 length))
     return symbols
+
+
+def wl_file(symbol):
+    return symbol[3:] if symbol.startswith("d11") else symbol
 
 
 def cut_wl(image):
@@ -113,13 +123,16 @@ def cut_wl(image):
     missing = [n for n in WL_WORDS + WL_IV if n not in symbols]
     if missing:
         raise ValueError("no symbols " + ", ".join(missing))
+    twice = [n for n in WL_WORDS + WL_IV if len(symbols[n]) > 1]
+    if twice:
+        raise ValueError("more than one symbol " + ", ".join(twice))
     files = {}
     for name in WL_WORDS:
-        off, size = symbols[name]
-        files[name.removeprefix("d11")] = words(image[off:off + size])
+        (off, size), = symbols[name]
+        files[wl_file(name)] = words(image[off:off + size])
     for name in WL_IV:
-        off, size = symbols[name]
-        files[name.removeprefix("d11")] = initvals(image[:off + size], off)
+        (off, size), = symbols[name]
+        files[wl_file(name)] = initvals(image[:off + size], off)
     return files
 
 
