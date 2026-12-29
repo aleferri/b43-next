@@ -2348,6 +2348,31 @@ static void b67_tx_frames(struct b67_tx *tx, struct sk_buff_head *frames)
 }
 
 /*
+ * Group data that has waited behind others (b67_tx_frame()) and is to go now,
+ * with the lock held. mac80211 gave most of it for at once, as no station of
+ * its BSS dozed: if one does by now, it hears it after a DTIM alone.
+ */
+static void b67_tx_group_late(struct b67_tx *tx, struct sk_buff_head *frames)
+{
+	unsigned long dozes = 0;
+	const struct b67_sta *s;
+	struct sk_buff *skb;
+	unsigned int slot;
+
+	/* Written with the mutex held: a state a moment old will do here */
+	for (slot = 0; slot < B67_STAS; slot++) {
+		s = tx->sta[slot];
+		if (s && s->bss && test_bit(slot, tx->wl->ap.dozing))
+			dozes |= BIT(s->bss->idx);
+	}
+	skb_queue_walk(frames, skb)
+		if (dozes & BIT(b67_bss_idx(((struct ieee80211_hdr *)
+					     skb->data)->addr2)))
+			IEEE80211_SKB_CB(skb)->flags |=
+				IEEE80211_TX_CTL_SEND_AFTER_DTIM;
+}
+
+/*
  * The group frames of BSS index BSS for the hardware to encrypt wait from now
  * on (ON), as those behind 0x24's (b67_tx_frame()), while the ones in flight go
  * out with the key that they were posted for; or no longer: they are posted,
@@ -2360,8 +2385,10 @@ void b67_tx_key_wait(struct b67_tx *tx, u8 bss, bool on)
 	__skb_queue_head_init(&frames);
 	spin_lock_bh(&tx->lock);
 	tx->key_wait = on;
-	if (!on)
+	if (!on) {
 		skb_queue_splice_init(&tx->group_after[bss], &frames);
+		b67_tx_group_late(tx, &frames);
+	}
 	spin_unlock_bh(&tx->lock);
 	b67_tx_frames(tx, &frames);
 }
@@ -2902,9 +2929,10 @@ int b67_tx_frame(struct b67_tx *tx, struct sk_buff *skb,
 	 * while frames of its BSS for after a DTIM are held or on 0x24: after
 	 * them, which have lower packet numbers, as the receivers would drop
 	 * those after it (802.11-2020 12.5.3.4.4). With the held ones; or on
-	 * its queue once 0x24's of the BSS are out (b67_txq_complete()), the
-	 * oldest dropped for room. There too, those for either, until a new
-	 * group key is in use (b67_tx_key_wait()).
+	 * its queue once 0x24's of the BSS are out (b67_txq_complete()), or
+	 * there if a station dozes by then (b67_tx_group_late()), the oldest
+	 * dropped for room. There too, those for either, until a new group key
+	 * is in use (b67_tx_key_wait()).
 	 */
 	if (mcast && !group && tx->group_hold & BIT(bss) &&
 	    !skb_queue_empty(&tx->group_held[bss])) {
@@ -4236,6 +4264,7 @@ bool b67_tx_status(struct b67_tx *tx, struct sk_buff_head *done,
 	if (!skb_queue_empty(&tx->group_out)) {
 		spin_lock_bh(&tx->lock);
 		skb_queue_splice_init(&tx->group_out, &group);
+		b67_tx_group_late(tx, &group);
 		spin_unlock_bh(&tx->lock);
 		b67_tx_frames(tx, &group);
 	}
