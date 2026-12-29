@@ -1257,6 +1257,37 @@ ucode revision.
   gain table fits this board's front end is open: the two drivers program
   different gains at the same index.
 
+## BCM43602 (PHY rev 18)
+
+Everything here rests on one card, the MacBook Pro 2015
+(`bcm43602-rev1/macbook-pro-2015`). Captures needed: 2.4 GHz at 40 MHz, 5 GHz
+at 20 MHz, and any capture of a second board.
+
+- **The calibrations are those of rev 1.** They run with the CCA pulse, the
+  idle TSSI and the TX power index of rev 18, and their own steps have not
+  been retraced. macOS runs its own at the join on channel 6, ops
+  494000-509300 of `vfio-sta-2g6-20`. The score of
+  `test/integration/bcm43602_sta.py` ends before them. Next: a second window
+  for that range.
+- **`0x0643` of each core is not written.** macOS writes it with the TX power
+  control, `0x39`, `0x3f` and `0x39` at the chip starts and other values
+  later (`0x28`, `0x38`, `0x3c`). What moves it is not known. Next: line the
+  writes up with the temperature readings.
+- **`0x17dc` and `0x17d4` have the values of the capture,** `0x0031` and
+  `0x0024`. macOS reads the gain and gain limit tables just before, so they
+  may follow from them (`b43_phy_ac_rev18_rxgain_readback()`).
+- **The third `pa2ga` word is not applied.** It is zero on the three cores of
+  the card; the driver warns where it is not. A board that has one closes it.
+- **The layout of `pdoffsetcck`,** five bits per core in entry 17 of table
+  `0x21`, was found after the value was known. Whether the bits are signed is
+  not known either. A second board would confirm or disprove it.
+- **Channel 1 sometimes has the chain masks 2 and 2** in `0x05d6` and
+  `0x05d8`, in 8 of 64 writes of `vfio-sta-2g6-20`. The driver always writes 1.
+- **Channel 14 has no row in `b43_phy_ac_rev18_tx_limits`.** No capture visits
+  it, so only cfg80211's limit applies there, on all three chains.
+- **Shared memory `0x018a` and `0x018c` have the values of rev 1.** macOS
+  writes `0x0188`-`0x018f` as one block, whose values the capture lacks.
+
 ## Working rules
 
 - An absence counts only if the class is traced in that capture

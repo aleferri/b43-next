@@ -137,6 +137,7 @@ check: $(BIN) build/mac_suspend_test build/tx_cookie_test
 	./build/tx_cookie_test
 	./$(BIN) periodic-suspend-timeout > /dev/null
 	./$(BIN) crsmin d6220 > /dev/null
+	./$(BIN) tx-limits bcm43602 > /dev/null
 
 clean:
 	rm -rf build $(BIN) trace.*.out

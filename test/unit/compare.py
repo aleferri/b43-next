@@ -881,8 +881,8 @@ def val_nondet(op: str) -> bool:
 
 RET_SUFFIX = re.compile(r'\s+ret=0x[0-9a-fA-F]+')
 
-MASKED_OP = re.compile(r'^(\S+(?: addr=\S+)?) val=(0x[0-9a-fA-F]+) mask=(0x[0-9a-fA-F]+)$')
-PLAIN_OP = re.compile(r'^(\S+(?: addr=\S+)?) val=(0x[0-9a-fA-F]+)$')
+MASKED_OP = re.compile(r'^(\S+(?: (?:addr|off)=\S+)?) val=(0x[0-9a-fA-F]+) mask=(0x[0-9a-fA-F]+)$')
+PLAIN_OP = re.compile(r'^(\S+(?: (?:addr|off)=\S+)?) val=(0x[0-9a-fA-F]+)$')
 
 def val_within_mask(v: str, t: str) -> bool:
     """A vendor op with a mask against a port op with a full value: the write
@@ -911,6 +911,21 @@ def strip_bits_outside_perimeter(op: str) -> str:
     return op
 
 
+def unfolded_equal(v: str, t: str) -> bool:
+    """Compare an access that the port side unfolded from one op.
+
+    unfold_forced_clock() and unfold_chipcommon() give a read without a value
+    and a write with the mask of the bits that the harness knows. The capture
+    has the whole values. A read binds the register alone, a write the bits of
+    its mask. With mask 0, as in the empty GPIO.CTL of b43_gpio_init(), it
+    binds the register alone."""
+    if not t.startswith(('CC.', 'WRAP.')):
+        return False
+    if 'val=UNDEFINED' in t:
+        return VAL_TOK.sub('val=*', v, count=1) == VAL_TOK.sub('val=*', t, count=1)
+    return val_within_mask(t, v)
+
+
 def ops_equal(v: str, t: str) -> bool:
     """Op-by-op comparison, with the value read treated as a wildcard when
     the vendor did not record it.
@@ -927,6 +942,8 @@ def ops_equal(v: str, t: str) -> bool:
     if v == t:
         return True
     if val_within_mask(v, t):
+        return True
+    if unfolded_equal(v, t):
         return True
     if strip_bits_outside_perimeter(v) == strip_bits_outside_perimeter(t):
         return True
@@ -990,13 +1007,85 @@ def load_test(path, profile=None):
     raws = [m.group(1) for line in open(path) for m in [TEST_LINE.match(line)] if m]
     return resolve_wide_reads(op_forms(raws, profile))
 
+class Unfolded(str):
+    """An access that the port side unfolded from one op."""
+
+FORCED_CLOCK = re.compile(r'^PHY\.FGC val=(0x[0-9a-f]+)$')
+
+def unfold_forced_clock(test, vendor):
+    """The port's PHY.FGC as the three accesses a bus capture has for it.
+
+    The harness logs b43_phy_force_clock() as one PHY.FGC, as wl's hook does.
+    At the bus it is a read of the core's I/O control (wrapper 0x408), the
+    write of bit 0x2 and a read back. Only against a capture that has the
+    register and no PHY.FGC. The write binds the bit alone: the harness does
+    not know the others."""
+    if (any(o.startswith('PHY.FGC') for o in vendor) or
+            not any(o.startswith('WRAP.WR off=0x408 ') for o in vendor)):
+        return test
+    out = []
+    for o in test:
+        m = FORCED_CLOCK.match(o)
+        if not m:
+            out.append(o)
+            continue
+        val = 0x2 if int(m.group(1), 16) else 0
+        out += map(Unfolded, (
+            'WRAP.RD off=0x408 val=UNDEFINED',
+            f'WRAP.WR off=0x408 val={val:#x} mask=0x2',
+            'WRAP.RD off=0x408 val=UNDEFINED'))
+    return out
+
+# The registers behind the PMU and GPIO ops of the harness: the address and the
+# data port of a PMU control, the one register of a GPIO op.
+CC_PMU_PORTS = {'RC': (0x658, 0x65c), 'PLL': (0x660, 0x664)}
+CC_GPIO_REGS = {'OUT': 0x64, 'OE': 0x68, 'CTL': 0x6c}
+CC_PMU_OP = re.compile(
+    r'^PMU\.(RC|PLL) addr=(0x[0-9a-f]+) val=(0x[0-9a-f]+) mask=(0x[0-9a-f]+)$')
+CC_GPIO_OP = re.compile(
+    r'^GPIO\.(OUT|OE|CTL) val=(0x[0-9a-f]+) mask=(0x[0-9a-f]+)$')
+
+def unfold_chipcommon(test, vendor):
+    """The port's PMU.RC, PMU.PLL and GPIO.* as their register accesses.
+
+    As unfold_forced_clock(): the harness logs the bcma call, as wl's hooks
+    do, and a bus capture has the chipcommon registers. The accesses are those
+    of bcmn_chipco_regctl_maskset(), bcmn_chipco_pll_maskset() and
+    bcmn_cc_write32_masked(). Only against a capture that has CC.WR and none of
+    the hooks. For what a write binds see unfolded_equal()."""
+    if (any(o.startswith(('PMU.', 'GPIO.')) for o in vendor) or
+            not any(o.startswith('CC.WR ') for o in vendor)):
+        return test
+    out = []
+    for o in test:
+        m = CC_PMU_OP.match(o)
+        if m:
+            addr, data = CC_PMU_PORTS[m.group(1)]
+            out += map(Unfolded, (
+                f'CC.WR off={addr:#x} val={m.group(2)}',
+                f'CC.RD off={addr:#x} val=UNDEFINED',
+                f'CC.RD off={data:#x} val=UNDEFINED',
+                f'CC.WR off={data:#x} val={m.group(3)} mask={m.group(4)}'))
+            continue
+        m = CC_GPIO_OP.match(o)
+        if m:
+            reg = CC_GPIO_REGS[m.group(1)]
+            out += map(Unfolded, (
+                f'CC.RD off={reg:#x} val=UNDEFINED',
+                f'CC.WR off={reg:#x} val={m.group(2)} mask={m.group(3)}'))
+            continue
+        out.append(o)
+    return out
+
 def find_offset(test, target_op):
     """Return the index of `target_op` in test, or -1.
 
     Uses ops_equal, not exact equality: if the vendor did not record the
-    value read the anchor must not depend on it."""
+    value read the anchor must not depend on it. An unfolded access is no
+    anchor: it binds only a register or a few bits, so it matches at any
+    forced clock, and the caller drops the port's ops before the anchor."""
     for i, op in enumerate(test):
-        if ops_equal(target_op, op):
+        if not isinstance(op, Unfolded) and ops_equal(target_op, op):
             return i
     return -1
 
@@ -1038,6 +1127,9 @@ def main():
     expanded = {}
     vendor = load_vendor(args.vendor, rng, profile, expanded)
     test = load_test(args.test, profile)
+    if args.bus:
+        test = unfold_forced_clock(test, vendor)
+        test = unfold_chipcommon(test, vendor)
     if expanded:
         print(f"bulk expanded: {format_expanded(expanded)}")
 

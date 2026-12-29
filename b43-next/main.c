@@ -8177,6 +8177,15 @@ static const struct ieee80211_iface_combination b43_if_comb_dfs = {
 };
 
 /*
+ * The BCM43602's channel switch, b43_phy_ac_rev18_op_switch_channel(), refuses
+ * 5 GHz and every width but 20 MHz.
+ */
+static bool b43_ac_2ghz_20mhz_only(struct b43_wldev *dev)
+{
+	return dev->phy.type == B43_PHYTYPE_AC && dev->phy.rev == 18;
+}
+
+/*
  * What the AC PHY tells cfg80211 and mac80211 it can do in HT and VHT. The
  * starting point is what the stock driver puts in its beacon (agcombo,
  * 7.14.43, ch36/80): HT 20/40 with the short guard interval on both, SM
@@ -8216,11 +8225,12 @@ static void b43_ac_set_ht_vht_cap(struct b43_wldev *dev,
 
 	memset(ht, 0, sizeof(*ht));
 	ht->ht_supported = true;
-	ht->cap = IEEE80211_HT_CAP_SUP_WIDTH_20_40 |
-		  IEEE80211_HT_CAP_LDPC_CODING |
+	ht->cap = IEEE80211_HT_CAP_LDPC_CODING |
 		  IEEE80211_HT_CAP_SGI_20 |
-		  IEEE80211_HT_CAP_SGI_40 |
 		  FIELD_PREP(IEEE80211_HT_CAP_SM_PS, WLAN_HT_CAP_SM_PS_DISABLED);
+	if (!b43_ac_2ghz_20mhz_only(dev))
+		ht->cap |= IEEE80211_HT_CAP_SUP_WIDTH_20_40 |
+			   IEEE80211_HT_CAP_SGI_40;
 	ht->ampdu_factor = IEEE80211_HT_MAX_AMPDU_64K;
 	ht->ampdu_density = IEEE80211_HT_MPDU_DENSITY_8;
 	for (i = 0; i < nss; i++)
@@ -8693,6 +8703,10 @@ static int b43_wireless_core_attach(struct b43_wldev *dev)
 		case B43_PHYTYPE_G:
 		case B43_PHYTYPE_LP:
 			b43warn(wl, "5 GHz band is unsupported on this PHY\n");
+			have_5ghz_phy = false;
+		}
+		if (b43_ac_2ghz_20mhz_only(dev)) {
+			b43info(wl, "AC-PHY rev 18: 2.4 GHz at 20 MHz only\n");
 			have_5ghz_phy = false;
 		}
 	}
