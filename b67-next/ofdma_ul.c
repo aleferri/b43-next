@@ -631,7 +631,7 @@ static int b67_ul_evict_one(struct b67_wl *wl, unsigned int i)
 	memmove(&ul->gen[i], &ul->gen[i + 1], after * sizeof(ul->gen[0]));
 	WRITE_ONCE(ul->n, ul->n - 1);
 	if (!err)
-		err = b67_phy_ax_umsched(wl, wl->chanspec, ul->list);
+		err = wl->phy->umsched(wl, wl->chanspec, ul->list);
 	b67_tx_ul_user(wl->tx, slot, false);
 	ul->evicted++;
 	if (err)
@@ -705,7 +705,7 @@ static void b67_ul_admit(struct b67_wl *wl, const u8 *slots,
 			s->ul_nss = u.nss;
 			s->ul_admitted = true;
 			s->ul_whole = false;
-			err = b67_phy_ax_umsched(wl, wl->chanspec, ul->list);
+			err = wl->phy->umsched(wl, wl->chanspec, ul->list);
 		}
 		if (err) {
 			b67_ul_fail(wl, "admission", s->slot, err);
