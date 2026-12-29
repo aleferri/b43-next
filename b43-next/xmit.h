@@ -485,6 +485,9 @@ void b43_txstatus_drain_fw4(struct b43_wldev *dev);
 void b43_txstatus_drain_ac(struct b43_wldev *dev);
 void b43_handle_txstatus(struct b43_wldev *dev,
 			 const struct b43_txstatus *status);
+void b43_airtime_add(struct b43_wl *wl, const u8 *addr, const u8 *vif_addr,
+		     u8 tid, u32 tx, u32 rx);
+void b43_airtime_flush(struct b43_wl *wl);
 void b43_tx_charge_airtime(struct b43_wl *wl, struct sk_buff *skb,
 			   struct ieee80211_tx_info *info, bool ppdu);
 bool b43_fill_txstatus_report(struct b43_wldev *dev,

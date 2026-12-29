@@ -2921,10 +2921,12 @@ static void b43_rx_deliver(struct b43_wl *wl)
 	LIST_HEAD(list);
 
 	if (skb_queue_empty(&wl->rx_queue) &&
-	    skb_queue_empty(&wl->txstatus_queue))
+	    skb_queue_empty(&wl->txstatus_queue) &&
+	    !READ_ONCE(wl->nr_airtime))
 		return;
 
 	local_bh_disable();
+	b43_airtime_flush(wl);
 	rcu_read_lock();
 	while ((skb = skb_dequeue(&wl->rx_queue)))
 		ieee80211_rx_list(wl->hw, NULL, skb, &list);
@@ -9010,6 +9012,7 @@ static struct b43_wl *b43_wireless_init(struct b43_bus_dev *dev)
 		skb_queue_head_init(&wl->mbss_bc[queue_num]);
 	skb_queue_head_init(&wl->rx_queue);
 	skb_queue_head_init(&wl->txstatus_queue);
+	spin_lock_init(&wl->airtime_lock);
 
 	snprintf(chip_name, ARRAY_SIZE(chip_name),
 		 (dev->chip_id > 0x9999) ? "%d" : "%04X", dev->chip_id);

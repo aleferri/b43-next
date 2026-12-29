@@ -1325,6 +1325,18 @@ struct b43_wl {
 	struct sk_buff_head rx_queue;
 	/* Sent frames whose TX status b43_rx_deliver() reports, likewise. */
 	struct sk_buff_head txstatus_queue;
+	/*
+	 * Airtime added up per station and TID, for b43_rx_deliver() to
+	 * register (b43_airtime_add()).
+	 */
+	spinlock_t airtime_lock;
+	unsigned int nr_airtime;
+	struct b43_airtime {
+		u8 sta[ETH_ALEN];
+		u8 vif[ETH_ALEN];
+		u8 tid;
+		u32 tx, rx;
+	} airtime[8];
 
 	/* Flag that implement the queues stopping. */
 	bool tx_queue_stopped[B43_QOS_QUEUE_NUM];

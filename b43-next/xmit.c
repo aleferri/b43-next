@@ -2124,6 +2124,67 @@ void b43_rx_amsdu_free(struct b43_wldev *dev)
 	dev->rx_amsdu = NULL;
 }
 
+static void b43_airtime_register(struct b43_wl *wl,
+				 const struct b43_airtime *a)
+{
+	struct ieee80211_sta *sta;
+
+	rcu_read_lock();
+	sta = ieee80211_find_sta_by_ifaddr(wl->hw, a->sta, a->vif);
+	if (sta)
+		ieee80211_sta_register_airtime(sta, a->tid, a->tx, a->rx);
+	rcu_read_unlock();
+}
+
+/*
+ * ieee80211_sta_register_airtime() takes a _bh lock, and in the interrupt
+ * thread each unlock runs the pending softirqs. Done for every frame, a radio
+ * that shares its CPU with a busy Ethernet interface gets almost nothing done
+ * (BCM4360, both radios downloading: 6 instead of about 70 Mbit/s). So add
+ * the airtime up and register it once, in b43_rx_deliver().
+ */
+void b43_airtime_add(struct b43_wl *wl, const u8 *addr, const u8 *vif_addr,
+		     u8 tid, u32 tx, u32 rx)
+{
+	struct b43_airtime *a, one = { .tid = tid, .tx = tx, .rx = rx };
+	unsigned int i;
+
+	scoped_guard(spinlock, &wl->airtime_lock) {
+		for (i = 0; i < wl->nr_airtime; i++) {
+			a = &wl->airtime[i];
+			if (a->tid == tid && ether_addr_equal(a->sta, addr) &&
+			    ether_addr_equal(a->vif, vif_addr)) {
+				a->tx += tx;
+				a->rx += rx;
+				return;
+			}
+		}
+		ether_addr_copy(one.sta, addr);
+		ether_addr_copy(one.vif, vif_addr);
+		if (i < ARRAY_SIZE(wl->airtime)) {
+			wl->airtime[i] = one;
+			wl->nr_airtime++;
+			return;
+		}
+	}
+	b43_airtime_register(wl, &one);
+}
+
+/* Called with the bottom halves off. */
+void b43_airtime_flush(struct b43_wl *wl)
+{
+	struct b43_airtime airtime[ARRAY_SIZE(wl->airtime)];
+	unsigned int i, n;
+
+	scoped_guard(spinlock, &wl->airtime_lock) {
+		n = wl->nr_airtime;
+		memcpy(airtime, wl->airtime, n * sizeof(airtime[0]));
+		wl->nr_airtime = 0;
+	}
+	for (i = 0; i < n; i++)
+		b43_airtime_register(wl, &airtime[i]);
+}
+
 /*
  * Charge the sender of a data frame we received with its airtime, for
  * mac80211's airtime fairness: a station's upload is mostly airtime the AP
@@ -2138,7 +2199,6 @@ static void b43_rx_charge_airtime(struct b43_wldev *dev,
 {
 	struct ieee80211_hdr *hdr = (void *)skb->data;
 	struct ieee80211_hw *hw = dev->wl->hw;
-	struct ieee80211_sta *sta;
 	unsigned int len = skb->len;
 	bool more = false;
 	u32 airtime;
@@ -2167,11 +2227,7 @@ static void b43_rx_charge_airtime(struct b43_wldev *dev,
 	if (ieee80211_is_data_qos(hdr->frame_control))
 		tid = ieee80211_get_tid(hdr);
 
-	rcu_read_lock();
-	sta = ieee80211_find_sta_by_ifaddr(hw, hdr->addr2, hdr->addr1);
-	if (sta)
-		ieee80211_sta_register_airtime(sta, tid, 0, airtime);
-	rcu_read_unlock();
+	b43_airtime_add(dev->wl, hdr->addr2, hdr->addr1, tid, 0, airtime);
 }
 
 void b43_rx(struct b43_wldev *dev, struct sk_buff *skb, const void *_rxhdr)
@@ -2640,7 +2696,6 @@ void b43_tx_charge_airtime(struct b43_wl *wl, struct sk_buff *skb,
 {
 	static const u8 ac_tid[IEEE80211_NUM_ACS] = { 6, 4, 0, 1 };
 	const struct ieee80211_hdr *hdr = (const void *)skb->data;
-	struct ieee80211_sta *sta;
 	u32 airtime;
 
 	if (is_multicast_ether_addr(hdr->addr1))
@@ -2653,13 +2708,9 @@ void b43_tx_charge_airtime(struct b43_wl *wl, struct sk_buff *skb,
 	if (!airtime)
 		return;
 
-	rcu_read_lock();
-	sta = ieee80211_find_sta_by_ifaddr(wl->hw, hdr->addr1, hdr->addr2);
-	if (sta)
-		ieee80211_sta_register_airtime(sta,
+	b43_airtime_add(wl, hdr->addr1, hdr->addr2,
 			ac_tid[skb_get_queue_mapping(skb) % IEEE80211_NUM_ACS],
 			airtime, 0);
-	rcu_read_unlock();
 }
 
 /* Fill out the mac80211 TXstatus report based on the b43-specific
