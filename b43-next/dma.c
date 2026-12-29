@@ -413,17 +413,23 @@ static inline
 				 dma_addr_t addr, size_t len)
 {
 	B43_WARN_ON(ring->tx);
-	dma_sync_single_for_cpu(ring->dev->dev->dma_dev,
-				    addr, len, DMA_FROM_DEVICE);
+	dma_sync_single_for_cpu(ring->dev->dev->dma_dev, addr, len,
+				ring->rx_bidir ? DMA_BIDIRECTIONAL :
+						 DMA_FROM_DEVICE);
 }
 
+/*
+ * With rx_bidir (a non-coherent device's pool) a sync for the device writes
+ * back what the CPU wrote, the poison included, instead of discarding it.
+ */
 static inline
     void sync_descbuffer_for_device(struct b43_dmaring *ring,
 				    dma_addr_t addr, size_t len)
 {
 	B43_WARN_ON(ring->tx);
-	dma_sync_single_for_device(ring->dev->dev->dma_dev,
-				   addr, len, DMA_FROM_DEVICE);
+	dma_sync_single_for_device(ring->dev->dev->dma_dev, addr, len,
+				   ring->rx_bidir ? DMA_BIDIRECTIONAL :
+						    DMA_FROM_DEVICE);
 }
 
 /*
@@ -435,7 +441,10 @@ static inline
  * and the RX buffers come from dma_alloc_coherent(), which is uncached on
  * such a device, allocated once per ring: the CPU's writes reach memory as
  * they are made, the device's are read without a sync, and a received frame
- * is copied out of its slot into a new skb.
+ * is copied out of its slot into a new skb. A 64-bit engine receives into a
+ * page pool mapped DMA_BIDIRECTIONAL instead (b43_rx_pool_create()): a sync
+ * for the device then writes the poison back, and the frame goes up without
+ * the copy, which reading uncached memory makes expensive.
  */
 static bool b43_dma_noncoherent(struct b43_wldev *dev)
 {
@@ -657,6 +666,20 @@ address_error:
 	return true;
 }
 
+/* dma_rx() copies frames up to this length out of a non-coherent pool. */
+#define B43_RX_COPYBREAK	256
+
+/*
+ * A buffer in a non-coherent pool, with its headroom and skb_shared_info:
+ * room for a frame of a 1500-byte packet. The queues charge a frame for all
+ * of its buffer, and TCP sizes its receive window by that, so one for the
+ * longest frame would slow down what the router itself receives. A longer
+ * frame continues in the next buffers (dma_rx_multi()).
+ */
+#define B43_RX_BIDIR_TRUESIZE	2048
+#define B43_RX_BIDIR_BUFSIZE	ALIGN_DOWN(SKB_WITH_OVERHEAD(B43_RX_BIDIR_TRUESIZE) - \
+					   NET_SKB_PAD, SMP_CACHE_BYTES)
+
 /* The bytes after the RX header that b43_poison_rx_buffer() fills. */
 #define B43_RX_POISON_LEN	(sizeof(struct b43_plcp_hdr6) + 2)
 
@@ -686,10 +709,13 @@ static void b43_poison_rx_buffer(struct b43_dmaring *ring, struct sk_buff *skb)
 }
 
 /*
- * RX buffers from a page pool, in pieces of order-2 pages. On a coherent
- * 64-bit engine the pool also maps its pages for the device, once for the
- * life of the ring. A non-coherent device receives into uncached buffers
- * (b43_rx_alloc_uncached()); a 30- or 32-bit engine maps each buffer
+ * RX buffers from a page pool, several to a page. On a 64-bit engine the
+ * pool also maps its pages for the device, once for the life of the ring,
+ * DMA_BIDIRECTIONAL on a non-coherent device (except on MIPS), and the
+ * frames go up in these buffers without a copy. Otherwise a
+ * non-coherent device receives into uncached buffers
+ * (b43_rx_alloc_uncached()), the module parameter rx_zerocopy=0 included,
+ * and the frames are copied out; a 30- or 32-bit engine maps each buffer
  * itself, for the address check and the retry in ZONE_DMA, and takes its
  * buffers from the pool only when they do not fit in a page.
  *
@@ -705,17 +731,39 @@ static unsigned int b43_rx_truesize(const struct b43_dmaring *ring)
 
 static void b43_rx_pool_create(struct b43_dmaring *ring)
 {
-	bool map = ring->type == B43_DMA_64BIT &&
-		   !b43_dma_noncoherent(ring->dev);
+	bool noncoherent = b43_dma_noncoherent(ring->dev);
+	/*
+	 * Not on MIPS: there a sync for the CPU need not invalidate (74K),
+	 * so the len == 0 poll in dma_rx() could keep reading a stale
+	 * header. Not tested there.
+	 */
+	bool bidir = ring->type == B43_DMA_64BIT && noncoherent &&
+		     !IS_ENABLED(CONFIG_MIPS);
+	bool map = ring->type == B43_DMA_64BIT && (!noncoherent || bidir);
 	struct page_pool_params pp = {
-		.order = get_order(3 * b43_rx_truesize(ring)),
+		/*
+		 * A frame that waits in a queue holds its whole page, and the
+		 * queue limits count only its share. So on a non-coherent host,
+		 * often a small one, only two buffers share an order-0 page.
+		 */
+		.order = get_order(bidir ? B43_RX_BIDIR_TRUESIZE :
+					   3 * b43_rx_truesize(ring)),
 		.pool_size = ring->nr_slots,
 		.nid = NUMA_NO_NODE,
 		.dev = ring->dev->dev->dma_dev,
 	};
 	struct page_pool *pool;
 
-	if (map) {
+	if (bidir) {
+		/*
+		 * A non-coherent device: BIDIRECTIONAL, as a sync for the
+		 * device then writes the poison back to memory, where
+		 * DMA_FROM_DEVICE would discard it. The driver syncs each
+		 * buffer itself (setup_rx_descbuffer()).
+		 */
+		pp.flags = PP_FLAG_DMA_MAP;
+		pp.dma_dir = DMA_BIDIRECTIONAL;
+	} else if (map) {
 		/* The buffers lie anywhere in the page: sync all of it. */
 		pp.flags = PP_FLAG_DMA_MAP | PP_FLAG_DMA_SYNC_DEV;
 		pp.dma_dir = DMA_FROM_DEVICE;
@@ -728,6 +776,10 @@ static void b43_rx_pool_create(struct b43_dmaring *ring)
 		return;
 	ring->rx_pool = pool;
 	ring->rx_pool_dma = map;
+	ring->rx_bidir = bidir;
+	if (bidir)
+		ring->rx_buffersize = min_t(u16, ring->rx_buffersize,
+					    B43_RX_BIDIR_BUFSIZE);
 }
 
 static void b43_rx_pool_destroy(struct b43_dmaring *ring)
@@ -736,6 +788,7 @@ static void b43_rx_pool_destroy(struct b43_dmaring *ring)
 		page_pool_destroy(ring->rx_pool);
 	ring->rx_pool = NULL;
 	ring->rx_pool_dma = false;
+	ring->rx_bidir = false;
 }
 
 static struct sk_buff *b43_rx_alloc_skb(struct b43_dmaring *ring,
@@ -816,7 +869,14 @@ static int setup_rx_descbuffer(struct b43_dmaring *ring,
 	b43_poison_rx_buffer(ring, skb);
 	if (ring->rx_pool_dma) {
 		dmaaddr = b43_rx_pool_dma_addr(skb);
-		sync_descbuffer_for_device(ring, dmaaddr, ring->frameoffset +
+		/*
+		 * A non-coherent device: the whole buffer, as the stack may
+		 * have left dirty lines in a recycled page that would later be
+		 * written back over a frame.
+		 */
+		sync_descbuffer_for_device(ring, dmaaddr, ring->rx_bidir ?
+					   ring->rx_buffersize :
+					   ring->frameoffset +
 					   B43_RX_POISON_LEN);
 		goto fill;
 	}
@@ -1117,6 +1177,10 @@ static void b43_rx_free_uncached(struct b43_dmaring *ring)
 	ring->rx_coh_dma = NULL;
 }
 
+static int modparam_rx_zerocopy = 1;
+module_param_named(rx_zerocopy, modparam_rx_zerocopy, int, 0444);
+MODULE_PARM_DESC(rx_zerocopy, "On a non-coherent host, receive into page pool buffers and pass them up without a copy (default on; off = uncached buffers, copied)");
+
 /* An RX ring's buffers in uncached memory; none if any chunk fails */
 static void b43_rx_alloc_uncached(struct b43_dmaring *ring)
 {
@@ -1268,10 +1332,27 @@ struct b43_dmaring *b43_setup_dmaring(struct b43_wldev *dev,
 	}
 txhdr_done:
 
-	if (!for_tx && b43_dma_noncoherent(dev))
+	if (!for_tx && b43_dma_noncoherent(dev) && ring->type != B43_DMA_64BIT)
 		b43_rx_alloc_uncached(ring);
-	if (!for_tx && !ring->rx_coh)
+	if (!for_tx && !ring->rx_coh &&
+	    (modparam_rx_zerocopy || !b43_dma_noncoherent(dev)))
 		b43_rx_pool_create(ring);
+	/*
+	 * A non-coherent 64-bit engine without its BIDIRECTIONAL pool (no
+	 * page pools, or page_pool_create() failed): uncached slots, as a
+	 * DMA_FROM_DEVICE mapping would invalidate the poison.
+	 */
+	if (!for_tx && b43_dma_noncoherent(dev) && !ring->rx_coh &&
+	    !ring->rx_bidir) {
+		b43_rx_pool_destroy(ring);
+		b43_rx_alloc_uncached(ring);
+		if (!ring->rx_coh)
+			b43_rx_pool_create(ring);
+	}
+	if (!for_tx && b43_dma_noncoherent(dev))
+		b43dbg(dev->wl, "DMA RX: %s\n", ring->rx_bidir ?
+		       "page pool, no copy" : ring->rx_coh ?
+		       "uncached buffers, copied" : "mapped buffers");
 	err = alloc_ringmemory(ring);
 	if (err)
 		goto err_kfree_txhdr_cache;
@@ -2983,6 +3064,12 @@ static void dma_rx_multi(struct b43_dmaring *ring, int *slot, u16 len,
 			 bool keep)
 {
 	const struct b43_dma_ops *ops = ring->ops;
+	/*
+	 * The CPU has only written the poison. A BIDIRECTIONAL buffer needs no
+	 * more written back: the sync for the CPU invalidates what it read.
+	 */
+	size_t dirty = ring->rx_bidir ? ring->frameoffset + B43_RX_POISON_LEN :
+					ring->rx_buffersize;
 	struct b43_dmadesc_meta *meta;
 	struct sk_buff *skb = NULL;
 	size_t left = ring->frameoffset + len;
@@ -2997,8 +3084,7 @@ static void dma_rx_multi(struct b43_dmaring *ring, int *slot, u16 len,
 		if (skb)
 			skb_put_data(skb, meta->skb->data, n);
 		b43_poison_rx_buffer(ring, meta->skb);
-		sync_descbuffer_for_device(ring, meta->dmaaddr,
-					   ring->rx_buffersize);
+		sync_descbuffer_for_device(ring, meta->dmaaddr, dirty);
 		left -= n;
 		if (!left)
 			break;
@@ -3034,8 +3120,8 @@ static bool dma_rx(struct b43_dmaring *ring, int *slot, int current_slot)
 	/*
 	 * Only the RX header and the first bytes of the frame (the poison
 	 * check) for now; the frame itself once its length is known. On a
-	 * non-coherent DMA every byte synced is a cache line invalidated, in
-	 * L2 too, and the buffer is sized for the largest frame.
+	 * non-coherent DMA every line synced is one invalidated, in L2 too, and
+	 * most of the buffer may be unused.
 	 */
 	sync_descbuffer_for_cpu(ring, meta->dmaaddr,
 				ring->frameoffset + B43_RX_POISON_LEN);
@@ -3098,6 +3184,28 @@ static bool dma_rx(struct b43_dmaring *ring, int *slot, int current_slot)
 			       len, dma_rx_frame_slots(ring, len));
 		dma_rx_multi(ring, slot, len, keep);
 		return true;
+	}
+
+	/*
+	 * A short frame, such as a TCP ACK, is copied out and its buffer stays
+	 * in the ring: that costs less than writing back a whole buffer for
+	 * the device, and in a queue it holds a small skb instead of a whole
+	 * buffer.
+	 */
+	if (ring->rx_bidir && len <= B43_RX_COPYBREAK) {
+		struct sk_buff *copy = dev_alloc_skb(len + ring->frameoffset);
+
+		if (likely(copy)) {
+			sync_descbuffer_for_cpu(ring, meta->dmaaddr,
+						len + ring->frameoffset);
+			skb_put_data(copy, skb->data, len + ring->frameoffset);
+			b43_poison_rx_buffer(ring, skb);
+			sync_descbuffer_for_device(ring, meta->dmaaddr,
+						   ring->frameoffset +
+						   B43_RX_POISON_LEN);
+			dma_rx_deliver(ring, copy);
+			return true;
+		}
 	}
 
 	dmaaddr = meta->dmaaddr;

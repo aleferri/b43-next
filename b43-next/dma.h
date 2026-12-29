@@ -302,6 +302,8 @@ struct b43_dmaring {
 	struct page_pool *rx_pool;
 	/* The pool maps its pages for the device, for the life of the ring. */
 	bool rx_pool_dma;
+	/* The pool maps DMA_BIDIRECTIONAL, for a non-coherent device */
+	bool rx_bidir;
 	/* Kernel virtual base address of the ring memory. */
 	void *descbase;
 	/* Cache of TX headers for each TX frame.
