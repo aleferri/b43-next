@@ -3005,9 +3005,10 @@ void b43_phy_ac_clip_det(struct b43_wldev *dev, bool enable)
 		if (dev->phy.rev == 0)
 			b43_phy_write(dev, 0x06da + core * 0x200,
 				      enable ? 0x404e : 0xffff);
+		else if (enable)
+			b43_phy_mask(dev, 0x06d4 + core * 0x200, (u16)~0x4000);
 		else
-			b43_phy_maskset(dev, 0x06d4 + core * 0x200,
-					(u16)~0x4000, enable ? 0 : 0x4000);
+			b43_phy_set(dev, 0x06d4 + core * 0x200, 0x4000);
 		if (enable)
 			phy_ac->status_mask &= ~bit;
 		else
