@@ -93,6 +93,15 @@ ifneq ($(filter ax,$(b43n-phys-built)),)
 bcmn-opts += HOST_SOC_BCA
 endif
 endif
+# The BCA board's NVRAM file (nvram/bca_nvram.c), with the BCA host: in the
+# module, or with B43_NEXT_BCA_NVRAM=m in a module of its own, bca-nvram.
+ifneq ($(filter HOST_SOC_BCA,$(bcmn-opts)),)
+ifeq ($(B43_NEXT_BCA_NVRAM),m)
+b43n-opts += BCA_NVRAM_MODULE
+else
+b43n-opts += BCA_NVRAM
+endif
+endif
 ifneq ($(CONFIG_MAC80211_LEDS),)
 ifneq ($(CONFIG_LEDS_CLASS),)
 b43n-opts += LEDS
@@ -168,6 +177,12 @@ b43-next-$(CONFIG_BCMN_HOST_SOC_BCA) += bcma-next/host_soc_bca.o
 endif
 
 b43-next-$(CONFIG_BCM47XX_NVRAM) += nvram/bcm47xx_sprom.o
+endif
+
+b43-next-$(CONFIG_B43_NEXT_BCA_NVRAM) += nvram/bca_nvram.o
+ifeq ($(CONFIG_B43_NEXT_BCA_NVRAM_MODULE),y)
+obj-m += bca-nvram.o
+bca-nvram-y := nvram/bca_nvram.o
 endif
 
 include $(src)/b43-next/files.mk

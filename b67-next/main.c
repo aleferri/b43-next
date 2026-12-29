@@ -47,6 +47,7 @@
 #include <linux/hrtimer.h>
 #include <linux/jiffies.h>
 #include <linux/ktime.h>
+#include <linux/of_net.h>
 
 #include "b67.h"
 #include "bfgap.h"
@@ -58,6 +59,7 @@
 #include "xmit.h"
 #include "beacon.h"
 #include "plcp.h"
+#include "radio_20704.h"
 #include "rx.h"
 #include "tables_phy_ax.h"
 #include "txrec.h"
@@ -887,8 +889,8 @@ bool b67_tpc_elem(struct b67_wl *wl, u8 *ies, unsigned int len)
 		return false;
 	elem = cfg80211_find_elem(WLAN_EID_TPC_REPORT, ies, len);
 	if (!elem || !elem->datalen ||
-	    b67_phy_ax_power_target(READ_ONCE(wl->chanspec), b67_power_now(wl),
-				    &now))
+	    b67_phy_ax_power_target(wl, READ_ONCE(wl->chanspec),
+				    b67_power_now(wl), &now))
 		return false;
 	/* Of 0.25 dBm, never below 0: x.25 down, x.50 and x.75 up */
 	ies[elem->data - ies] = (now + 2) / 4 + B67_TPC_BEACON_DB;
@@ -943,9 +945,9 @@ static void b67_tx_tpc(struct b67_wl *wl, struct sk_buff *skb)
 	else
 		return;
 	chanspec = READ_ONCE(wl->chanspec);
-	if (b67_phy_ax_power_dbm(chanspec, b67_power_now(wl), &now) ||
-	    b67_phy_ax_power_dbm(chanspec, b67_chanspec_power(wl, chanspec),
-				 &max))
+	if (b67_phy_ax_power_dbm(wl, chanspec, b67_power_now(wl), &now) ||
+	    b67_phy_ax_power_dbm(wl, chanspec,
+				 b67_chanspec_power(wl, chanspec), &max))
 		return;
 	body[at] = now;
 	if (at == B67_TPC_LM_REQ)
@@ -6757,7 +6759,7 @@ static int b67_op_get_txpower(struct ieee80211_hw *hw,
 	/* None set yet, as mac80211 tells it */
 	if (power == INT_MIN)
 		return -EINVAL;
-	return b67_phy_ax_power_dbm(chanspec, power, dbm);
+	return b67_phy_ax_power_dbm(wl, chanspec, power, dbm);
 }
 
 static void b67_op_sw_scan_start(struct ieee80211_hw *hw,
@@ -8337,9 +8339,15 @@ static int b67_probe(struct bcmn_device *core)
 	wl->noise_idx = -1;
 	wl->power = INT_MAX;
 	wl->rts_thresh = B67_RTS_THRESH_OFF;
-	/* Locally administered, one for each bus */
-	wl->addr[0] = 0x02;
-	wl->addr[ETH_ALEN - 1] = core->bus->num;
+	/* The slice's in the device tree, else locally administered, one a bus */
+	err = of_get_mac_address(core->bus->dev->of_node, wl->addr);
+	if (err == -EPROBE_DEFER)
+		goto err_free;
+	if (err) {
+		eth_zero_addr(wl->addr);
+		wl->addr[0] = 0x02;
+		wl->addr[ETH_ALEN - 1] = core->bus->num;
+	}
 
 	/*
 	 * Not bound to a CPU, so that the scheduler runs it on one that is free,
@@ -9115,6 +9123,7 @@ static int b67_core_up(struct b67_wl *wl)
 
 	b67_write32(wl, B67_MMIO_MACCTL,
 		    B67_MACCTL_AWAKE | B67_MACCTL_IHR_ENABLED);
+	wl->mac_enabled = false;
 	b67_write32(wl, B67_MMIO_PSMX_MACCTL, B67_MACCTL_IHR_ENABLED);
 
 	bcmn_core_set_clockmode(core, BCMN_CLKMODE_FAST);
@@ -9505,6 +9514,7 @@ static int b67_psm_start(struct b67_wl *wl)
 	b67_write32(wl, B67_MMIO_GEN_IRQ_REASON, ~0);
 	b67_write32(wl, B67_MMIO_MACCTL, macctl | B67_MACCTL_PSM_JMP0);
 	b67_write32(wl, B67_MMIO_MACCTL, macctl);
+	wl->mac_enabled = false;
 	err = b67_wait_suspended(wl, B67_MMIO_GEN_IRQ_REASON, "PSM");
 	if (err)
 		return err;
@@ -9950,6 +9960,7 @@ static int b67_mac_enable(struct b67_wl *wl)
 		b67_maskset32(wl, B67_MMIO_MACCTL, ~0, wl->filter);
 	macctl = b67_read32(wl, B67_MMIO_MACCTL) | B67_MACCTL_ENABLED;
 	b67_write32(wl, B67_MMIO_MACCTL, macctl);
+	wl->mac_enabled = true;
 	b67_write32(wl, B67_MMIO_GEN_IRQ_REASON, B67_IRQ_MAC_SUSPENDED);
 	timeout = ktime_add_us(ktime_get(), B67_UCODE_ACTIVE_US);
 	for (;;) {
@@ -10484,6 +10495,7 @@ static int b67_core_down(struct b67_wl *wl)
 		if (!fast)
 			err = b67_wait_awake(wl);
 		b67_write32(wl, B67_MMIO_MACCTL, tmp & ~B67_MACCTL_ENABLED);
+		wl->mac_enabled = false;
 	}
 	if (tmp & B67_MACCTL_PSM_RUN && !fast)
 		susp = b67_wait_suspended(wl, B67_MMIO_GEN_IRQ_REASON,
@@ -10870,12 +10882,14 @@ int b67_mac_suspend(struct b67_wl *wl)
 	if (err)
 		return err;
 	b67_maskset32(wl, B67_MMIO_MACCTL, ~B67_MACCTL_ENABLED, 0);
+	wl->mac_enabled = false;
 	return b67_wait_suspended(wl, B67_MMIO_GEN_IRQ_REASON, "PSM");
 }
 
 void b67_mac_resume(struct b67_wl *wl)
 {
 	b67_maskset32(wl, B67_MMIO_MACCTL, ~0, B67_MACCTL_ENABLED);
+	wl->mac_enabled = true;
 	b67_write32(wl, B67_MMIO_GEN_IRQ_REASON, B67_IRQ_MAC_SUSPENDED);
 	if (!b67_tx_enabled() || b67_mgd_ps_doze(wl))
 		b67_maskset32(wl, B67_MMIO_MACCTL, ~B67_MACCTL_AWAKE, 0);
@@ -11245,6 +11259,8 @@ int b67_prepare(struct b67_wl *wl)
 	err = b67_chanspec(wl);
 	if (!err)
 		err = b67_request_all_fw(wl);
+	if (!err)
+		err = b67_phy_ax_nvram_load(wl);
 	if (err)
 		goto out;
 	wl->rx = b67_rx_alloc(wl, b67_band_2g(wl) ?
