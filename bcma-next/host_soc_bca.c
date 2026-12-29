@@ -8,7 +8,6 @@
  * addresses, which the scan moves into the window.
  */
 
-#include <linux/dma-mapping.h>
 #include <linux/io.h>
 #include <linux/module.h>
 #include <linux/of.h>
@@ -301,6 +300,10 @@ static int bcmn_host_soc_bca_probe(struct platform_device *pdev)
 		err = of_property_read_u32(dev->of_node, "brcm,devid", &chip_id);
 		if (err)
 			return dev_err_probe(dev, err, "no brcm,devid\n");
+		/* One of another SoC may have no power, and is not known */
+		if (chip_id != BCMN_CHIP_ID_BCM6764_5G &&
+		    chip_id != BCMN_CHIP_ID_BCM6764_2G)
+			return -ENODEV;
 	}
 
 	host = devm_kzalloc(dev, sizeof(*host), GFP_KERNEL);
@@ -327,11 +330,6 @@ static int bcmn_host_soc_bca_probe(struct platform_device *pdev)
 	err = bcmn_host_soc_bca_get_irqs(pdev, data, host);
 	if (err)
 		return err;
-
-	/* The DMA engines of the slices take 32-bit addresses */
-	err = dma_set_mask_and_coherent(dev, DMA_BIT_MASK(32));
-	if (err)
-		return dev_err_probe(dev, err, "no 32-bit DMA\n");
 
 	if (!dev->pm_domain) {
 		err = devm_pm_domain_attach_list(dev, &bcmn_host_soc_bca_pd_data,
