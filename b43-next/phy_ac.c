@@ -2640,6 +2640,23 @@ static void b43_phy_ac_rev0_txpwr_index(struct b43_wldev *dev)
 }
 
 /*
+ * The low byte of 0x0071. Where the revision says so it goes with pdgain5g on
+ * 5 GHz: 0x96 below 4, 0xdc for 4, the revision's own above (pmap on wl
+ * 7.14.164.18, the same on PHY rev 0 and 1; the R7000's capture has 0x04dc
+ * with 4). 2.4 GHz is not mapped.
+ */
+static u16 b43_phy_ac_r0071_lo(struct b43_wldev *dev)
+{
+	const struct b43_phy_ac_rev *rev = dev->phy.ac->rev;
+	u8 pdgain = dev->dev->bus_sprom->pdgain5g;
+
+	if (!rev->txpwrctrl_0071_pdgain || pdgain > 4 ||
+	    b43_current_band(dev->wl) != NL80211_BAND_5GHZ)
+		return rev->txpwrctrl_0071;
+	return pdgain == 4 ? 0x00dc : 0x0096;
+}
+
+/*
  * The programming half of txpwrctrl_setup(), for sub-band @grp: current
  * index, target power, the est_pwr LUT of every active core and table 0x21.
  * Separate because b43_phy_ac_down() issues the same sequence again, on the
@@ -2716,7 +2733,7 @@ static void b43_phy_ac_txpwrctrl_program(struct b43_wldev *dev,
 
 	rev->txpwr_index(dev);
 
-	b43_phy_maskset(dev, 0x0071, (u16)~0x00ff, rev->txpwrctrl_0071);
+	b43_phy_maskset(dev, 0x0071, (u16)~0x00ff, b43_phy_ac_r0071_lo(dev));
 	b43_phy_maskset(dev, 0x0071, (u16)~0x0700, 0x0400);
 	b43_phy_maskset(dev, 0x0070, (u16)~0x0800, 0);
 	b43_phy_maskset(dev, 0x0070, (u16)~0x0400, rev->txpwrctrl_0070);
@@ -11284,6 +11301,7 @@ B43_CAL_TABLE(b43_phy_ac_cal_entries) = {
 const struct b43_phy_ac_rev b43_phy_ac_rev0 = {
 	.txgain_2g		= b43_actab_txgain_2g_rev0,
 	.txpwrctrl_0071		= 0x00c8,
+	.txpwrctrl_0071_pdgain	= true,
 	.txpwrctrl_0070		= 0x0000,
 	.crs_regs		= b43_phy_ac_crs_regs,
 	.cca_pulse		= b43_phy_ac_rev1_cca_pulse,
@@ -11296,6 +11314,7 @@ const struct b43_phy_ac_rev b43_phy_ac_rev0 = {
 const struct b43_phy_ac_rev b43_phy_ac_rev1 = {
 	.txgain_2g		= b43_actab_txgain_2g_rev1,
 	.txpwrctrl_0071		= 0x00c8,
+	.txpwrctrl_0071_pdgain	= true,
 	.txpwrctrl_0070		= 0x0400,
 	.crs_regs		= b43_phy_ac_crs_regs,
 	.wd_tone		= true,
