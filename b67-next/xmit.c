@@ -203,6 +203,11 @@ MODULE_PARM_DESC(ax_tx_log,
 #define B67_TXQ_METAS			512	/* b67_txq_meta() */
 /* Suppressed ones of a station, beside those of sessions */
 #define B67_TX_HELD_MAX			64
+/*
+ * Those of all stations that wait for a wake (b67_tx_doze()): chosen, more than
+ * four full queues. mac80211 has 512 of its own (TOTAL_MAX_TX_BUFFER)
+ */
+#define B67_TX_DOZED_MAX		2048
 /* mac80211's that wait, at most (b67_tx_frame()) */
 #define B67_TX_WAITING			64
 /*
@@ -4559,7 +4564,7 @@ unsigned long b67_tx_doze(struct b67_tx *tx, struct b67_sta *sta,
 	struct ieee80211_tx_info *info;
 	struct ieee80211_hdr *hdr;
 	unsigned long tids = 0;
-	unsigned int n = 0, more, ac;
+	unsigned int n = 0, more = 0, ac;
 
 	spin_lock_bh(&tx->lock);
 	if (skb_queue_len(held) == *dozed)
@@ -4570,7 +4575,9 @@ unsigned long b67_tx_doze(struct b67_tx *tx, struct b67_sta *sta,
 		if (n++ < *dozed)
 			continue;
 		hdr = (void *)skb->data;
-		if (b67_sta_keeps(sta, hdr)) {
+		if (b67_sta_keeps(sta, hdr) &&
+		    tx->held_dozes + more < B67_TX_DOZED_MAX) {
+			more++;
 			tids |= BIT(ieee80211_get_tid(hdr));
 			if (!air)
 				continue;
@@ -4586,7 +4593,6 @@ unsigned long b67_tx_doze(struct b67_tx *tx, struct b67_sta *sta,
 		tx->held_frames--;
 		b67_tx_filter(tx, skb, sta->slot, tx->gen[sta->slot], done);
 	}
-	more = skb_queue_len(held) - *dozed;
 	tx->dozed += more;
 	tx->held_dozes += more;
 	*dozed += more;
@@ -4602,12 +4608,6 @@ unlock:
 		b67_tx_unpend(tx, air, ac, est[ac]);
 	consume_skb(air);
 	return tids;
-}
-
-/* Whether some wait for the wake of a station: those of b67_tx_doze() */
-bool b67_tx_dozed(struct b67_tx *tx, u8 slot)
-{
-	return READ_ONCE(tx->held_doze[slot]);
 }
 
 /*

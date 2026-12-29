@@ -303,7 +303,6 @@ void b67_tx_twt_sp(struct b67_tx *tx, u8 slot, u8 of, u16 sp);
 unsigned int b67_tx_twt_back(const struct b67_tx *tx, u8 of);
 unsigned long b67_tx_doze(struct b67_tx *tx, struct b67_sta *sta,
 			  struct sk_buff_head *done);
-bool b67_tx_dozed(struct b67_tx *tx, u8 slot);
 void b67_tx_undoze(struct b67_tx *tx, u8 slot);
 void b67_tx_filtered(struct b67_tx *tx, u8 slot,
 		     struct sk_buff_head *done);

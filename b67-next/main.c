@@ -1986,6 +1986,23 @@ static void b67_doze_tids(struct b67_sta *s, unsigned long tids, bool waits)
 }
 
 /*
+ * With the mutex held: the frames of a station that are held are dropped. Of
+ * those that waited for its wake the TIM bit goes, and a BAR at the wake tells
+ * it not to wait for their numbers, in a session that goes on (b67_doze_bars()).
+ */
+static void b67_sta_drop(struct b67_wl *wl, struct b67_sta *s)
+{
+	unsigned long tids = s->doze_tids;
+	unsigned int tid;
+
+	b67_tx_drop(wl->tx, s->slot);
+	for_each_set_bit(tid, &tids, IEEE80211_NUM_TIDS)
+		set_bit(tid, &s->doze_bars);
+	b67_doze_tids(s, tids, false);
+	s->doze_tids = 0;
+}
+
+/*
  * The held frames of one that dozes, which b67_doze_keeps() is true of. Returns
  * whether some have left the airtime in flight, which frames of other stations
  * may wait for.
@@ -1993,22 +2010,11 @@ static void b67_doze_tids(struct b67_sta *s, unsigned long tids, bool waits)
 static bool b67_doze_keep(struct b67_wl *wl, struct b67_sta *s,
 			  struct sk_buff_head *done)
 {
-	bool late = time_after(jiffies, s->doze_since +
-					msecs_to_jiffies(B67_DOZE_KEEP_MS));
-	bool waited = b67_tx_dozed(wl->tx, s->slot);
-	unsigned long tids = s->doze_tids;
-	unsigned int tid;
+	unsigned long tids;
 
-	if (waited && late) {
-		for_each_set_bit(tid, &tids, IEEE80211_NUM_TIDS)
-			set_bit(tid, &s->doze_bars);
-		b67_tx_drop(wl->tx, s->slot);
-	}
-	/* They may have left another way since: with a key */
-	if (!waited || late) {
-		b67_doze_tids(s, s->doze_tids, false);
-		s->doze_tids = 0;
-	}
+	if (s->doze_tids && time_after(jiffies, s->doze_since +
+				       msecs_to_jiffies(B67_DOZE_KEEP_MS)))
+		b67_sta_drop(wl, s);
 	tids = b67_tx_doze(wl->tx, s, done);
 	if (tids && !s->doze_tids)
 		s->doze_since = jiffies;
@@ -4247,7 +4253,7 @@ static void b67_key_clear(struct b67_wl *wl, struct ieee80211_vif *vif,
 	b67_flush(wl, s->slot, -1);
 	mutex_lock(&wl->mutex);
 	/* Not with another key; those of a session have its numbers */
-	b67_tx_drop(wl->tx, s->slot);
+	b67_sta_drop(wl, s);
 	WRITE_ONCE(s->rekeyed, true);
 	frames = b67_tx_key_pending(wl->tx, s->slot);
 	if (frames)
@@ -5252,8 +5258,12 @@ static void b67_op_flush(struct ieee80211_hw *hw, struct ieee80211_vif *vif,
 	}
 	if (drop) {
 		mutex_lock(&wl->mutex);
-		for (slot = 0; slot < B67_STAS; slot++)
-			b67_tx_drop(wl->tx, slot);
+		for (slot = 0; slot < B67_STAS; slot++) {
+			if (wl->ap.sta[slot])
+				b67_sta_drop(wl, wl->ap.sta[slot]);
+			else
+				b67_tx_drop(wl->tx, slot);
+		}
 		mutex_unlock(&wl->mutex);
 	}
 	pending = b67_tx_wait(wl->tx, READ_ONCE(wl->ap.on) ?
@@ -5278,7 +5288,7 @@ static void b67_op_flush_sta(struct ieee80211_hw *hw,
 	struct b67_wl *wl = hw->priv;
 
 	mutex_lock(&wl->mutex);
-	b67_tx_drop(wl->tx, s->slot);
+	b67_sta_drop(wl, s);
 	mutex_unlock(&wl->mutex);
 	b67_flush(wl, s->slot, -1);
 }
