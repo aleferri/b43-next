@@ -1283,10 +1283,27 @@ at 20 MHz, and any capture of a second board.
   not known either. A second board would confirm or disprove it.
 - **Channel 1 sometimes has the chain masks 2 and 2** in `0x05d6` and
   `0x05d8`, in 8 of 64 writes of `vfio-sta-2g6-20`. The driver always writes 1.
-- **Channel 14 has no row in `b43_phy_ac_rev18_tx_limits`.** No capture visits
-  it, so only cfg80211's limit applies there, on all three chains.
+- **Channel 14 is not offered.** No capture visits it, so it has no row in
+  `b43_phy_ac_rev18_tx_limits`.
+- **`b43_phy_ac_rev18_tx_limits` comes from one country,** South Korea. A
+  capture from another one can show if the values depend on it.
 - **Shared memory `0x018a` and `0x018c` have the values of rev 1.** macOS
   writes `0x0188`-`0x018f` as one block, whose values the capture lacks.
+- **Six values differ from `vfio-sta-2g6-20` at the chip start.** Four are the
+  first saves of `0x0416`, `0x0417` and `0x0720`: the capture has more core
+  resets before them. Two are on `0x05ab`, where the driver sets the same bits
+  in fewer writes and ends on the same value.
+- **The temperature has the line of the BCM4352 and BCM4360.** The card reads
+  27 C at the join and 37 C after six minutes of TCP. Another sensor would
+  confirm or disprove it.
+- **The layout of microcode 937** takes the TX header, the template offsets and
+  most shared memory cells from 784. The capture shows the cookie. The receive
+  offset was measured on the card, but not for decrypted frames without
+  PADDING. Next: a capture or a reading for each other cell.
+- **A channel change takes the PHY and the radio down and up,** as on rev 1.
+  macOS only tunes. No loss was seen on channels 4, 6 and 10.
+- **Not tested:** access point mode, beamforming, a weak signal, and transfers
+  longer than one hour.
 
 ## Working rules
 

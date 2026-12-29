@@ -91,16 +91,6 @@ static void b43_phy_ac_radar_work(struct work_struct *work);
 
 /* Basic PHY ops */
 
-/*
- * BCM43602: b43_phy_versioning() lets rev 18 through so that the
- * microcode loads. Its ops are b43_phyops_ac_rev18, so those of b43_phyops_ac
- * that write PHY or radio registers stop on it.
- */
-static bool b43_phy_ac_rev_supported(struct b43_wldev *dev)
-{
-	return dev->phy.rev <= 1;
-}
-
 int b43_phy_ac_allocate(struct b43_wldev *dev, const struct b43_phy_ac_rev *rev)
 {
 	struct b43_phy_ac *phy_ac;
@@ -2350,8 +2340,8 @@ static u16 b43_phy_ac_locale_20in_ceiling(struct b43_phy_ac *ac)
 
 /*
  * Regulatory ceiling for the configuration in quarter-dBm, 0 when none
- * applies: QDB(ch->max_power) - antgain clamped at zero, an upper bound on
- * the SROM limit as in brcmsmac, over every 20 MHz channel a bonded
+ * applies: QDB(ch->max_power) - antgain, at least 1, an upper bound on the
+ * SROM limit as in brcmsmac, over every 20 MHz channel a bonded
  * configuration occupies. cfg80211's max_power is EIRP, so the antenna gain
  * comes off.
  *
@@ -2391,8 +2381,8 @@ static u16 b43_phy_ac_reg_ceiling(struct b43_wldev *dev)
 			continue;
 
 		lim = INT_TO_Q52(sub->max_power) - antgain;
-		if (lim < 0)
-			lim = 0;
+		if (lim < 1)
+			lim = 1;
 		if (lim < best)
 			best = lim;
 	}
@@ -2404,8 +2394,8 @@ static u16 b43_phy_ac_reg_ceiling(struct b43_wldev *dev)
 	if (dev->phy.desired_txpower > 0) {
 		int lim = INT_TO_Q52(dev->phy.desired_txpower) - antgain;
 
-		if (lim < 0)
-			lim = 0;
+		if (lim < 1)
+			lim = 1;
 		if (lim < best)
 			best = lim;
 	}
@@ -6655,13 +6645,6 @@ static int b43_phy_ac_op_init(struct b43_wldev *dev)
 		return -EOPNOTSUPP;
 	}
 
-	/* BCM43602: no PHY init for rev 18 yet; stop before any PHY write */
-	if (!b43_phy_ac_rev_supported(dev)) {
-		b43err(dev->wl, "AC-PHY rev %u: PHY init not implemented\n",
-		       dev->phy.rev);
-		return -EOPNOTSUPP;
-	}
-
 	if (dev->dev->chip_id != 0x4352 && dev->dev->chip_id != 0x4360) {
 		b43err(dev->wl,
 		       "AC-PHY: chip 0x%04x not in the implemented acphychipid dispatch {0x4352,0x4360}\n",
@@ -6982,9 +6965,6 @@ static void b43_phy_ac_op_switch_analog(struct b43_wldev *dev, bool on)
 	bool attach = on && !dev->phy.ac->attach_preamble_done;
 
 	B43_AC_FN();
-	/* BCM43602: no analog or preamble writes on rev 18 */
-	if (!b43_phy_ac_rev_supported(dev))
-		return;
 	b43_phy_ac_switch_analog_once(dev, on, attach);
 
 	if (attach) {
@@ -7004,9 +6984,6 @@ static void b43_phy_ac_op_switch_analog(struct b43_wldev *dev, bool on)
 static void b43_phy_ac_op_software_rfkill(struct b43_wldev *dev, bool blocked)
 {
 	B43_AC_FN();
-	/* BCM43602: no radio writes on rev 18 */
-	if (!b43_phy_ac_rev_supported(dev))
-		return;
 	if (dev->dev->chip_id != 0x4352 && dev->dev->chip_id != 0x4360) {
 		b43err(dev->wl,	"AC-PHY: chip 0x%04x not in the implemented {0x4352,0x4360}\n",
 			dev->dev->chip_id);
