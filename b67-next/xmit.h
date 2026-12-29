@@ -295,7 +295,6 @@ unsigned int b67_tx_held(struct b67_tx *tx);
 unsigned int b67_tx_status_pm(struct b67_tx *tx);
 bool b67_tx_slot_held(struct b67_tx *tx, u8 slot);
 bool b67_tx_tid_busy(struct b67_tx *tx, u8 slot, const u8 *addr, u8 tid);
-bool b67_tx_blocked(struct b67_tx *tx, u8 slot);
 bool b67_tx_again(struct b67_tx *tx, struct b67_sta *sta);
 int b67_tx_twt_alloc(struct b67_tx *tx);
 void b67_tx_twt(struct b67_tx *tx, u8 slot, bool on);

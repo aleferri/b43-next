@@ -418,7 +418,7 @@ static const struct {
  * goes down a step with the record, so twice that, as ath9k's posts of one.
  */
 #define B67_TX_TWT_TRIES		30
-/* How long these wait for what is in flight, and newer frames for them */
+/* How long these wait for what is in flight */
 #define B67_TX_AGAIN_MS			500
 
 /*
@@ -2036,17 +2036,6 @@ unsigned int b67_tx_wait(struct b67_tx *tx, int slot, int tid,
 }
 
 /*
- * Whether the station's are ones that newer frames must not go before; with
- * the lock held
- */
-static bool __b67_tx_blocked(const struct b67_tx *tx, u8 slot)
-{
-	return test_bit(slot, tx->held_first) &&
-	       time_before(jiffies, tx->held_since[slot] +
-				    msecs_to_jiffies(B67_TX_AGAIN_MS));
-}
-
-/*
  * Whether MPDUs of a station's sessions of the access category are in flight,
  * whose TX status is to come, and in @done how many had theirs. Not of a TWT
  * member: theirs may wait for its next service period. With the pull lock but
@@ -2073,10 +2062,9 @@ static bool __b67_tx_unrated(const struct b67_tx *tx,
 
 /* b67_tx_admit() with the lock held */
 static bool __b67_tx_admit(struct b67_tx *tx, unsigned int ac,
-			   struct b67_sta *sta, bool first,
-			   enum b67_turn *end)
+			   struct b67_sta *sta, enum b67_turn *end)
 {
-	if (first && sta && __b67_tx_blocked(tx, sta->slot))
+	if (sta && test_bit(sta->slot, tx->held_first))
 		*end = B67_TURN_HELD;
 	else if (!__b67_tx_room(tx, ac))
 		*end = B67_TURN_ROOM;
@@ -2092,11 +2080,11 @@ static bool __b67_tx_admit(struct b67_tx *tx, unsigned int ac,
 
 /*
  * Whether the next frame of a turn of a station's TX queue goes, in one look
- * under the lock: on the first one not if the station's frames that came back
- * go first (B67_TURN_HELD); then not without room for the access category
- * (B67_TURN_ROOM), nor without it for the station (B67_TURN_FULL): on its
- * queue, or for more frames while mac80211 knows no rate of it. @end says which
- * when it does not. The first one begins the turn. After a frame that was
+ * under the lock: not if some of the station's came back and go first, also in
+ * the middle of the turn (B67_TURN_HELD); nor without room for the access
+ * category (B67_TURN_ROOM), nor without it for the station (B67_TURN_FULL): on
+ * its queue, or for more frames while mac80211 knows no rate of it. @end says
+ * which when it does not. The first one begins the turn. After a frame that was
  * posted with B67_TX_F_LOOK, the look is the one that b67_tx_frame() had in its
  * hold of the lock: what makes room after it, as a TX status, is followed by a
  * round of its own. With the pull lock held.
@@ -2116,7 +2104,7 @@ bool b67_tx_admit(struct b67_tx *tx, unsigned int ac, struct b67_sta *sta,
 		tx->turn.rc = NULL;
 	tx->turn.ac = ac;
 	spin_lock_bh(&tx->lock);
-	admit = __b67_tx_admit(tx, ac, sta, first, end);
+	admit = __b67_tx_admit(tx, ac, sta, end);
 	spin_unlock_bh(&tx->lock);
 	return admit;
 }
@@ -3071,7 +3059,7 @@ int b67_tx_frame(struct b67_tx *tx, struct sk_buff *skb,
 	if (amsdu && !(flags & B67_TX_F_AGAIN))
 		b67_tx_amsdu_count(tx, sta, msdus);
 	if (flags & B67_TX_F_LOOK) {
-		tx->turn.admit = __b67_tx_admit(tx, tx->turn.ac, sta, false,
+		tx->turn.admit = __b67_tx_admit(tx, tx->turn.ac, sta,
 						&tx->turn.end);
 		tx->turn.looked = true;
 	}
@@ -4323,14 +4311,13 @@ bool b67_tx_tid_busy(struct b67_tx *tx, u8 slot, const u8 *addr, u8 tid)
 	return busy;
 }
 
-bool b67_tx_blocked(struct b67_tx *tx, u8 slot)
+static void __b67_tx_held_take(struct b67_tx *tx, u8 slot,
+			       struct sk_buff_head *list)
 {
-	bool blocked;
-
-	spin_lock_bh(&tx->lock);
-	blocked = __b67_tx_blocked(tx, slot);
-	spin_unlock_bh(&tx->lock);
-	return blocked;
+	tx->held_frames -= skb_queue_len(&tx->held[slot]);
+	skb_queue_splice_init(&tx->held[slot], list);
+	__clear_bit(slot, tx->held_pmq);
+	__clear_bit(slot, tx->held_first);
 }
 
 static void b67_tx_held_take(struct b67_tx *tx, u8 slot,
@@ -4338,10 +4325,7 @@ static void b67_tx_held_take(struct b67_tx *tx, u8 slot,
 {
 	__skb_queue_head_init(list);
 	spin_lock_bh(&tx->lock);
-	tx->held_frames -= skb_queue_len(&tx->held[slot]);
-	skb_queue_splice_init(&tx->held[slot], list);
-	__clear_bit(slot, tx->held_pmq);
-	__clear_bit(slot, tx->held_first);
+	__b67_tx_held_take(tx, slot, list);
 	spin_unlock_bh(&tx->lock);
 }
 
@@ -4375,24 +4359,36 @@ static bool b67_tx_is_to(const struct sk_buff *skb,
  * To a station that is awake: they are posted again, if there are any. Those
  * that newer ones wait for do it for what is in flight, some of which may come
  * back. Those that find no place in the queue, or TX closed, stay held, for a
- * status or b67_tx_open(). Returns whether there were suppressed ones, once
- * all have gone. Its counts are added with the lock held, as the TX statuses'
- * run at once.
+ * status or b67_tx_open(). With the pull lock held, as the pulls on another CPU
+ * would post newer ones between them: the hardware makes no A-MPDU of such a
+ * mix, and the station drops the older ones, which are behind its window. They
+ * are looked at with it held too: while this waits for it, more may come back.
+ * Returns whether there were suppressed ones, once all have gone. Its counts
+ * are added with the lock held, as the TX statuses' run at once.
  */
 bool b67_tx_again(struct b67_tx *tx, struct b67_sta *sta)
 {
-	bool pmq = test_bit(sta->slot, tx->held_pmq);
-	bool first = test_bit(sta->slot, tx->held_first);
 	unsigned int gone = 0, again = 0, reposted = 0;
+	bool pmq, first, flushed;
 	struct sk_buff_head held;
 	struct sk_buff *skb;
-	bool flushed;
 	int err;
 
-	if (b67_tx_blocked(tx, sta->slot) &&
-	    b67_tx_slot_pending(tx, sta->slot))
+	__skb_queue_head_init(&held);
+	spin_lock_bh(&tx->wl->pull_lock);
+	spin_lock_bh(&tx->lock);
+	pmq = test_bit(sta->slot, tx->held_pmq);
+	first = test_bit(sta->slot, tx->held_first);
+	/* What is in flight for longer than that has lost its TX status */
+	if (first && tx->slot_pending[sta->slot] &&
+	    time_before(jiffies, tx->held_since[sta->slot] +
+				 msecs_to_jiffies(B67_TX_AGAIN_MS))) {
+		spin_unlock_bh(&tx->lock);
+		spin_unlock_bh(&tx->wl->pull_lock);
 		return false;
-	b67_tx_held_take(tx, sta->slot, &held);
+	}
+	__b67_tx_held_take(tx, sta->slot, &held);
+	spin_unlock_bh(&tx->lock);
 	while ((skb = __skb_dequeue(&held))) {
 		if (!b67_tx_is_to(skb, sta)) {
 			gone++;
@@ -4420,6 +4416,7 @@ bool b67_tx_again(struct b67_tx *tx, struct b67_sta *sta)
 	tx->again += again;
 	tx->flushed += reposted;
 	spin_unlock_bh(&tx->lock);
+	spin_unlock_bh(&tx->wl->pull_lock);
 	return pmq;
 }
 
