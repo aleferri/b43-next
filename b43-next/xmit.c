@@ -2092,9 +2092,10 @@ static struct sk_buff *b43_rx_amsdu(struct b43_wldev *dev,
 		return NULL;
 	}
 	skb_put_data(head, skb->data, skb->len);
-	dev_kfree_skb_any(skb);
-	if (type != B43_RX_AGG_LAST)
+	if (type != B43_RX_AGG_LAST) {
+		dev_kfree_skb_any(skb);
 		return NULL;
+	}
 
 	dev->rx_amsdu = NULL;
 	if (b43_rx_amsdu_by_last(dev)) {
@@ -2102,14 +2103,17 @@ static struct sk_buff *b43_rx_amsdu(struct b43_wldev *dev,
 			      B43_RX_MAC_PADDING;
 
 		if (head->len != b43_rx_amsdu_len(head, first))
-			goto drop_head;
+			goto drop;
+		/* *rxhdr is in the last piece: free that only after this. */
 		memcpy(first, *rxhdr, sizeof(*first));
+		dev_kfree_skb_any(skb);
 		macstat &= ~(B43_RX_MAC_AMSDU | B43_RX_MAC_AGGTYPE |
 			     B43_RX_MAC_PADDING);
 		first->format_598.mac_status = cpu_to_le32(macstat | padding);
 		*rxhdr = first;
 		return head;
 	}
+	dev_kfree_skb_any(skb);
 	macstat = le32_to_cpu(first->format_598.mac_status) |
 		  dev->rx_amsdu_err;
 	first->format_598.mac_status = cpu_to_le32(macstat);
@@ -2118,7 +2122,6 @@ static struct sk_buff *b43_rx_amsdu(struct b43_wldev *dev,
 
 drop:
 	dev_kfree_skb_any(skb);
-drop_head:
 	b43dbg(dev->wl, "RX: Dropping incomplete A-MSDU\n");
 	dev_kfree_skb_any(head);
 	dev->rx_amsdu = NULL;
