@@ -301,6 +301,7 @@ int b67_tx_twt_alloc(struct b67_tx *tx);
 void b67_tx_twt(struct b67_tx *tx, u8 slot, bool on);
 void b67_tx_twt_sp(struct b67_tx *tx, u8 slot, u8 of, u16 sp);
 unsigned int b67_tx_twt_back(const struct b67_tx *tx, u8 of);
+bool b67_tx_doze_full(struct b67_tx *tx);
 unsigned long b67_tx_doze(struct b67_tx *tx, struct b67_sta *sta,
 			  struct sk_buff_head *done);
 void b67_tx_undoze(struct b67_tx *tx, u8 slot);

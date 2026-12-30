@@ -1968,12 +1968,19 @@ void b67_ap_pmq(struct b67_wl *wl)
 /*
  * Whether the held frames of a station that dozes wait here for its wake
  * (b67_tx_doze()). Not of one that asks for its frames one by one, with
- * PS-Polls or by U-APSD, for which mac80211 has them.
+ * PS-Polls or by U-APSD, for which mac80211 has them. Nor of one that falls
+ * asleep as too many wait already. That holds for the whole doze: of a TID with
+ * frames in both places the newer ones might go out first, and the station
+ * takes none of the older numbers after them.
  */
-static bool b67_doze_keeps(const struct b67_sta *s)
+static bool b67_doze_keeps(struct b67_wl *wl, struct b67_sta *s)
 {
-	return s->client && !READ_ONCE(s->polls) && !s->twt &&
-	       !b67_sta_to_sta(s)->uapsd_queues;
+	if (!s->client || READ_ONCE(s->polls) || s->twt ||
+	    b67_sta_to_sta(s)->uapsd_queues)
+		return false;
+	if (!s->doze_tids && b67_tx_doze_full(wl->tx))
+		WRITE_ONCE(s->doze_full, true);
+	return !READ_ONCE(s->doze_full);
 }
 
 /* mac80211 sets the station's TIM bit for the TIDs of its frames that wait here */
@@ -2069,7 +2076,7 @@ bool b67_ap_held(struct b67_wl *wl, struct sk_buff_head *done)
 		if (time_after(jiffies, ap->again_at[slot] +
 					msecs_to_jiffies(B67_AGAIN_MS)))
 			ap->again[slot] = 0;
-		if (s && dozing && READ_ONCE(s->ps) && b67_doze_keeps(s)) {
+		if (s && dozing && READ_ONCE(s->ps) && b67_doze_keeps(wl, s)) {
 			kept |= b67_doze_keep(wl, s, done);
 			continue;
 		}
@@ -5808,6 +5815,7 @@ static void b67_op_sta_notify(struct ieee80211_hw *hw,
 	if (cmd == STA_NOTIFY_AWAKE) {
 		WRITE_ONCE(s->wakes, s->wakes + 1);
 		WRITE_ONCE(s->doze_told, false);
+		WRITE_ONCE(s->doze_full, false);
 		b67_doze_bars(s, vif);
 	} else {
 		/* One marked as it woke: now it would pass frames that wait */

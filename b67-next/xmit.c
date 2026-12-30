@@ -204,8 +204,10 @@ MODULE_PARM_DESC(ax_tx_log,
 /* Suppressed ones of a station, beside those of sessions */
 #define B67_TX_HELD_MAX			64
 /*
- * Those of all stations that wait for a wake (b67_tx_doze()): chosen, more than
- * four full queues. mac80211 has 512 of its own (TOTAL_MAX_TX_BUFFER)
+ * If so many of all stations wait for a wake (b67_tx_doze()), those of the next
+ * one that falls asleep are mac80211's: chosen, more than four full queues. What
+ * is in flight to the others comes on top. mac80211 has 512 of its own
+ * (TOTAL_MAX_TX_BUFFER)
  */
 #define B67_TX_DOZED_MAX		2048
 /* mac80211's that wait, at most (b67_tx_frame()) */
@@ -4337,6 +4339,12 @@ unsigned int b67_tx_held(struct b67_tx *tx)
 	return READ_ONCE(tx->held_frames);
 }
 
+/* Whether so many wait for a wake that those of one more station do not */
+bool b67_tx_doze_full(struct b67_tx *tx)
+{
+	return READ_ONCE(tx->held_dozes) >= B67_TX_DOZED_MAX;
+}
+
 /* Whether some are held but those that wait for a station's wake */
 bool b67_tx_came_back(struct b67_tx *tx)
 {
@@ -4575,8 +4583,7 @@ unsigned long b67_tx_doze(struct b67_tx *tx, struct b67_sta *sta,
 		if (n++ < *dozed)
 			continue;
 		hdr = (void *)skb->data;
-		if (b67_sta_keeps(sta, hdr) &&
-		    tx->held_dozes + more < B67_TX_DOZED_MAX) {
+		if (b67_sta_keeps(sta, hdr)) {
 			more++;
 			tids |= BIT(ieee80211_get_tid(hdr));
 			if (!air)

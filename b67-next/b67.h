@@ -741,10 +741,12 @@ struct b67_sta {
 	 * else those of its sessions wait for its wake here (b67_ap_held()),
 	 * of these TIDs, the first since then: with the mutex held. mac80211
 	 * was told of the TIDs, but forgets them at a wake. If it did not wake
-	 * for too long, a BAR of each of the last ones is due as it does.
+	 * for too long, a BAR of each of the last ones is due as it does. With
+	 * doze_full mac80211 has those of this doze too: too many waited already.
 	 */
 	bool polls;
 	bool doze_told;
+	bool doze_full;
 	u16 doze_tids;
 	unsigned long doze_since;
 	unsigned long doze_bars;
