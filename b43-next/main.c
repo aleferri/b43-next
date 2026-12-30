@@ -976,18 +976,34 @@ static void b43_write_macaddr_template_ac(struct b43_wldev *dev, const u8 *mac)
 			  get_unaligned_le16(mac + 4));
 }
 
+static bool b43_mbss_shm(struct b43_wldev *dev);
+static const u8 *b43_mbss_shm_pick(struct b43_wl *wl, const u8 **block);
+
 static void b43_write_mac_bssid_templates(struct b43_wldev *dev)
 {
 	const u8 *mac;
 	const u8 *bssid;
+	const u8 *block;
 	u8 mac_bssid[ETH_ALEN * 2] __aligned(2);
 	int i;
 	u32 tmp;
 
 	bssid = dev->wl->bssid;
 	mac = dev->wl->mac_addr;
+	if (b43_mbss_shm(dev))
+		mac = b43_mbss_shm_pick(dev->wl, &block);
 
-	b43_macfilter_set(dev, B43_MACFILTER_BSSID, bssid);
+	/*
+	 * Without the wide address match table the BSSID register is the only
+	 * place for the BSSID of a station's AP, and without it none of that
+	 * AP's group frames arrive. The APs beside it do without: what they
+	 * receive carries their own address as the receiver.
+	 */
+	if (dev->wl->sta_vif && !b43_amt_wide(dev) &&
+	    !is_zero_ether_addr(dev->wl->sta_bssid))
+		b43_macfilter_set(dev, B43_MACFILTER_BSSID, dev->wl->sta_bssid);
+	else
+		b43_macfilter_set(dev, B43_MACFILTER_BSSID, bssid);
 
 	/* On the AC the station address goes to B43_TPL_AC_MACADDR. */
 	if (dev->phy.type == B43_PHYTYPE_AC)
@@ -1184,6 +1200,8 @@ static int b43_mbss_slot(struct b43_wl *wl, const struct ieee80211_vif *vif)
 	return -1;
 }
 
+static void b43_mbss_shm_upload(struct b43_wldev *dev);
+
 /*
  * The rows of a station beside APs: its address as the receiver address, and
  * the BSSID of its AP, which is not the BSSID of the radio.
@@ -1194,6 +1212,12 @@ static void b43_sta_amt_upload(struct b43_wldev *dev)
 
 	if (!wl->sta_vif)
 		return;
+	if (!b43_amt_wide(dev)) {
+		/* The BCM4331: self port, address block and BSSID register */
+		b43_mbss_shm_upload(dev);
+		b43_write_mac_bssid_templates(dev);
+		return;
+	}
 	b43_amt_write(dev, B43_AMT_STA_SELF, wl->sta_vif->addr, B43_AMT_F_SELF);
 	if (is_zero_ether_addr(wl->sta_bssid))
 		b43_amt_write(dev, B43_AMT_STA_BSSID, NULL, 0);
@@ -1229,15 +1253,55 @@ static bool b43_mbss_shm(struct b43_wldev *dev)
 	       dev->fw.rev == B43_MBSS_SHM_FW_REV;
 }
 
-/* The address of the first further AP, which sets their block */
-static const u8 *b43_mbss_block(struct b43_wl *wl)
+static bool b43_mbss_same_block(const u8 *a, const u8 *b)
 {
-	unsigned int i;
+	return !memcmp(a, b, ETH_ALEN - 1) &&
+	       !((a[5] ^ b[5]) & ~(B43_MBSS_MAX - 1));
+}
 
+/*
+ * Which address goes to the MACFILTER self port, and which block the others
+ * are matched by. The port takes any address, the block only four adjacent
+ * ones, so what counts is the addresses and not which interface came first:
+ * a station with the factory address takes the port when the APs beside it
+ * have block addresses. The first AP keeps the port wherever that works.
+ * The template RAM gets the address of the port too, as the two are the same
+ * with one interface.
+ */
+static const u8 *b43_mbss_shm_pick(struct b43_wl *wl, const u8 **block)
+{
+	const u8 *a[B43_MBSS_MAX + 1];
+	unsigned int i, self, n = 0;
+
+	a[n++] = wl->mac_addr;
 	for (i = 0; i < ARRAY_SIZE(wl->mbss_vif); i++)
 		if (wl->mbss_vif[i])
-			return wl->mbss_vif[i]->addr;
-	return NULL;
+			a[n++] = wl->mbss_vif[i]->addr;
+	if (wl->sta_vif)
+		a[n++] = wl->sta_vif->addr;
+
+	*block = NULL;
+	if (n == 1)
+		return a[0];
+	for (self = 0; self < n; self++) {
+		*block = a[self ? 0 : 1];
+		for (i = 0; i < n; i++)
+			if (i != self && !b43_mbss_same_block(a[i], *block))
+				break;
+		if (i == n)
+			return a[self];
+	}
+	*block = a[1];
+	return a[0];
+}
+
+static void b43_mbss_shm_check(struct b43_wl *wl, const u8 *self,
+			       const u8 *block, const struct ieee80211_vif *vif)
+{
+	if (vif && !ether_addr_equal(vif->addr, self) &&
+	    !b43_mbss_same_block(vif->addr, block))
+		b43warn(wl, "Interface %pM gets no frames: outside the address block of %pM\n",
+			vif->addr, block);
 }
 
 /*
@@ -1253,11 +1317,13 @@ static void b43_mbss_shm_upload(struct b43_wldev *dev)
 {
 	struct b43_wl *wl = dev->wl;
 	u16 mask = B43_MBSS_MAX - 1;
-	const u8 *m;
+	const u8 *m, *self;
+	unsigned int i;
 
 	if (!b43_mbss_shm(dev))
 		return;
-	m = b43_mbss_block(wl);
+	self = b43_mbss_shm_pick(wl, &m);
+	b43_macfilter_set(dev, B43_MACFILTER_SELF, self);
 	if (!m) {
 		b43_shm_write16(dev, B43_SHM_SHARED, B43_SHM_SH_MBSS_BASE, 0);
 		b43_shm_write16(dev, B43_SHM_SHARED, B43_SHM_SH_MBSS_BASE + 2, 0);
@@ -1272,18 +1338,23 @@ static void b43_mbss_shm_upload(struct b43_wldev *dev)
 	b43_shm_write16(dev, B43_SHM_SHARED, B43_SHM_SH_MBSS_BASE + 4,
 			m[4] | (m[5] & ~mask) << 8);
 	b43_shm_write16(dev, B43_SHM_SHARED, B43_SHM_SH_MBSS_MASK, mask);
-	b43dbg(wl, "Multi-AP: base %pM mask 0x%x\n", m, mask);
+	for (i = 0; i < ARRAY_SIZE(wl->mbss_vif); i++)
+		b43_mbss_shm_check(wl, self, m, wl->mbss_vif[i]);
+	b43_mbss_shm_check(wl, self, m, wl->sta_vif);
+	b43dbg(wl, "Multi-AP: self %pM base %pM mask 0x%x\n", self, m, mask);
 }
 
 /* A further AP's row in the wide table, or the BCM4331's base address */
 static void b43_mbss_match(struct b43_wldev *dev, unsigned int i,
 			   const u8 *addr)
 {
-	if (b43_amt_wide(dev))
+	if (b43_amt_wide(dev)) {
 		b43_amt_write(dev, B43_AMT_MBSS(i), addr,
 			      addr ? B43_AMT_F_MBSS : 0);
-	else
+	} else {
 		b43_mbss_shm_upload(dev);
+		b43_write_mac_bssid_templates(dev);
+	}
 }
 
 static void b43_upload_card_macaddress(struct b43_wldev *dev)
@@ -1291,7 +1362,8 @@ static void b43_upload_card_macaddress(struct b43_wldev *dev)
 	b43_mbss_amt_upload(dev);
 	b43_mbss_shm_upload(dev);
 	b43_write_mac_bssid_templates(dev);
-	b43_macfilter_set(dev, B43_MACFILTER_SELF, dev->wl->mac_addr);
+	if (!b43_mbss_shm(dev))
+		b43_macfilter_set(dev, B43_MACFILTER_SELF, dev->wl->mac_addr);
 	if (dev->phy.type == B43_PHYTYPE_AC) {
 		b43_write_macaddr_template_ac(dev, dev->wl->mac_addr);
 		b43_shm_macaddr_set(dev, dev->wl->mac_addr);
@@ -1842,10 +1914,11 @@ void b43_power_saving_ctl_bits(struct b43_wldev *dev, unsigned int ps_flags)
 	 * As the HT-PHY's stock driver: on an AP that does not beacon yet
 	 * it lets the ucode sleep whenever it enables the MAC (MACCONTROL
 	 * 0x00160403, AWAKE clear, six times between `wl ssid` and `wl bss up`
-	 * on the R6400 v1), and wakes it for the suspend after.
+	 * on the R6400 v1), and wakes it for the suspend after. Not with a
+	 * station beside it, which has its own AP to listen to.
 	 */
 	if (dev->phy.type == B43_PHYTYPE_HT && !(ps_flags & B43_PS_AWAKE) &&
-	    b43_is_mode(dev->wl, NL80211_IFTYPE_AP) &&
+	    b43_is_mode(dev->wl, NL80211_IFTYPE_AP) && !dev->wl->sta_vif &&
 	    !(dev->wl->vif && dev->wl->vif->bss_conf.enable_beacon))
 		awake = false;
 
@@ -4557,6 +4630,9 @@ static int b43_ps_timeout(struct b43_wl *wl)
  * wakes the station up and restarts the timeout. In static power save,
  * frames keep PM and the AP sends a buffered frame after a PS-Poll. Only
  * the cores of b43_ps_core() run power save.
+ *
+ * A station beside APs has none, but mac80211 still tells its AP with a null
+ * frame when a scan leaves the channel, and with another one on the return.
  */
 void b43_tx_update_hwps(struct b43_wldev *dev, struct sk_buff *skb)
 {
@@ -4565,6 +4641,15 @@ void b43_tx_update_hwps(struct b43_wldev *dev, struct sk_buff *skb)
 	struct ieee80211_hdr *hdr = (struct ieee80211_hdr *)skb->data;
 	bool hwps, ps_poll;
 
+	if (wl->sta_vif && b43_ps_core(dev)) {
+		if (ieee80211_is_any_nullfunc(hdr->frame_control) &&
+		    !(info->flags & IEEE80211_TX_CTL_INJECTED) &&
+		    ether_addr_equal(hdr->addr1, wl->sta_bssid)) {
+			dev->hwps = ieee80211_has_pm(hdr->frame_control);
+			b43_power_saving_ctl_bits(dev, 0);
+		}
+		return;
+	}
 	/* TODO: opensource firmware */
 	if (!b43_ps_core(dev) || !b43_is_mode(wl, NL80211_IFTYPE_STATION) ||
 	    info->flags & IEEE80211_TX_CTL_INJECTED ||
@@ -5694,8 +5779,8 @@ static int b43_switch_bandwidth(struct b43_wldev *dev)
  * frame is answered in CCK. A station is added with the mandatory rates,
  * CCK ones among them, and keeps them until it associates. Keep CCK
  * reception while scanning, as other APs beacon at 1 Mbit/s, and while a
- * monitor interface is up. Not as a station: what its AP sends in CCK is up
- * to the AP, whatever rates it announces.
+ * monitor interface is up. Not as a station, nor with one beside the APs:
+ * what its AP sends in CCK is up to that AP, whatever rates it announces.
  */
 struct b43_cck_peers {
 	/* A station that changes state, counted as @present says */
@@ -5734,7 +5819,7 @@ static void b43_update_cck_rx(struct b43_wldev *dev, struct ieee80211_sta *sta,
 	if (vif && !wl->radiotap_enabled && !wl->cck_scanning &&
 	    b43_current_band(wl) == NL80211_BAND_2GHZ &&
 	    vif->bss_conf.basic_rates &&
-	    vif->type == NL80211_IFTYPE_AP) {
+	    vif->type == NL80211_IFTYPE_AP && !wl->sta_vif) {
 		sband = wl->hw->wiphy->bands[NL80211_BAND_2GHZ];
 		for (i = 0; sband && i < sband->n_bitrates; i++)
 			if (b43_is_cck_rate(sband->bitrates[i].hw_value))
@@ -6429,8 +6514,8 @@ static int b43_op_set_key(struct ieee80211_hw *hw, enum set_key_cmd cmd,
 					      key->hw_key_idx - B43_NR_GROUP_KEYS);
 		} else if (b43_mbss_slot(wl, vif) >= 0 && !b43_amt_wide(dev)) {
 			/*
-			 * The BCM4331 has one set of group key slots and no
-			 * per-row ones: a further AP's group key stays with
+			 * The BCM4331 has one set of group key slots, the
+			 * first AP's: a further AP's group key stays with
 			 * mac80211, which encrypts its multicast in software.
 			 */
 			return -EOPNOTSUPP;
@@ -7689,9 +7774,10 @@ err_busdown:
 
 /*
  * A station beside APs, on their channel: the AC with the wide address match
- * table only. The radio runs as an AP, so a station that was there first
- * makes room for the AP as the first interface (b43_sta_step_aside()), and
- * takes its place again when the last AP goes.
+ * table, and the BCM4331 with the multi-BSSID ucode. The radio runs as an
+ * AP, so a station that was there first makes room for the AP as the first
+ * interface (b43_sta_step_aside()), and takes its place again when the last
+ * AP goes.
  */
 static void b43_sta_beside(struct b43_wldev *dev, struct ieee80211_vif *vif)
 {
@@ -7746,6 +7832,22 @@ static void b43_sta_step_aside(struct b43_wldev *dev)
 	unsigned int i;
 
 	/*
+	 * An AP stays awake. End the station's power save here, while it still
+	 * has the radio: from now on the null frame no longer clears HWPS
+	 * (b43_tx_update_hwps()), and the ucode would set PM in every frame.
+	 * b43_ps_update() starts it again when the station is alone.
+	 */
+	if (b43_ps_core(dev)) {
+		bool told = dev->hwps && wl->vif->cfg.assoc;
+
+		dev->hwps = false;
+		dev->ps_poll = false;
+		b43_ps_update(dev, false);
+		if (told)
+			b43_ps_send_null(wl, false);
+	}
+
+	/*
 	 * Its group keys go back to mac80211, which decrypts in software what
 	 * comes up encrypted. WEP keys stay, its transmissions use them.
 	 */
@@ -7765,7 +7867,15 @@ static void b43_sta_beside_clear(struct b43_wldev *dev)
 
 	wl->sta_vif = NULL;
 	eth_zero_addr(wl->sta_bssid);
-	if (b43_status(dev) >= B43_STAT_INITIALIZED) {
+	if (b43_ps_core(dev) && dev->hwps) {
+		dev->hwps = false;
+		if (b43_status(dev) >= B43_STAT_INITIALIZED)
+			b43_power_saving_ctl_bits(dev, 0);
+	}
+	if (b43_status(dev) >= B43_STAT_INITIALIZED && !b43_amt_wide(dev)) {
+		b43_mbss_shm_upload(dev);
+		b43_write_mac_bssid_templates(dev);
+	} else if (b43_status(dev) >= B43_STAT_INITIALIZED) {
 		b43_amt_write(dev, B43_AMT_STA_SELF, NULL, 0);
 		b43_amt_write(dev, B43_AMT_STA_BSSID, NULL, 0);
 	}
@@ -7773,7 +7883,26 @@ static void b43_sta_beside_clear(struct b43_wldev *dev)
 
 static bool b43_sta_beside_ok(struct b43_wldev *dev)
 {
-	return dev->phy.type == B43_PHYTYPE_AC && b43_amt_wide(dev);
+	return (dev->phy.type == B43_PHYTYPE_AC && b43_amt_wide(dev)) ||
+	       (dev->phy.type == B43_PHYTYPE_HT && b43_mbss_shm(dev));
+}
+
+/*
+ * A station masks its first TBTT interrupt (handle_irq_tbtt_indication()),
+ * but the further APs' beacons and the channel switch countdown of an AP run
+ * on it. The core is not always initialized again in between.
+ */
+static void b43_unmask_tbtt(struct b43_wldev *dev)
+{
+	struct b43_wl *wl = dev->wl;
+
+	if (b43_status(dev) < B43_STAT_STARTED)
+		return;
+	guard(spinlock_irq)(&wl->hardirq_lock);
+	dev->irq_mask |= B43_IRQ_TBTT_INDI;
+	/* Zero: the IRQ thread is due and writes the mask. */
+	if (b43_read32(dev, B43_MMIO_GEN_IRQ_MASK))
+		b43_write32(dev, B43_MMIO_GEN_IRQ_MASK, dev->irq_mask);
 }
 
 static int b43_op_add_interface(struct ieee80211_hw *hw,
@@ -7797,6 +7926,8 @@ static int b43_op_add_interface(struct ieee80211_hw *hw,
 		    wl->if_type == NL80211_IFTYPE_AP && !wl->sta_vif) {
 			b43_sta_beside(dev, vif);
 			b43_adjust_opmode(dev);
+			if (b43_status(dev) >= B43_STAT_INITIALIZED)
+				b43_update_cck_rx(dev, NULL, false);
 			mutex_unlock(&wl->mutex);
 			return 0;
 		}
@@ -7818,11 +7949,16 @@ static int b43_op_add_interface(struct ieee80211_hw *hw,
 	if (wl->operating) {
 		unsigned int i;
 
-		const u8 *block;
-
 		if (vif->type != NL80211_IFTYPE_AP ||
-		    wl->if_type != NL80211_IFTYPE_AP)
+		    wl->if_type != NL80211_IFTYPE_AP) {
+			if (dev->phy.type == B43_PHYTYPE_HT &&
+			    b43_mbss_shm_core(dev->dev->core_rev) &&
+			    !b43_mbss_shm(dev))
+				b43warn(wl, "A station beside APs needs ucode %u, not %u.%u\n",
+					B43_MBSS_SHM_FW_REV, dev->fw.rev,
+					dev->fw.patch);
 			goto out_mutex_unlock;
+		}
 		if (b43_mbss_shm_core(dev->dev->core_rev) &&
 		    !b43_mbss_shm(dev)) {
 			b43warn(wl, "Further APs need ucode %u, not %u.%u\n",
@@ -7833,16 +7969,11 @@ static int b43_op_add_interface(struct ieee80211_hw *hw,
 		    (dev->phy.type != B43_PHYTYPE_AC || !b43_amt_wide(dev)))
 			goto out_mutex_unlock;
 		/*
-		 * The BCM4331's ucode matches one base address under a mask:
-		 * an AP outside that block gets no frames at all. Only warn:
-		 * refusing it makes hostapd fail every AP on the radio.
+		 * The BCM4331's ucode matches one base address under a mask: an
+		 * interface that fits neither the block nor the self port gets
+		 * no frames at all. b43_mbss_shm_check() only warns: refusing it
+		 * makes hostapd fail every AP on the radio.
 		 */
-		block = b43_mbss_block(wl);
-		if (b43_mbss_shm(dev) && block &&
-		    (memcmp(vif->addr, block, ETH_ALEN - 1) ||
-		     ((vif->addr[5] ^ block[5]) & ~(B43_MBSS_MAX - 1))))
-			b43warn(wl, "AP %pM gets no frames: outside the BSSID block of %pM\n",
-				vif->addr, block);
 		for (i = 0; i < ARRAY_SIZE(wl->mbss_vif); i++) {
 			if (wl->mbss_vif[i])
 				continue;
@@ -7871,6 +8002,8 @@ static int b43_op_add_interface(struct ieee80211_hw *hw,
 	b43_set_pretbtt(dev);
 	b43_set_synth_pu_delay(dev, 0);
 	b43_upload_card_macaddress(dev);
+	if (vif->type == NL80211_IFTYPE_AP && b43_ps_core(dev))
+		b43_unmask_tbtt(dev);
 
 	err = 0;
  out_mutex_unlock:
@@ -7898,6 +8031,8 @@ static void b43_op_remove_interface(struct ieee80211_hw *hw,
 	if (vif == wl->sta_vif) {
 		b43_sta_beside_clear(dev);
 		b43_adjust_opmode(dev);
+		if (b43_status(dev) >= B43_STAT_INITIALIZED)
+			b43_update_cck_rx(dev, NULL, false);
 		mutex_unlock(&wl->mutex);
 		return;
 	}
@@ -8160,6 +8295,11 @@ static void b43_op_sw_scan_complete_notifier(struct ieee80211_hw *hw,
 	dev = wl->current_dev;
 	if (dev && (b43_status(dev) >= B43_STAT_INITIALIZED)) {
 		b43_scan_retune(dev);
+		/* The station may be gone before it could tell its AP. */
+		if (wl->sta_vif && dev->hwps) {
+			dev->hwps = false;
+			b43_power_saving_ctl_bits(dev, 0);
+		}
 		/* Re-enable CFP update. */
 		b43_hf_write(dev, b43_hf_read(dev) & ~B43_HF_SKCFPUP);
 		wl->cck_scanning = false;
@@ -8406,7 +8546,7 @@ static const struct ieee80211_iface_limit b43_if_limits_ac[] = {
 	{ .max = B43_MBSS_MAX, .types = BIT(NL80211_IFTYPE_AP) },
 };
 
-/* On the AC, one of them may be a station (b43_sta_beside()). */
+/* On the AC and the BCM4331, one may be a station (b43_sta_beside()). */
 static const struct ieee80211_iface_limit b43_if_limits_sta[] = {
 	{ .max = 1, .types = BIT(NL80211_IFTYPE_STATION) },
 	{ .max = B43_STA_AP_MAX, .types = BIT(NL80211_IFTYPE_AP) },
@@ -8799,13 +8939,14 @@ static int b43_setup_bands(struct b43_wldev *dev,
 	     dev->dev->core_rev == B43_MBSS_SHM_CORE_REV) ||
 	    (dev->phy.type == B43_PHYTYPE_N &&
 	     dev->dev->core_rev == B43_MBSS_SHM_CORE_REV_N)) {
-		bool ac = dev->phy.type == B43_PHYTYPE_AC;
+		bool sta = dev->phy.type == B43_PHYTYPE_AC ||
+			   dev->phy.type == B43_PHYTYPE_HT;
 
-		hw->wiphy->iface_combinations = ac ? b43_if_comb_ac :
-						     b43_if_comb_mbss;
+		hw->wiphy->iface_combinations = sta ? b43_if_comb_ac :
+						      b43_if_comb_mbss;
 		hw->wiphy->n_iface_combinations =
-			ac ? ARRAY_SIZE(b43_if_comb_ac) :
-			     ARRAY_SIZE(b43_if_comb_mbss);
+			sta ? ARRAY_SIZE(b43_if_comb_ac) :
+			      ARRAY_SIZE(b43_if_comb_mbss);
 	}
 
 	/*
