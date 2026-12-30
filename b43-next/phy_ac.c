@@ -3118,18 +3118,27 @@ void b43_phy_ac_fem_040a_set(struct b43_wldev *dev)
 }
 
 /*
- * What the MacBookAir6,1 writes between its FEM table and the release of the
- * table-write gate, where the bus shows a value change. It also reads and
- * writes back unchanged 0x0418, 0x040a and the three chipcommon GPIO
- * registers after 0x0414; with no change visible, those are left out
- * (docs/retrace-todo.md, "2.4 GHz").
+ * What femctrl 2 sub 1 writes between its FEM table and the release of the
+ * table-write gate. The MacBookAir6,1 writes 0x0418, 0x040a and the GPIO
+ * registers back unchanged; wl 6.30.223.271 on a cold ASUS N550JK (BCM4352
+ * 103c:2154, BCM20702 on the same card) sets 0x0418 to 0x0010 and 0x040a
+ * bit 9, and takes GPIO 5 and 7 out of gpiocontrol as outputs driven low.
+ * pmap on that capture: the GPIO masks with the reads changed, the same
+ * writes with BTCOEX cleared from boardflags.
  */
 static void b43_phy_ac_fem2_sub1_setup(struct b43_wldev *dev)
 {
+	struct bcmn_drv_cc *cc = &dev->dev->bdev->bus->drv_cc;
+
 	B43_AC_FN();
 	b43_phy_ac_fem_040a_set(dev);
 	b43_phy_write(dev, 0x0414, 0x0555);
 	b43_phy_ac_chipctl_set(dev, 0x00000008);
+	b43_phy_write(dev, 0x0418, 0x0010);
+	b43_phy_set(dev, 0x040a, 0x0200);
+	bcmn_chipco_gpio_out(cc, 0xa0, 0);
+	bcmn_chipco_gpio_outen(cc, 0xa0, 0xa0);
+	bcmn_chipco_gpio_control(cc, 0xa0, 0);
 }
 
 /*

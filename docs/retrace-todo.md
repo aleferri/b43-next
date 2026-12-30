@@ -772,7 +772,8 @@ sides write agree; what is open:
   (`6`/`0x00200001`), the PCIe2 `clk_control` (`0x00030050`) and the agent's
   out-of-band selectors (`0x02848180`/`3`) with the values it reads; b43
   leaves them, so the simulator reports them as written by `wl` alone.
-- The ChipCommon GPIO cells are the LEDs, which b43 drives from the MAC.
+- The ChipCommon GPIO cells are the LEDs, which b43 drives from the MAC, and
+  on `femctrl 2, femctrl_sub 1` GPIO 5 and 7, which the FEM setup drives low.
 
 ### `do_full_init` after a down
 
@@ -1059,11 +1060,7 @@ Table `0x21` is written as zeros on 2.4 GHz, as on both boards.
   `femctrl 2, femctrl_sub 2` waits for a capture. Both `femctrl 1` and
   `2/1` come from 6.30.223; what 7.14 loads for them is not captured.
   The band gate with `BOARD=archer` stays at 52: the table is loaded at the
-  reset, not on a band change. After its table the
-  MacBook reads and writes back unchanged `0x0418` (`0x0010`), `0x040a`
-  (`0x0390`) and the chipcommon `gpioout`, `gpioouten` (`0xa7`) and
-  `gpiocontrol`; with no change on the bus, field and value are not known
-  and the port does not emit them. The 6.30 `ifup` captures (`wl-init-*`)
+  reset, not on a band change. The 6.30 `ifup` captures (`wl-init-*`)
   do not write the table at all, where 7.14 rewrites it on every `up`.
 - **Radio `0x002c` and `0x0033`, bits 7:4, and `0x06ee` bits 3:2.** At the
   core transition wl writes bits 7:4 of `0x?2c` on 2.4 GHz and of `0x?33` on
