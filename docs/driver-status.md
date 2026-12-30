@@ -124,9 +124,10 @@ end of each core reset and its release before the disable
   on channels 1 to 13. A MacBook Pro (Early 2015) with `ucode49.fw` 937 joins a
   WPA2 network. TCP on channels 1 and 6 gives 37 to 42 Mbit/s down and 30 to 38
   Mbit/s up, with the country KR and without TX A-MPDUs. As an access point
-  with WPA2 on channel 6 and without HT, one station gets 21 Mbit/s and sends
-  26 Mbit/s. A station also joined on channels 1, 11 and 13, each after the
-  interface went down and up again. See
+  with WPA2 on channel 6 and without HT, one station gets 20 Mbit/s and sends
+  27 Mbit/s, one hour each way. A station also joined on channels 1, 11 and 13,
+  each after the interface went down and up again. HT rates, WPA3 and two
+  network names on the card also work in this mode. See
   [the open items](retrace-todo.md#bcm43602-phy-rev-18) and
   [the sources and test limits](../PROVENANCE.md#bcm43602-core-rev-49).
 - `op_switch_channel()` returns `-ESRCH` when the radio is not 2069 rev 4 or
