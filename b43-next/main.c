@@ -7776,6 +7776,24 @@ static bool b43_sta_beside_ok(struct b43_wldev *dev)
 	return dev->phy.type == B43_PHYTYPE_AC && b43_amt_wide(dev);
 }
 
+/*
+ * A station masks its first TBTT interrupt (handle_irq_tbtt_indication()),
+ * but the further APs' beacons and the channel switch countdown of an AP run
+ * on it. The core is not always initialized again in between.
+ */
+static void b43_unmask_tbtt(struct b43_wldev *dev)
+{
+	struct b43_wl *wl = dev->wl;
+
+	if (b43_status(dev) < B43_STAT_STARTED)
+		return;
+	guard(spinlock_irq)(&wl->hardirq_lock);
+	dev->irq_mask |= B43_IRQ_TBTT_INDI;
+	/* Zero: the IRQ thread is due and writes the mask. */
+	if (b43_read32(dev, B43_MMIO_GEN_IRQ_MASK))
+		b43_write32(dev, B43_MMIO_GEN_IRQ_MASK, dev->irq_mask);
+}
+
 static int b43_op_add_interface(struct ieee80211_hw *hw,
 				struct ieee80211_vif *vif)
 {
@@ -7871,6 +7889,8 @@ static int b43_op_add_interface(struct ieee80211_hw *hw,
 	b43_set_pretbtt(dev);
 	b43_set_synth_pu_delay(dev, 0);
 	b43_upload_card_macaddress(dev);
+	if (vif->type == NL80211_IFTYPE_AP && b43_ps_core(dev))
+		b43_unmask_tbtt(dev);
 
 	err = 0;
  out_mutex_unlock:
