@@ -587,6 +587,7 @@ int b43_upload_microcode(struct b43_wldev *dev)
 			"no CTS around the calibration\n",
 			dev->fw.family->ucode, dev->fw.rev);
 	WARN_ON(dev->fw.opensource != (fwdate == 0xFFFF));
+	dev->fw.open_ucode = dev->fw.opensource || fwdate == 0;
 	b43_read_ucode_meta(dev);
 
 	dev->qos_enabled = dev->wl->hw->queues > 1;

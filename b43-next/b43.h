@@ -1032,6 +1032,9 @@ struct b43_firmware {
 	/* Set to true, if we are using an opensource firmware.
 	 * Use this to check for proprietary vs opensource. */
 	bool opensource;
+	/* The open D11 microcode (aleferri/b43-next#18) or another opensource one:
+	 * found in either round, it writes 0 as its date, which no vendor build does. */
+	bool open_ucode;
 	/* The microcode sends no A-MPDU (B43_FW_CAP_NO_AMPDU_TX). */
 	bool no_ampdu_tx;
 	/* Set to true, if the core needs a PCM firmware, but

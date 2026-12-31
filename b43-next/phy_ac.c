@@ -9866,12 +9866,15 @@ void b43_phy_ac_watchdog(struct b43_wldev *dev)
  * long after every frame, so it counts only when it holds through ten reads
  * 50 us apart, in two turns in a row. Forcing the TX-to-RX sequence ends the
  * emission at once; the MAC side stays stuck, so the controller restarts.
+ * Only with the open microcode: 784.2 never meets the condition.
  */
 static bool b43_phy_ac_txe_stuck(struct b43_wldev *dev)
 {
 	struct b43_phy_ac *ac = dev->phy.ac;
 	unsigned int i;
 
+	if (!dev->fw.open_ucode)
+		return false;
 	for (i = 0; i < 10; i++) {
 		if (b43_read16(dev, B43_MMIO_TXE0_STATUS) != 0x0461) {
 			ac->txe_stuck_turns = 0;
@@ -9898,6 +9901,9 @@ static void b43_phy_ac_op_pwork_1sec(struct b43_wldev *dev)
 				  B43_PHY_AC_STATE_CLIP_ALL_DIS |
 				  B43_PHY_AC_STATE_CCA_RESET;
 
+	if (b43_phy_ac_txe_stuck(dev))
+		return;
+
 	/*
 	 * The first round of the periodic work runs with zero delay from
 	 * b43_periodic_tasks_setup(), before switch_channel() has released the
@@ -9907,8 +9913,6 @@ static void b43_phy_ac_op_pwork_1sec(struct b43_wldev *dev)
 	 * function. MAC_EN is not forbidden: the watchdog suspends the MAC
 	 * itself.
 	 */
-	if (b43_phy_ac_txe_stuck(dev))
-		return;
 	if (sm & B43_PHY_AC_STATE_FAULTED)
 		return;
 	if ((sm & want) != want || (sm & forbid))

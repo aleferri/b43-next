@@ -340,6 +340,7 @@ struct b43_wldev {
 	/* As in-tree: what depends on the microcode. */
 	struct {
 		struct b43_fw_layout layout;
+		bool open_ucode;
 	} fw;
 	/* As in-tree: the shadow of the five HOSTFn words, the direct maps. */
 	u16 mhfs[5];
