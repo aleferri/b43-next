@@ -132,9 +132,30 @@ build/tx_cookie.inc: $(B43)/dma.c $(B43)/dma.h | build
 build/tx_cookie_test: tx_cookie_test.c build/tx_cookie.inc
 	$(CC) -Wall -Werror -Ibuild $< -o $@
 
-check: $(BIN) build/mac_suspend_test build/tx_cookie_test
+# The template writer of beacon.c with the layouts of fw_layout.c.
+build/beacon_tpl_types.inc: $(B43)/fw_layout.h $(B43)/fw_layout.c $(B43)/main.h | build
+	sed -n '/^struct b43_tpl_layout {/,/^};/p' $(B43)/fw_layout.h > $@
+	sed -n '/^struct b43_ram_seq {/,/^};/p' $(B43)/main.h >> $@
+	sed -n -e '/^#define B43_SHM_SH_BT_BASE/p' \
+	    -e '/^static const struct b43_tpl_layout b43_tpl_layout_ac_832 /,/^};/p' \
+	    -e '/^static const struct b43_tpl_layout b43_tpl_layout_ac_937 /,/^};/p' \
+	    $(B43)/fw_layout.c >> $@
+
+build/beacon_tpl.inc: $(B43)/beacon.c $(B43)/main.c | build
+	sed -n -e '/^static void b43_ram_write(/,/^}/p' \
+	    -e '/^static void b43_ram_seq_write(/,/^}/p' \
+	    -e '/^void b43_tpl_write(/,/^}/p' $(B43)/main.c > $@
+	sed -n -e '/^static u8 b43_tpl_byte(/,/^}/p' \
+	    -e '/^static void b43_write_template_common(/,/^}/p' $(B43)/beacon.c >> $@
+
+build/beacon_tpl_test: beacon_tpl_test.c build/beacon_tpl_types.inc build/beacon_tpl.inc $(B43)/b43.h
+	awk '/^#define[[:space:]]+B43_(MMIO_MACCTL|MMIO_RAM_CONTROL|MMIO_RAM_DATA|MACCTL_BE)[[:space:]]/' $(B43)/b43.h > build/beacon_tpl_regs.h
+	$(CC) -Wall -Werror -Ibuild -include build/beacon_tpl_regs.h $< -o $@
+
+check: $(BIN) build/mac_suspend_test build/tx_cookie_test build/beacon_tpl_test
 	./build/mac_suspend_test
 	./build/tx_cookie_test
+	./build/beacon_tpl_test
 	./$(BIN) periodic-suspend-timeout > /dev/null
 	./$(BIN) crsmin d6220 > /dev/null
 	./$(BIN) txpwr-limit dsl > /dev/null

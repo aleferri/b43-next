@@ -149,13 +149,13 @@ static u8 b43_tpl_byte(u8 hdr_len, u8 plcp_off,
 
 static void b43_write_template_common(struct b43_wldev *dev,
 				      const u8 *data, u16 size,
-				      u16 ram_offset,
+				      u32 ram_offset,
 				      u16 shm_size_offset, u8 rate)
 {
 	const struct b43_tpl_layout *tpl = dev->fw.layout.tpl;
 	u8 plcp_off = b43_is_cck_rate(rate) ? tpl->plcp_off_cck : tpl->plcp_off;
 	unsigned int i, total = tpl->hdr_len + size;
-	struct b43_ram_seq seq = { .next = U16_MAX }, *s = NULL;
+	struct b43_ram_seq seq = { .next = U32_MAX }, *s = NULL;
 	struct b43_plcp_hdr4 plcp;
 
 	if (b43_ram_in_sequence(dev)) {
@@ -256,7 +256,7 @@ static void b43_write_beacon_phytxctl_ac(struct b43_wldev *dev, u16 rate)
 }
 
 static void b43_write_beacon_template(struct b43_wldev *dev,
-				      u16 ram_offset,
+				      u32 ram_offset,
 				      u16 shm_size_offset)
 {
 	const struct b43_tpl_layout *tpl = dev->fw.layout.tpl;

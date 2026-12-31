@@ -12,6 +12,8 @@
 #define B43_SHM_SH_BT_BASE1_AC784	0x02D8	/* AC ucode 784, beacon 1 */
 #define B43_SHM_SH_BT_BASE0_AC832	0x0200	/* AC ucode 832 on, beacon 0 */
 #define B43_SHM_SH_BT_BASE1_AC832	0x0480	/* AC ucode 832 on, beacon 1 */
+#define B43_SHM_SH_BT_BASE0_AC937	0x14200	/* AC ucode 937, beacon 0 */
+#define B43_SHM_SH_BT_BASE1_AC937	0x14480	/* AC ucode 937, beacon 1 */
 #define B43_SHM_SH_TXERR_AC784		0x16C8	/* AC ucode 784, latch */
 #define B43_SHM_SH_TXERR_AC928		0x17F4	/* AC ucode 832 and 928, latch */
 #define B43_SHM_SH_MACCFG_AC784		0x0894	/* AC ucode 784 */
@@ -39,6 +41,24 @@ static const struct b43_tpl_layout b43_tpl_layout_ac_784 = {
 static const struct b43_tpl_layout b43_tpl_layout_ac_832 = {
 	.bcn_base	= { B43_SHM_SH_BT_BASE0_AC832,
 			    B43_SHM_SH_BT_BASE1_AC832 },
+	.bcn_size	= 0x0280,
+	.hdr_len	= 12,
+	.plcp_off	= 3,
+	.plcp_off_cck	= 6,
+};
+
+/*
+ * bcn_base: macOS writes the two templates there
+ * (bcm43602-rev1/macbook-pro-2015, #11988 and #12007 of
+ * vfio-sta-2g6-20/vfio-boot).
+ * bcn_size: the distance between the two.
+ * hdr_len, plcp_off, plcp_off_cck: as on 832. A receiver decoded the beacons
+ * with the PLCP of 1 Mbit/s on channel 6. plcp_off is for the OFDM rates,
+ * which were not tested with this code.
+ */
+static const struct b43_tpl_layout b43_tpl_layout_ac_937 = {
+	.bcn_base	= { B43_SHM_SH_BT_BASE0_AC937,
+			    B43_SHM_SH_BT_BASE1_AC937 },
 	.bcn_size	= 0x0280,
 	.hdr_len	= 12,
 	.plcp_off	= 3,
@@ -248,11 +268,12 @@ B43_FW_FAMILY(ucode42, b43_fw_revs_ucode42);
  * (bcm43602-rev1/macbook-pro-2015, #59645 of vfio-sta-2g6-20/vfio-boot). No
  * test shows that the chip needs it.
  * ampdu, txbf: off, not tested with this code.
- * unknown: the rest is assumed to be as on ucode42. The template and shared
- * memory offsets are not known.
+ * unknown: the rest is assumed to be as on ucode42. The shared memory offsets
+ * are not known.
  */
 static const struct b43_fw_range b43_fw_revs_ucode49[] = {
 	{ 937, 937, { .hdr = &b43_ac_hdr_937,
+		      .tpl = &b43_tpl_layout_ac_937,
 		      .keyidxblock = B43_SHM_SH_KEYIDXBLOCK_AC,
 		      .new_kidx_api = true, .g_chanid_number = true,
 		      .kidx_empty_zero = true, .sec_algo_d11 = true,

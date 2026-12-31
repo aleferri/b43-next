@@ -65,17 +65,17 @@ u16 b43_ht_txcore(struct b43_wldev *dev, unsigned int nsts);
 /*
  * Template RAM advances its address on every data write, and the AC cores'
  * stock driver writes each template that way: RAM_CONTROL once, then the
- * words. A sequence starts with next = U16_MAX and rewrites the control
+ * words. A sequence starts with next = U32_MAX and rewrites the control
  * only where the offsets stop being consecutive.
  */
 struct b43_ram_seq {
-	u16 next;
+	u32 next;
 	bool swap;
 };
 
 bool b43_ram_in_sequence(struct b43_wldev *dev);
 void b43_tpl_write(struct b43_wldev *dev, struct b43_ram_seq *seq,
-		   u16 offset, u32 val);
+		   u32 offset, u32 val);
 
 void b43_time_lock(struct b43_wldev *dev);
 void b43_time_unlock(struct b43_wldev *dev);

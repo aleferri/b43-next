@@ -34,7 +34,7 @@ struct ieee80211_supported_band;
  * See docs/retrace-todo.md.
  */
 struct b43_tpl_layout {
-	u16 bcn_base[2];
+	u32 bcn_base[2];
 	u16 bcn_size;
 	u8 hdr_len;
 	u8 plcp_off;		/* PLCP header offset in the template, OFDM rates */

@@ -1291,14 +1291,22 @@ at 20 MHz, and any capture of a second board.
 - **The temperature has the line of the BCM4352 and BCM4360.** The card reads
   27 C at the join and 37 C after six minutes of TCP. Another sensor would
   confirm or disprove it.
-- **The layout of microcode 937** takes the TX header, the template offsets and
-  most shared memory cells from 784. The capture shows the cookie. The receive
+- **The layout of microcode 937** takes the TX header and most shared memory
+  cells from 784. The capture shows the cookie. The receive
   offset was measured on the card, but not for decrypted frames without
   PADDING. Next: a capture or a reading for each other cell.
+- **The beacon header of microcode 937** is that of 832. A receiver decodes the
+  beacons with the PLCP of 1 Mbit/s. macOS as an access point on channel 11
+  writes the same header. That capture is not in b43-next-traces yet. The PLCP
+  offset of the OFDM rates is not tested. Next: a beacon at 6 Mbit/s.
+- **The station address goes to template RAM `0x0048`,** as on 784. macOS writes
+  eight bytes at `0x14048`. What the microcode does with them is not known.
 - **A channel change takes the PHY and the radio down and up,** as on rev 1.
   macOS only tunes. No loss was seen on channels 4, 6 and 10.
-- **Not tested:** access point mode, beamforming, a weak signal, and transfers
-  longer than one hour.
+- **Not tested as an access point:** more than two stations, a station that asks
+  for its frames with PS-Poll, and more than two network names on the card.
+- **Not tested:** mesh and IBSS mode, which the template layout also allows,
+  beamforming, a weak signal, and transfers longer than one hour.
 
 ## Working rules
 
