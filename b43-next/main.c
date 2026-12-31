@@ -641,7 +641,7 @@ bool b43_ram_in_sequence(struct b43_wldev *dev)
 }
 
 /* brcms_b_write_template_ram(): the pointer, the byte order, the words */
-static void b43_ram_write_buf(struct b43_wldev *dev, u16 offset,
+static void b43_ram_write_buf(struct b43_wldev *dev, u32 offset,
 			      const u32 *buf, unsigned int n)
 {
 	unsigned int i;
