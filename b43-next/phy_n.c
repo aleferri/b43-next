@@ -941,6 +941,7 @@ static u8 b43_radio_2057_rcal(struct b43_wldev *dev)
 		saved_regs_radio[0] = b43_radio_read(dev, R2057_IQTEST_SEL_PU);
 		b43_radio_write(dev, R2057_IQTEST_SEL_PU, 0x11);
 		break;
+	case 13:
 	case 14:
 		saved_regs_radio[0] = b43_radio_read(dev, R2057_IQTEST_SEL_PU);
 		saved_regs_radio[1] = b43_radio_read(dev, R2057v7_IQTEST_SEL_PU2);
@@ -994,6 +995,7 @@ static u8 b43_radio_2057_rcal(struct b43_wldev *dev)
 	case 9:
 		b43_radio_write(dev, R2057_IQTEST_SEL_PU, saved_regs_radio[0]);
 		break;
+	case 13:
 	case 14:
 		b43_radio_write(dev, R2057_IQTEST_SEL_PU, saved_regs_radio[0]);
 		b43_radio_write(dev, R2057v7_IQTEST_SEL_PU2, saved_regs_radio[1]);

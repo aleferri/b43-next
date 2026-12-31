@@ -2829,6 +2829,42 @@ static const u32 b43_ntab_tx_gain_epa_2057_rev14_2g[] = {
 	0x100a071a, 0x100a071a, 0x100a071a, 0x100a071a,
 };
 
+/* From the data of wl 5.100.138 of the Tenda AP4 (BCM53572) */
+static const u32 b43_ntab_tx_gain_ipa_2057_rev13_2g[] = {
+	0x70df002e, 0x70d7002d, 0x70cf002d, 0x70c7002c,
+	0x70bf002c, 0x70b7002c, 0x70af002c, 0x70a7002b,
+	0x709f002b, 0x7097002c, 0x708f002c, 0x7087002c,
+	0x707f002c, 0x7077002c, 0x706f002d, 0x7067002e,
+	0x705f0030, 0x705f002e, 0x70570030, 0x7057002d,
+	0x704f0030, 0x704f002d, 0x704f002a, 0x7047002e,
+	0x7047002b, 0x70470029, 0x703f002c, 0x703f0029,
+	0x703f0027, 0x7037002c, 0x70370029, 0x70370027,
+	0x702f002c, 0x702f0029, 0x702f0027, 0x702f0025,
+	0x7027002c, 0x7027002a, 0x70270027, 0x70270025,
+	0x70270023, 0x701f002c, 0x701f002a, 0x701f0028,
+	0x701f0026, 0x701f0024, 0x701f0022, 0x701f001f,
+	0x701f001e, 0x7017002b, 0x70170029, 0x70170027,
+	0x70170024, 0x70170022, 0x70170020, 0x7017001f,
+	0x7017001d, 0x7017001b, 0x7017001a, 0x70170018,
+	0x70170017, 0x70170015, 0x700f002c, 0x700f0029,
+	0x700f0027, 0x700f0024, 0x700f0022, 0x700f0021,
+	0x700f001f, 0x700f001d, 0x700f001b, 0x700f001a,
+	0x700f0018, 0x700f0017, 0x700f0015, 0x700f0015,
+	0x700f0115, 0x700f0215, 0x700f0315, 0x700f0415,
+	0x700f0515, 0x700f0615, 0x700f0715, 0x700f0715,
+	0x700f0715, 0x700f0715, 0x700f0715, 0x700f0715,
+	0x700f0715, 0x700f0715, 0x700f0715, 0x700f0715,
+	0x700f0715, 0x700f0715, 0x700f0715, 0x700f0715,
+	0x700f0715, 0x700f0715, 0x700f0715, 0x700f0715,
+	0x700f0715, 0x700f0715, 0x700f0715, 0x700f0715,
+	0x700f0715, 0x700f0715, 0x700f0715, 0x700f0715,
+	0x700f0715, 0x700f0715, 0x700f0715, 0x700f0715,
+	0x700f0715, 0x700f0715, 0x700f0715, 0x700f0715,
+	0x700f0715, 0x700f0715, 0x700f0715, 0x700f0715,
+	0x700f0715, 0x700f0715, 0x700f0715, 0x700f0715,
+	0x700f0715, 0x700f0715, 0x700f0715, 0x700f0715,
+};
+
 /* Extracted from MMIO dump of 6.30.223.248 */
 static const u32 b43_ntab_tx_gain_ipa_2057_rev14_2g[] = {
 	0x50df002e, 0x50cf002d, 0x50bf002c, 0x50b7002b,
@@ -2977,6 +3013,17 @@ static const s16 b43_ntab_rf_pwr_offset_2057_rev8_2g[] = {
 	-10,   -9,  -8,  -7,  -5,
 	 -5,   -4,  -3,  -2,  -1,
 	 -1,    0,
+};
+
+/* From the data of wl 5.100.138 of the Tenda AP4 (BCM53572) */
+static const s16 b43_ntab_rf_pwr_offset_2057_rev13_2g[] = {
+	-128, -128, -128, -102, -87,
+	-77, -69, -62, -56, -52,
+	-47, -43, -40, -37, -34,
+	-31, -28, -27, -25, -22,
+	-20, -18, -16, -14, -12,
+	-11, -9, -8, -6, -5,
+	-3, -2,
 };
 
 /* Extracted from MMIO dump of 6.30.223.248
@@ -3709,6 +3756,8 @@ static const u32 *b43_nphy_get_ipa_gain_table(struct b43_wldev *dev)
 	if (b43_current_band(dev->wl) == NL80211_BAND_2GHZ) {
 		switch (phy->rev) {
 		case 17:
+			if (phy->radio_rev == 13)
+				return b43_ntab_tx_gain_ipa_2057_rev13_2g;
 			if (phy->radio_rev == 14)
 				return b43_ntab_tx_gain_ipa_2057_rev14_2g;
 			break;
@@ -3810,6 +3859,8 @@ const s16 *b43_ntab_get_rf_pwr_offset_table(struct b43_wldev *dev)
 	if (b43_current_band(dev->wl) == NL80211_BAND_2GHZ) {
 		switch (phy->rev) {
 		case 17:
+			if (phy->radio_rev == 13)
+				return b43_ntab_rf_pwr_offset_2057_rev13_2g;
 			if (phy->radio_rev == 14)
 				return b43_ntab_rf_pwr_offset_2057_rev14_2g;
 			break;

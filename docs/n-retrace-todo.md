@@ -13,8 +13,16 @@ are from `cold-2g6-20`.
   confirm: a two-stream client's HT40 upload on the RT-AC56U, and wl's null
   delimiters in a capture of its TX headers at other rates and lengths.
 
+- Radio 2057 rev 13, the BCM53572's (core rev 28, N-PHY rev 17, internal PA),
+  on the Tenda AP4. No capture of wl on this chip exists yet. The radio's
+  init values, the channel table and the TX gain and power offset tables are
+  data of the board's wl 5.100.138; the R calibration and the TSSI setup are
+  those of rev 14. To confirm: a capture of wl's attach and `up` on the AP4.
+
 ## Open
 
+- The PAPD of radio 2057 rev 13: it is switched on, but only rev 9 fills its
+  table, so the PA's predistortion uses what the RAM came up with.
 - Inside the RX I/Q calibration (#25240-#26214): b43 writes table 27 at
   0x14a where wl does other things.
 - Inside the TX I/Q-LO calibration's phases.
