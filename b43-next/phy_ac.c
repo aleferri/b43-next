@@ -9857,6 +9857,38 @@ void b43_phy_ac_watchdog(struct b43_wldev *dev)
 		ac->wd_switch_turns++;
 }
 
+/*
+ * A TX engine left after a frame: TXE0_STATUS at 0x0461 with the RF sequencer
+ * still in TX on every core, so the radio keeps emitting and fills the channel
+ * until the core is reset. Seen with the A-MPDU test builds of the open ucode
+ * (aleferri/b43-next#18), never with 784.2: bit 6 is the PHY's TX-to-RX, which
+ * 784.2 completes 30 to 100 us after the PPDU. The status reads 0x0461 that
+ * long after every frame, so it counts only when it holds through ten reads
+ * 50 us apart, in two turns in a row. Forcing the TX-to-RX sequence ends the
+ * emission at once; the MAC side stays stuck, so the controller restarts.
+ */
+static bool b43_phy_ac_txe_stuck(struct b43_wldev *dev)
+{
+	struct b43_phy_ac *ac = dev->phy.ac;
+	unsigned int i;
+
+	for (i = 0; i < 10; i++) {
+		if (b43_read16(dev, B43_MMIO_TXE0_STATUS) != 0x0461) {
+			ac->txe_stuck_turns = 0;
+			return false;
+		}
+		udelay(50);
+	}
+	if (++ac->txe_stuck_turns < 2)
+		return false;
+	ac->txe_stuck_turns = 0;
+	b43err(dev->wl, "TX engine stuck after a frame (TXE0_STATUS 0x0461), "
+	       "RF left in TX: forcing TX-to-RX and restarting\n");
+	b43_phy_ac_force_rf_sequence(dev, B43_PHY_AC_RF_SEQ_TX2RX);
+	b43_controller_restart(dev, "stuck transmitter");
+	return true;
+}
+
 static void b43_phy_ac_op_pwork_1sec(struct b43_wldev *dev)
 {
 	u16 sm = dev->phy.ac->status_mask;
@@ -9875,6 +9907,8 @@ static void b43_phy_ac_op_pwork_1sec(struct b43_wldev *dev)
 	 * function. MAC_EN is not forbidden: the watchdog suspends the MAC
 	 * itself.
 	 */
+	if (b43_phy_ac_txe_stuck(dev))
+		return;
 	if (sm & B43_PHY_AC_STATE_FAULTED)
 		return;
 	if ((sm & want) != want || (sm & forbid))
