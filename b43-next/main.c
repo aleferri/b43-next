@@ -6802,7 +6802,8 @@ static char *b43_phy_name(struct b43_wldev *dev, u8 phy_type)
 }
 
 /* The N-PHY cores b43 runs with HT, microcode 784.2: D11 core rev 30 with
- * radio 2057, and core rev 17 with radio 2056.
+ * radio 2057, core rev 28 with radio 2057 rev 13, and core rev 17 with
+ * radio 2056.
  */
 static const struct {
 	u8 phy_rev;
@@ -6810,6 +6811,7 @@ static const struct {
 } b43_nphy_ht_cores[] = {
 	{ 16, 9 },	/* BCM43227 */
 	{ 17, 14 },	/* BCM43217 */
+	{ 17, 13 },	/* BCM53572 */
 	{ 5, 7 },	/* BCM4716/BCM4718 */
 };
 
@@ -7025,7 +7027,7 @@ static int b43_phy_versioning(struct b43_wldev *dev)
 	phy->analog = analog_type;
 	phy->type = phy_type;
 	phy->rev = phy_rev;
-	phy->nphy_ht = (core_rev == 30 || core_rev == 17) &&
+	phy->nphy_ht = (core_rev == 30 || core_rev == 28 || core_rev == 17) &&
 		       phy_type == B43_PHYTYPE_N &&
 		       b43_nphy_ht_core(phy_rev, radio_rev);
 
@@ -7320,6 +7322,8 @@ static bool b43_txfifo_set(struct b43_wldev *dev,
 static const u8 b43_txfifo_blocks_nphy[6] = { 9, 98, 22, 14, 14, 5 };
 /* Core rev 17, as brcmsmac sizes them */
 static const u8 b43_txfifo_blocks_rev17[6] = { 20, 192, 192, 21, 17, 5 };
+/* Core rev 28, as brcmsmac sizes them */
+static const u8 b43_txfifo_blocks_rev28[6] = { 9, 58, 22, 14, 14, 5 };
 static const u8 b43_txfifo_blocks_htphy[6] = { 150, 223, 223, 21, 17, 5 };
 static const u8 b43_txfifo_blocks_lcn[6] = { 9, 58, 22, 14, 14, 5 };
 static const u8 b43_txfifo_blocks_lp[6] = { 10, 14, 11, 9, 14, 2 };
@@ -7348,6 +7352,8 @@ static int b43_txfifo_init_ht(struct b43_wldev *dev)
 		blocks = b43_txfifo_blocks_lp;
 	else if (b43_nphy_ht_enabled(dev) && dev->dev->core_rev == 17)
 		blocks = b43_txfifo_blocks_rev17;
+	else if (b43_nphy_ht_enabled(dev) && dev->dev->core_rev == 28)
+		blocks = b43_txfifo_blocks_rev28;
 	else if (b43_nphy_ht_enabled(dev))
 		blocks = b43_txfifo_blocks_nphy;
 	else if (dev->phy.type == B43_PHYTYPE_HT)
