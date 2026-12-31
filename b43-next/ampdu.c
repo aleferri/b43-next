@@ -540,8 +540,9 @@ void b43_ampdu_txstatus(struct b43_wldev *dev,
 		air.status.rates[0].count = 1;
 		air.status.rates[1].idx = -1;
 		airtime = ieee80211_calc_tx_airtime(wl->hw, &air, bytes);
-		if (airtime)
-			ieee80211_sta_register_airtime(sta, tid, airtime, 0);
+		if (airtime && bsta->vif)
+			b43_airtime_add(wl, sta->addr, bsta->vif->addr, tid,
+					airtime, 0);
 	}
 	if (!skb_queue_empty(&retry)) {
 		while ((skb = __skb_dequeue(&retry)))
