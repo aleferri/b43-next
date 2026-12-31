@@ -3539,6 +3539,12 @@ static void b43_nphy_tables_init_rev7_volatile(struct b43_wldev *dev)
 		{ 0x2, 0x12, 0x8 }, /* Core 0 */
 		{ 0x2, 0x18, 0x2 }, /* Core 1 */
 	};
+	/* As brcmsmac's ant_sw_ctrl_tbl_rev8 and ant_sw_ctrl_tbl_rev8_2o3 */
+	const int antswlut1_offsets[] = { 0x21, 0x25, 0x29, };
+	static const u8 antswlut1_values[][2] = {
+		{ 0x4, 0x8 }, { 0x4, 0x8 }, { 0x11, 0x12 },
+	};
+	static const u8 antswlut1_values_2o3[2] = { 0x14, 0x18 };
 
 	if (b43_current_band(dev->wl) == NL80211_BAND_5GHZ)
 		antswlut = sprom->fem.ghz5.antswlut;
@@ -3554,6 +3560,17 @@ static void b43_nphy_tables_init_rev7_volatile(struct b43_wldev *dev)
 				b43_ntab_write(dev, B43_NTAB8(9, offset),
 					       antswlut0_values[core][i]);
 			}
+		}
+		break;
+	case 1:
+		for (i = 0; i < ARRAY_SIZE(antswlut1_offsets); i++) {
+			const u8 *values = antswlut1_values[i];
+
+			if (i == 0 && sprom->ant_available_bg == 7)
+				values = antswlut1_values_2o3;
+			b43_ntab_write_bulk(dev,
+					    B43_NTAB8(9, antswlut1_offsets[i]),
+					    2, values);
 		}
 		break;
 	default:
