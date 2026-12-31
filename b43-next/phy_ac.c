@@ -3086,6 +3086,11 @@ void b43_phy_ac_rxcore_setstate(struct b43_wldev *dev, u8 coremask)
  *                     (router-data/archer-t5e/mmiotrace.zip, #7128-#7234).
  *                     The same 6.30.223 as the MacBook's sets that bit
  *                     after its table.
+ *   femctrl 3, sub 2  fc3_sub3_c0 on every core, plus b43_phy_ac_fem3_pre():
+ *                     both radios of the Apple AirPort Time Capsule 5th Gen
+ *                     (A1470). No capture; the table is a read-back under
+ *                     stock NetBSD 6.0 (PHY 0x040a reads 0x0090, PMU regctl
+ *                     0 reads 0x00200004, chipcontrol reads 0x00000000).
  *   femctrl 3, sub 0  fc3_sub0_c0/c1/c2, plus b43_phy_ac_fem3_sub0_pre(): the
  *                     5 GHz radio of the R7000, the EA6900, the R6400 and
  *                     the RT-AC66U B1.
@@ -3193,6 +3198,8 @@ static void b43_phy_ac_fem3_sub5_setup(struct b43_wldev *dev)
 }
 
 static const struct b43_phy_ac_fem b43_phy_ac_fems[] = {
+	{ 3, 2, { b43_actab_fem_fc3_sub3_c0, b43_actab_fem_fc3_sub3_c0,
+		  b43_actab_fem_fc3_sub3_c0 }, b43_phy_ac_fem3_pre, NULL },
 	{ 3, 3, { b43_actab_fem_fc3_sub3_c0, b43_actab_fem_fc3_sub3_c1,
 		  b43_actab_fem_fc3_sub3_c2 }, b43_phy_ac_fem3_sub3_pre, NULL },
 	{ 3, 0, { b43_actab_fem_fc3_sub0_c0, b43_actab_fem_fc3_sub0_c1,
