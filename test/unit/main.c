@@ -2561,8 +2561,8 @@ int main(int argc, char **argv)
 		return fails ? 1 : 0;
 	} else if (!strcmp(flow, "tx-limits")) {
 		/*
-		 * Self-test of the TX limits of the board bcm43602 on 2.4 GHz.
-		 * The expected values are what macOS writes: the target in
+		 * Self-test of the TX limits of the board bcm43602. The
+		 * expected values on 2.4 GHz are what macOS writes: the target in
 		 * 0x0646, the chain masks in 0x05d6 to 0x05da, and the power
 		 * offset of the eight OFDM rates.
 		 * [capture-ref: bcm43602-rev1/macbook-pro-2015 vfio-sta-2g6-20]
@@ -2584,6 +2584,17 @@ int main(int argc, char **argv)
 			{ 11, 0x48, 5, 5, 5, 0x40 },
 			{ 12, 0x44, 7, 7, 7, 0x78 },
 			{ 13, 0x36, 7, 7, 7, 0x78 },
+		};
+		static const struct {
+			u16 chan, freq;
+			enum nl80211_chan_width width;
+			u8 target;
+		} want_5g[] = {
+			{  36, 5180, NL80211_CHAN_WIDTH_20, 52 },
+			{  48, 5240, NL80211_CHAN_WIDTH_20, 52 },
+			{  40, 5190, NL80211_CHAN_WIDTH_40, 49 },
+			{  36, 5210, NL80211_CHAN_WIDTH_80, 50 },
+			{ 149, 5775, NL80211_CHAN_WIDTH_80, 66 },
 		};
 		unsigned int k, r;
 		int fails = 0;
@@ -2621,6 +2632,32 @@ int main(int argc, char **argv)
 				want[k].chan, g_ac.txpwr_max[0], tx[0], tx[1],
 				tx[2], g_ac.rate_po_ofdm[0],
 				g_ac.rate_po_ofdm[7]);
+			fails++;
+		}
+
+		/*
+		 * The target on 5 GHz, with the kernel limit out of the way.
+		 * [capture-ref: bcm43602-rev1/macbook-pro-2015
+		 *   vfio-sta-5g36-40, vfio-sta-5g36-80 and vfio-sta-5g149-80]
+		 */
+		g_chan.band = NL80211_BAND_5GHZ;
+		for (k = 0; k < ARRAY_SIZE(want_5g); k++) {
+			bool ok = true;
+
+			g_chan.hw_value = want_5g[k].chan;
+			g_chan.center_freq = 5000 + 5 * want_5g[k].chan;
+			g_ac.cal_channel = g_chan.hw_value;
+			g_ac.cal_freq = want_5g[k].freq;
+			g_ac.cal_width = want_5g[k].width;
+			b43_phy_ac_txpwr_recalc(&g_wldev);
+			for (r = 0; r < B43_PHY_AC_MAX_CORES; r++)
+				ok &= g_ac.txpwr_max[r] == want_5g[k].target;
+			if (ok)
+				continue;
+			fprintf(stderr,
+				"tx-limits: channel %u, centre %u: target %u, expected %u\n",
+				want_5g[k].chan, want_5g[k].freq,
+				g_ac.txpwr_max[0], want_5g[k].target);
 			fails++;
 		}
 		fprintf(stderr, "tx-limits: %s\n", fails ? "FAIL" : "PASS");

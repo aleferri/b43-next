@@ -364,6 +364,11 @@ struct b43_phy_ac_rev {
 	const u16 (*txgain_5g)[3];
 	/* NULL where the limits are those of the locale tables */
 	const struct b43_phy_ac_tx_limit *tx_limits;
+	/*
+	 * The limit of the power target on channels 36 to 48 by width, in
+	 * quarter dBm before the margin. 0 takes that of the locale tables.
+	 */
+	u8 target_36_48[B43_PPR_BW_NUM];
 	/* The low byte of 0x0071 and bit 10 of 0x0070 with the TX power control on */
 	u16 txpwrctrl_0071;
 	u16 txpwrctrl_0070;

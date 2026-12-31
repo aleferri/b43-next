@@ -2325,6 +2325,9 @@ static u16 b43_phy_ac_locale_ceiling(struct b43_phy_ac *ac)
 
 	if (own)
 		return own->target;
+	if (ac->cal_channel >= 36 && ac->cal_channel <= 48 &&
+	    ac->rev->target_36_48[b43_ppr_bw(ac->cal_width)])
+		return ac->rev->target_36_48[b43_ppr_bw(ac->cal_width)];
 	return b43_phy_ac_locale_at(b43_phy_ac_locale_bw, ac->cal_width,
 				    b43_phy_ac_locale_chan(ac, ac->cal_width));
 }

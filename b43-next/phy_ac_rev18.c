@@ -469,7 +469,8 @@ int b43_phy_ac_rev18_op_allocate(struct b43_wldev *dev)
  * that of macOS. The masks are those of 0x05d6 and 0x05d8. The limits give
  * the target in 0x0646 and the OFDM power offsets back. On channel 1 macOS
  * sometimes takes the masks 2 and 2, for a reason not known. 5 GHz has no row:
- * it runs with the limits that phy_ac.c has for the other AC-PHY chips.
+ * its chain masks and legacy rates have the limits that phy_ac.c has for the
+ * other AC-PHY chips.
  * [capture-ref: bcm43602-rev1/macbook-pro-2015 vfio-sta-2g6-20]
  */
 static const struct b43_phy_ac_tx_limit b43_phy_ac_rev18_tx_limits[] = {
@@ -2463,6 +2464,12 @@ const struct b43_phy_ac_rev b43_phy_ac_rev18 = {
 	.txgain_2g		= b43_actab_txgain_2g_rev18,
 	.txgain_5g		= b43_actab_txgain_5g_rev18,
 	.tx_limits		= b43_phy_ac_rev18_tx_limits,
+	/*
+	 * macOS writes the targets 52, 49 and 50 to 0x0646.
+	 * [capture-ref: bcm43602-rev1/macbook-pro-2015 vfio-sta-5g36-80 and
+	 *   vfio-sta-5g36-40, sta]
+	 */
+	.target_36_48		= { 58, 55, 56 },
 	.txpwrctrl_0071		= 0x0096,
 	.txpwrctrl_0070		= 0x0000,
 	.crs_regs		= b43_phy_ac_rev18_crs_regs,
