@@ -1399,6 +1399,8 @@ static const struct b43_phy_ac_locales b43_phy_ac_local_max_bw[] = {
 static u16 b43_phy_ac_local_max(struct b43_phy_ac *ac,
 				enum nl80211_chan_width width)
 {
+	if (ac->country_set)
+		return 0;
 	return b43_phy_ac_locale_at(b43_phy_ac_local_max_bw, width,
 				    b43_phy_ac_locale_chan(ac, width));
 }
@@ -1660,7 +1662,7 @@ static u16 b43_phy_ac_legacy_cap(struct b43_wldev *dev,
 
 	b43_phy_ac_chain_pair(dev, site, pair_width, pair);
 	chains = min_t(unsigned int, hweight8((u8)pair[0]), 3);
-	limit = own ? own->legacy :
+	limit = own ? own->legacy : ac->country_set ? 0 :
 		b43_phy_ac_locale_at(b43_phy_ac_legacy_bw, width,
 				     b43_phy_ac_locale_chan(ac, width));
 	return limit ? limit - off_cdd[chains] : 0;
@@ -2325,13 +2327,15 @@ static u16 b43_phy_ac_locale_ceiling(struct b43_phy_ac *ac)
 
 	if (own)
 		return own->target;
+	if (ac->country_set)
+		return 0;
 	return b43_phy_ac_locale_at(b43_phy_ac_locale_bw, ac->cal_width,
 				    b43_phy_ac_locale_chan(ac, ac->cal_width));
 }
 
 static u16 b43_phy_ac_locale_20in_ceiling(struct b43_phy_ac *ac)
 {
-	if (ac->cal_width == NL80211_CHAN_WIDTH_20)
+	if (ac->cal_width == NL80211_CHAN_WIDTH_20 || ac->country_set)
 		return 0;
 	return b43_ppr_locale_limit(b43_phy_ac_locale_20in,
 				    ARRAY_SIZE(b43_phy_ac_locale_20in),
@@ -2355,6 +2359,8 @@ static u16 b43_phy_ac_locale_20in_ceiling(struct b43_phy_ac *ac)
  */
 static u16 b43_phy_ac_reg_ceiling(struct b43_wldev *dev)
 {
+	/* 10 * log10(chains) in quarter-dB */
+	static const u8 sum_chains[] = { 0, 0, 12, 19 };
 	const struct cfg80211_chan_def *chandef = &dev->wl->hw->conf.chandef;
 	struct b43_phy_ac *ac = dev->phy.ac;
 	unsigned int span, low, i;
@@ -2365,6 +2371,14 @@ static u16 b43_phy_ac_reg_ceiling(struct b43_wldev *dev)
 
 	span = 1 << b43_ppr_bw(ac->cal_width);
 	antgain = b43_phy_ac_antgain(dev);
+
+	/*
+	 * The limit is for the sum of the chains, the target for each of
+	 * them. 2.4 GHz does not take this off yet.
+	 */
+	if (ac->cal_channel > 14)
+		antgain += sum_chains[min_t(unsigned int,
+					    hweight8(ac->coremask), 3)];
 
 	/*
 	 * Every 20 MHz channel of the block, from the lowest up, whichever of
@@ -2450,11 +2464,17 @@ bool b43_phy_ac_txpwr_recalc(struct b43_wldev *dev)
 	struct b43_ppr *ppr = &ac->txpwr_ppr;
 	unsigned int sb = b43_ppr_sprom_r11_subband(ac->cal_channel,
 						    ac->cal_width);
-	u16 ceiling = b43_phy_ac_reg_ceiling(dev);
+	bool country_set = READ_ONCE(dev->wl->country_set);
+	bool same_domain = ac->country_set == country_set;
 	unsigned int core;
 	u8 maxp, max;
+	u16 ceiling;
 
-	if (ac->txpwr_calc_chan == ac->cal_channel &&
+	/* The locale tables' users read it: the ceiling and the two sites */
+	ac->country_set = country_set;
+	ceiling = b43_phy_ac_reg_ceiling(dev);
+
+	if (same_domain && ac->txpwr_calc_chan == ac->cal_channel &&
 	    ac->txpwr_calc_width == ac->cal_width &&
 	    ac->txpwr_calc_ceiling == ceiling)
 		return false;
@@ -2492,6 +2512,10 @@ bool b43_phy_ac_txpwr_recalc(struct b43_wldev *dev)
 
 		if (own > maxp)
 			target = (u8)min_t(unsigned int, max + (own - maxp), 0x7f);
+		/* The add-back stays under the ceiling, with its margin */
+		if (ceiling)
+			target = min_t(unsigned int, target,
+				       max_t(int, ceiling - 6, max));
 		ac->txpwr_max[core] = target;
 	}
 

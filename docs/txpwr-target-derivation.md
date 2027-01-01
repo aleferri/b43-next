@@ -33,7 +33,10 @@ so the maximum takes the smallest offset among the contained widths.
 
 The `−6` margin saturates at 0. The regulatory stage is
 `b43_phy_ac_reg_ceiling()`, `QDB(max_power) − antenna_gain` with the gain from
-`aga0`; cfg80211's `max_power` is per 20 MHz channel, so a bonded block is
+`aga0`. On 5 GHz it also takes off `10 * log10(chains)` (12 on two chains, 19 on
+three), because the limit is for the sum of the chains and the target for each of
+them; so the TX power set with `iw` is the sum there. The built-in tables of the
+captures' locale count only while no country is set. cfg80211's `max_power` is per 20 MHz channel, so a bonded block is
 bounded by its lowest channel.
 
 ### The nibble → rate mapping
