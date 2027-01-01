@@ -2572,6 +2572,35 @@ int main(int argc, char **argv)
 				k, (int)g_ac.txpwr_calc_ceiling, ceiling);
 			fails++;
 		}
+		/*
+		 * 80 MHz with a country and a limit that binds: the target is
+		 * 0.5 dB under it, a 20 MHz MCS 0 and the legacy rates 1.5 dB.
+		 */
+		for (k = 0; k < 2; k++) {
+			unsigned int target = k ? 49 : 45;
+			unsigned int po = k ? 16 : 0;
+
+			g_wldev.wl->country_set = k;
+			g_ac.cal_width = NL80211_CHAN_WIDTH_80;
+			g_ac.cal_freq = 5210;
+			b43_test_reg_init(23, NULL);
+			b43_phyops_ac.recalc_txpower(&g_wldev, true);
+			b43_phy_ac_prb_rsp_rate_po(&g_wldev,
+						   B43_PHY_AC_CHAIN_TXPWR);
+			if (g_ac.txpwr_max[0] == target &&
+			    g_ac.txpwr_max[1] == target &&
+			    !g_ac.rate_po_vht[B43_PPR_BW_80][0] &&
+			    g_ac.rate_po_vht[B43_PPR_BW_20][0] == po &&
+			    (!k || g_ac.rate_po_ofdm[0] == po))
+				continue;
+			fprintf(stderr,
+				"txpwr-limit: 80 MHz, country %u: targets %d and %d, offsets %u, %u and %u, expected %u and %u\n",
+				k, (int)g_ac.txpwr_max[0], (int)g_ac.txpwr_max[1],
+				g_ac.rate_po_vht[B43_PPR_BW_80][0],
+				g_ac.rate_po_vht[B43_PPR_BW_20][0],
+				g_ac.rate_po_ofdm[0], target, po);
+			fails++;
+		}
 		g_wldev.wl->country_set = false;
 		fprintf(stderr, "txpwr-limit: %s\n", fails ? "FAIL" : "PASS");
 		return fails ? 1 : 0;

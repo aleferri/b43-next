@@ -1647,6 +1647,9 @@ static void b43_phy_ac_chain_pair(struct b43_wldev *dev,
  * @width selects the limit's row; @pair_width the configuration whose
  * chain pair gives the CDD offset. They differ for the beacon cell at
  * 80 MHz, which takes the 20 MHz limit with the operating chains.
+ *
+ * With a country set no table applies, and the legacy rates are under the
+ * limit of every 20 MHz frame, see b43_phy_ac_txpwr_recalc().
  */
 static u16 b43_phy_ac_legacy_cap(struct b43_wldev *dev,
 				      enum b43_phy_ac_chain_site site,
@@ -1660,6 +1663,9 @@ static u16 b43_phy_ac_legacy_cap(struct b43_wldev *dev,
 	u16 pair[2];
 	u8 limit;
 
+	if (ac->txpwr_cap_20)
+		return ac->txpwr_cap_20;
+
 	b43_phy_ac_chain_pair(dev, site, pair_width, pair);
 	chains = min_t(unsigned int, hweight8((u8)pair[0]), 3);
 	limit = own ? own->legacy : ac->country_set ? 0 :
@@ -1671,7 +1677,8 @@ static u16 b43_phy_ac_legacy_cap(struct b43_wldev *dev,
 /*
  * The same field for VHT MCS 0-9, which only the data frames' descriptors
  * carry, by width: the group of the MCS's modulation class on the row of the
- * frame's width, under no legacy limit. The stock driver's values for these
+ * frame's width, under no legacy limit; at 20 MHz under the limit of those
+ * frames, if they have one (b43_phy_ac_txpwr_recalc()). The stock driver's values for these
  * are in router-data/vd625-agcombo/rxtx-1s-ht20-40-80.zip, under the
  * firmware's own configuration, whose power targets are not in the
  * collection; the form is not checked against them.
@@ -1687,7 +1694,7 @@ static void b43_phy_ac_vht_rate_po(struct b43_wldev *dev)
 		for (mcs = 0; mcs < B43_PPR_MCS_RATES; mcs++)
 			ac->rate_po_vht[bw][mcs] = b43_phy_ac_rate_po(ac,
 				b43_ppr_get_mcs(dist, bw, B43_PPR_SISO, mcs),
-				0);
+				bw == B43_PPR_BW_20 ? ac->txpwr_cap_20 : 0);
 }
 
 /*
@@ -2468,7 +2475,7 @@ bool b43_phy_ac_txpwr_recalc(struct b43_wldev *dev)
 	bool same_domain = ac->country_set == country_set;
 	unsigned int core;
 	u8 maxp, max;
-	u16 ceiling;
+	u16 ceiling, limit;
 
 	/* The locale tables' users read it: the ceiling and the two sites */
 	ac->country_set = country_set;
@@ -2479,9 +2486,25 @@ bool b43_phy_ac_txpwr_recalc(struct b43_wldev *dev)
 	    ac->txpwr_calc_ceiling == ceiling)
 		return false;
 
+	/*
+	 * The stock driver stays 1.5 dB under its locale's limit, and so do
+	 * the 20 MHz frames, the beacons among them: on those the limit of
+	 * the power density is close. A 40 or 80 MHz frame spreads the same
+	 * power over more of the channel, and the power control holds the
+	 * target within 0.5 dB, so those go to 0.5 dB under the limit. The
+	 * margin of 1.5 dB under the board's own maximum stays.
+	 */
+	limit = ceiling;
+	ac->txpwr_cap_20 = 0;
+	if (ceiling && country_set && ac->cal_channel > 14 &&
+	    ac->cal_width != NL80211_CHAN_WIDTH_20 && !b43_phy_ac_tx_limit(ac)) {
+		limit += 4;
+		ac->txpwr_cap_20 = ceiling;
+	}
+
 	maxp = b43_ppr_load_sprom_r11(ppr, sprom, ac->coremask, ac->num_cores,
 				      ac->cal_channel, ac->cal_width,
-				      (u8)min_t(u16, ceiling, 0xff));
+				      (u8)min_t(u16, limit, 0xff));
 	b43_ppr_load_sprom_r11_spacing(&ac->txpwr_spacing, sprom,
 				       ac->cal_channel, ac->cal_width);
 	if (!maxp)
@@ -2512,7 +2535,7 @@ bool b43_phy_ac_txpwr_recalc(struct b43_wldev *dev)
 
 		if (own > maxp)
 			target = (u8)min_t(unsigned int, max + (own - maxp), 0x7f);
-		/* The add-back stays under the ceiling, with its margin */
+		/* The add-back stays 1.5 dB under the ceiling */
 		if (ceiling)
 			target = min_t(unsigned int, target,
 				       max_t(int, ceiling - 6, max));

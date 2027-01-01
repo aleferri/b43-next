@@ -641,6 +641,8 @@ struct b43_phy_ac {
 	u16 txpwr_calc_chan;
 	enum nl80211_chan_width txpwr_calc_width;
 	u16 txpwr_calc_ceiling;
+	/* The ceiling of the 20 MHz frames where wider ones go above, or 0 */
+	u16 txpwr_cap_20;
 	bool country_set;	/* the locale tables do not apply */
 	/*
 	 * The TX power adjust that follows the channel switch computes its
