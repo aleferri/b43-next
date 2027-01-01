@@ -4709,7 +4709,8 @@ static void b67_beacons_of(struct b67_ap *ap, u64 n)
 static void b67_beacon_sent(struct b67_ap *ap, const struct b67_pass *p)
 {
 	b67_beacons_of(ap, p->last);
-	ap->acks++;
+	if (!ap->acks++)
+		ap->beacon_tbtts++;
 	ap->beacons++;
 	ap->sent_pos = p->pos < p->interval / 2 ? p->pos :
 		       (int)p->pos - (int)p->interval;
@@ -4846,6 +4847,10 @@ static u64 b67_ap_back(struct b67_wl *wl)
 		to = last;
 		ap->back = last;
 	} else {
+		/*
+		 * Not one of beacon_tbtts: it passed on the visit, when no
+		 * beacon goes out and each of the watch's samples is progress
+		 */
 		b67_beacons_of(ap, last);
 		ap->acks = ap->bsses;
 		ap->free = p.tsf;
