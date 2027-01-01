@@ -174,7 +174,7 @@ scaffolding: the FEM control table exists for `femctrl=6` with `femctrl_sub 0`,
 the D6220, the DSL-3580L, the tg789vac and the agcombo, for `femctrl=2` with `femctrl_sub 1`, the
 MacBookAir6,1, for `femctrl=1` with `femctrl_sub 0`, the archer-t5e, and for
 `femctrl=3` with `femctrl_sub 3` (2.4 GHz) and `0` (5 GHz), the Northstar
-boards (R7000, EA6900, RT-AC66U B1, and the RT-N18U on sub 3);
+boards (R7000, EA6900, RT-AC66U B1, and the RT-N18U on sub 3), and `femctrl_sub 2` (both radios of the Apple AirPort Time Capsule 5th Gen, A1470, read back under stock NetBSD 6.0);
 `b43_phy_ac_set_regtbl_on_femctrl()` stops with a warning on any other.
 
 - A scaffold is removed by deriving the value, or by proving with captures that
