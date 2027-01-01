@@ -459,6 +459,12 @@ module_param_named(ax_amsdu, modparam_ax_amsdu, uint, 0444);
 MODULE_PARM_DESC(ax_amsdu,
 		 "802.11ax: A-MSDUs in A-MPDUs: 0 none, 1 a DMA descriptor for each MSDU, 2 in one buffer (default 1)");
 
+/* As the switches of main.h, of this file's own */
+static bool b67_amsdu_tx(const struct b67_wl *wl)
+{
+	return modparam_ax_amsdu && b67_cap(wl, B67_CAP_AMSDU_TX);
+}
+
 static bool modparam_ax_tx_pull_worker = true;
 module_param_named(ax_tx_pull_worker, modparam_ax_tx_pull_worker, bool, 0644);
 MODULE_PARM_DESC(ax_tx_pull_worker,
@@ -2129,7 +2135,7 @@ static void b67_sta_amsdu(struct b67_wl *wl, struct ieee80211_sta *sta)
 	unsigned int max = 0, rate = 0, tid, len;
 	u16 longest = 0;
 
-	if (!modparam_ax_amsdu)
+	if (!b67_amsdu_tx(wl))
 		return;
 	if (s->rates && s->format >= B67_FORMAT_VHT &&
 	    b67_sta_ampdu_log(s) > IEEE80211_HT_MAX_AMPDU_FACTOR) {
@@ -2299,7 +2305,7 @@ static int b67_sta_add(struct b67_wl *wl, struct ieee80211_vif *vif,
 		b67_row_write(wl, slot);
 	}
 	__set_bit(slot, ap->slots);
-	b67_shm_write16(wl, B67_SHM_SHARED, B67_SHM_SH_STA_UNK(slot), 0);
+	b67_shm_write16(wl, B67_SHM_SHARED, b67_shm_amt_info(wl, slot), 0);
 	err = b67_mac_suspend(wl);
 	if (!err) {
 		b67_txrec_slot(wl->txrec, slot);
@@ -3227,7 +3233,7 @@ static void b67_sta_dump(struct b67_wl *wl, struct b67_sta *s,
 			   (int)sizeof(he->he_cap_elem.phy_cap_info),
 			   he->he_cap_elem.phy_cap_info,
 			   le16_to_cpu(he->he_mcs_nss_supp.rx_mcs_80));
-	if (b67_modparam_ax_ulofdma)
+	if (b67_ulofdma(wl))
 		b67_ul_sta_dump(wl, s, m);
 	else
 		b67_om_dump(s, m);
@@ -3241,7 +3247,7 @@ static void b67_sta_dump(struct b67_wl *wl, struct b67_sta *s,
 			seq_printf(m, " %u", s->agg.window[tid]);
 		seq_putc(m, '\n');
 	}
-	if (modparam_ax_amsdu) {
+	if (b67_amsdu_tx(wl)) {
 		seq_printf(m, "A-MSDUs: of TIDs %02lx, the longest %u bytes, %u at the first rate; MPDUs of %u bytes, its own %u\n",
 			   s->agg.amsdu, READ_ONCE(s->agg.amsdu_len),
 			   READ_ONCE(sta->deflink.agg.max_rc_amsdu_len),
@@ -3404,7 +3410,7 @@ void b67_stas_dump(struct b67_wl *wl, struct seq_file *m)
 	struct b67_sta *s;
 
 	mutex_lock(&wl->mutex);
-	if (b67_modparam_ax_dlofdma) {
+	if (b67_dlofdma(wl)) {
 		seq_printf(m, "DL OFDMA: %s; %u joins, %u leaves, %u stays, %u moves, %u with frames in flight, %u of them at a switch, %u link records not written; fewest users %u; next chanspec 0x%04x; users in slots",
 			   states[o->state], o->joins, o->leaves, o->stays,
 			   o->moves, o->forced, o->late, o->failed,
@@ -3414,7 +3420,7 @@ void b67_stas_dump(struct b67_wl *wl, struct seq_file *m)
 			seq_printf(m, " %d", o->slot[i]);
 		seq_putc(m, '\n');
 	}
-	if (b67_modparam_ax_ulofdma)
+	if (b67_ulofdma(wl))
 		b67_ul_dump(wl, m);
 	n = 0;
 	b67_for_each_sta(&wl->ap, s, slot)
@@ -3515,10 +3521,10 @@ static void b67_sta_free(struct b67_wl *wl, u8 slot)
 	if (__test_and_clear_bit(slot, wl->ap.key_kept)) {
 		b67_key_put(wl, wl->ap.key_entry[slot], NULL);
 		b67_shm_write16(wl, B67_SHM_SHARED,
-				B67_SHM_SH_KEYW_STA(slot), 0);
+				b67_shm_keyw(wl, slot), 0);
 		b67_key_sta_free(wl, slot);
 	}
-	b67_shm_write16(wl, B67_SHM_SHARED, B67_SHM_SH_STA_UNK(slot), 0);
+	b67_shm_write16(wl, B67_SHM_SHARED, b67_shm_amt_info(wl, slot), 0);
 	if (wl->tuned)
 		err = b67_mac_suspend(wl);
 	if (!err) {
@@ -3817,7 +3823,7 @@ static int b67_key_sta(struct b67_wl *wl, struct ieee80211_sta *sta,
 
 	if (row)
 		b67_amt_write(wl, s->slot, NULL, 0);
-	b67_shm_write16(wl, B67_SHM_SHARED, B67_SHM_SH_KEYW_STA(s->slot),
+	b67_shm_write16(wl, B67_SHM_SHARED, b67_shm_keyw(wl, s->slot),
 			b67_key_word(0, entry, algo));
 	b67_key_put(wl, entry, key);
 	if (row)
@@ -3825,7 +3831,7 @@ static int b67_key_sta(struct b67_wl *wl, struct ieee80211_sta *sta,
 	if (!wl->tuned)
 		return -ENETDOWN;
 	err = b67_sta_link(wl, sta, true);
-	b67_shm_write16(wl, B67_SHM_SHARED, B67_SHM_SH_STA_UNK(s->slot), 0);
+	b67_shm_write16(wl, B67_SHM_SHARED, b67_shm_amt_info(wl, s->slot), 0);
 	if (!err)
 		err = b67_sta_link(wl, sta, true);
 	return err;
@@ -3844,8 +3850,8 @@ static int b67_key_sta_clear(struct b67_wl *wl, struct ieee80211_sta *sta)
 	clear_bit(wl->ap.key_entry[s->slot], wl->rx_keys);
 	if (wl->up) {
 		err = b67_key_sta(wl, sta, NULL, algo);
-		b67_shm_write16(wl, B67_SHM_SHARED,
-				B67_SHM_SH_KEYW_STA(s->slot), 0);
+		b67_shm_write16(wl, B67_SHM_SHARED, b67_shm_keyw(wl, s->slot),
+				0);
 		if (!err)
 			err = b67_sta_link(wl, sta, true);
 	}
@@ -4191,11 +4197,11 @@ void b67_keys_clear(struct b67_wl *wl)
 {
 	unsigned int i;
 
-	for (i = 0; i < B67_KEYS; i++)
+	for (i = 0; i < wl->chip->keys; i++)
 		b67_key_write(wl, i, NULL);
-	for (i = 0; i < B67_KEYWS; i++)
+	for (i = 0; i < B67_KEYWS_DEFAULT + wl->chip->amt_entries; i++)
 		b67_shm_write16(wl, B67_SHM_SHARED,
-				B67_SHM_SH_KEYW + 2 * i, 0);
+				wl->chip->regs->shm_keyw + 2 * i, 0);
 	bitmap_zero(wl->ap.kept, B67_STAS);
 	bitmap_zero(wl->ap.key_kept, B67_STAS);
 	wl->ap.group_kept = 0;
@@ -4239,14 +4245,15 @@ static int b67_survey_ctr(struct b67_wl *wl, u16 offset, u32 *val)
 
 static int b67_survey_read(struct b67_wl *wl, struct b67_survey_at *at)
 {
+	const struct b67_regs *regs = wl->chip->regs;
 	int err;
 
-	err = b67_survey_ctr(wl, B67_SHM_SH_SURVEY_TX, &at->tx);
+	err = b67_survey_ctr(wl, regs->shm_survey_tx, &at->tx);
 	if (!err)
-		err = b67_survey_ctr(wl, B67_SHM_SH_SURVEY_BSS_RX,
+		err = b67_survey_ctr(wl, regs->shm_survey_bss_rx,
 				     &at->bss_rx);
 	if (!err)
-		err = b67_survey_ctr(wl, B67_SHM_SH_SURVEY_RX_BUSY,
+		err = b67_survey_ctr(wl, regs->shm_survey_rx_busy,
 				     &at->rx_busy);
 	if (!err)
 		b67_tsf_read(wl, &at->tsf);
@@ -4317,9 +4324,9 @@ static void b67_noise_ask(struct b67_wl *wl)
 
 	/* That of a sample given up on */
 	b67_write32(wl, B67_MMIO_GEN_IRQ_REASON, B67_IRQ_NOISESAMPLE_OK);
-	for (i = 0; i < B67_SHM_SH_NOISE_HALVES; i++)
-		b67_shm_write16(wl, B67_SHM_SHARED, B67_SHM_SH_NOISE + 2 * i,
-				0);
+	for (i = 0; i < B67_NOISE_HALVES; i++)
+		b67_shm_write16(wl, B67_SHM_SHARED,
+				wl->chip->regs->shm_noise + 2 * i, 0);
 	b67_write32(wl, B67_MMIO_MACCMD, B67_MACCMD_BGNOISE);
 	wl->noise_idx = wl->survey_idx;
 	wl->noise_chanspec = wl->survey_chanspec;
@@ -4331,7 +4338,8 @@ static void b67_noise_ask(struct b67_wl *wl)
 /* The first sample of an interval, if none is asked */
 static void b67_noise_start(struct b67_wl *wl)
 {
-	if (wl->survey_idx < 0 || wl->noise_idx >= 0)
+	if (wl->survey_idx < 0 || wl->noise_idx >= 0 ||
+	    !b67_cap(wl, B67_CAP_NOISE))
 		return;
 	wl->noise_tries = 0;
 	b67_noise_ask(wl);
@@ -4348,6 +4356,7 @@ static bool b67_noise_due(const struct b67_wl *wl)
  */
 static bool b67_noise_take(struct b67_wl *wl)
 {
+	const u16 noise = wl->chip->regs->shm_noise;
 	struct b67_survey *s;
 	u32 p0, p1;
 	int cdbm;
@@ -4362,7 +4371,7 @@ static bool b67_noise_take(struct b67_wl *wl)
 		return true;
 	}
 	b67_write32(wl, B67_MMIO_GEN_IRQ_REASON, B67_IRQ_NOISESAMPLE_OK);
-	if (b67_survey_ctr(wl, B67_SHM_SH_NOISE_P0, &p0)) {
+	if (b67_survey_ctr(wl, noise, &p0)) {
 		wl->noise_torn++;
 		return true;
 	}
@@ -4375,9 +4384,8 @@ static bool b67_noise_take(struct b67_wl *wl)
 		return true;
 	}
 	cdbm = b67_noise_cdbm(p0);
-	p1 = b67_shm_read16(wl, B67_SHM_SHARED, B67_SHM_SH_NOISE_P1);
-	p1 |= (u32)b67_shm_read16(wl, B67_SHM_SHARED,
-				  B67_SHM_SH_NOISE_P1 + 2) << 16;
+	p1 = b67_shm_read16(wl, B67_SHM_SHARED, noise + 4);
+	p1 |= (u32)b67_shm_read16(wl, B67_SHM_SHARED, noise + 6) << 16;
 	/* The spec has bit 15 of P0 alone: such a P1 is left out as P0 is */
 	if (p1 && !(p1 & B67_NOISE_INVALID))
 		cdbm = DIV_ROUND_CLOSEST(cdbm + b67_noise_cdbm(p1), 2);
@@ -6052,7 +6060,7 @@ static int b67_op_set_bitrate_mask(struct ieee80211_hw *hw,
 	m.he_ltf = mask->control[wl->sband.band].he_ltf;
 	if (m.gi == NL80211_TXRATE_FORCE_SGI || !b67_rc_mask_ok(&m))
 		return -EOPNOTSUPP;
-	if (b67_modparam_ax_dlofdma &&
+	if (b67_dlofdma(wl) &&
 	    b67_ofdma_chan(READ_ONCE(wl->chanspec)) &&
 	    b67_rc_mask_longest(&m)) {
 		dev_info(&wl->core->dev, "no HE rates of 3.2 us with the 4x LTF with ax_dlofdma: DL OFDMA takes them out of every list, HE stations would have none\n");
@@ -6062,7 +6070,7 @@ static int b67_op_set_bitrate_mask(struct ieee80211_hw *hw,
 	*own = m;
 	err = wl->tuned ? b67_stas_rates_of(wl, own) : 0;
 	/* Without 3.2 us alone they may be users again (b67_ofdma_stays()) */
-	if (b67_modparam_ax_dlofdma) {
+	if (b67_dlofdma(wl)) {
 		b67_ap_ofdma_dirty(&wl->ap);
 		b67_ap_ofdma(wl);
 	}
@@ -6169,7 +6177,8 @@ static void b67_agg_steer(struct b67_wl *wl, struct ieee80211_vif *vif,
 	if (!s->client)
 		return;
 	mutex_lock(&wl->mutex);
-	if (s->rates && b67_rc_steer(&s->rc, sta, &vif->bss_conf)) {
+	if (s->rates && b67_cap(wl, B67_CAP_TXBF) &&
+	    b67_rc_steer(&s->rc, sta, &vif->bss_conf)) {
 		if (wl->tuned)
 			err = b67_sta_rates(wl, s);
 		if (err) {
@@ -6663,6 +6672,19 @@ static const struct ieee80211_sband_iftype_data b67_iftype_data[] = {
 	},
 };
 
+/* Without what the AP's HE takes that is not known of the chip */
+static void b67_he_less(const struct b67_wl *wl,
+			struct ieee80211_he_cap_elem *elem)
+{
+	if (!b67_cap(wl, B67_CAP_TWT))
+		elem->mac_cap_info[0] &= ~IEEE80211_HE_MAC_CAP0_TWT_RES;
+	if (!b67_cap(wl, B67_CAP_OM))
+		elem->mac_cap_info[3] &= ~IEEE80211_HE_MAC_CAP3_OMI_CONTROL;
+	if (!b67_cap(wl, B67_CAP_ER_SU_106))
+		elem->phy_cap_info[6] &=
+			~IEEE80211_HE_PHY_CAP6_PARTIAL_BW_EXT_RANGE;
+}
+
 /*
  * With ax_ulofdma and ax_ultrig's B67_ULTRIG_CAPS: the AP's HE MAC capabilities
  * of stock's that b67's lack, at both bands (ofdma-ul.md 3, 14.12 [M]): BSR
@@ -6670,11 +6692,12 @@ static const struct ieee80211_sband_iftype_data b67_iftype_data[] = {
  * answer triggers otherwise. A BSR is counted (b67_ul_ctl()); only UL OFDMA
  * acts on an OM Control's UL MU data disable (b67_ul_fit()).
  */
-static void b67_ul_he_caps(struct ieee80211_sband_iftype_data *data)
+static void b67_ul_he_caps(const struct b67_wl *wl,
+			   struct ieee80211_sband_iftype_data *data)
 {
 	u8 *mac = data->he_cap.he_cap_elem.mac_cap_info;
 
-	if (!b67_modparam_ax_ulofdma ||
+	if (!b67_ulofdma(wl) ||
 	    !(b67_modparam_ax_ultrig & B67_ULTRIG_CAPS) ||
 	    !(data->types_mask & BIT(NL80211_IFTYPE_AP)))
 		return;
@@ -6706,6 +6729,40 @@ static void b67_he_ppe(u8 *ppe, u8 ru, unsigned int nss)
 			ppe[bit / 8] |= BIT(bit % 8);
 }
 
+/* Without STBC, to send it or, unless @rx, to receive it either */
+static void b67_band_no_stbc(struct b67_wl *wl, bool rx)
+{
+	struct ieee80211_supported_band *sband = &wl->sband;
+
+	sband->ht_cap.cap &= ~IEEE80211_HT_CAP_TX_STBC;
+	if (!rx)
+		sband->ht_cap.cap &= ~IEEE80211_HT_CAP_RX_STBC;
+	if (b67_band_2g(wl))
+		return;
+	sband->vht_cap.cap &= ~IEEE80211_VHT_CAP_TXSTBC;
+	if (!rx)
+		sband->vht_cap.cap &= ~IEEE80211_VHT_CAP_RXSTBC_MASK;
+}
+
+/* Without the SU beamformer */
+static void b67_band_no_bf(struct b67_wl *wl)
+{
+	struct ieee80211_he_cap_elem *elem;
+	unsigned int i;
+
+	if (!b67_band_2g(wl))
+		wl->sband.vht_cap.cap &=
+			~(IEEE80211_VHT_CAP_SU_BEAMFORMER_CAPABLE |
+			  IEEE80211_VHT_CAP_SOUNDING_DIMENSIONS_MASK);
+	/* Of every interface type */
+	for (i = 0; i < ARRAY_SIZE(wl->iftype_data); i++) {
+		elem = &wl->iftype_data[i].he_cap.he_cap_elem;
+		elem->phy_cap_info[3] &= ~IEEE80211_HE_PHY_CAP3_SU_BEAMFORMER;
+		elem->phy_cap_info[5] &=
+			~IEEE80211_HE_PHY_CAP5_BEAMFORMEE_NUM_SND_DIM_UNDER_80MHZ_MASK;
+	}
+}
+
 /*
  * Of one TX core: one stream to send, and neither STBC nor the SU beamformer,
  * which take two, as mt76's capabilities of one TX chain. What is received is
@@ -6714,28 +6771,19 @@ static void b67_he_ppe(u8 *ppe, u8 ru, unsigned int nss)
  */
 static void b67_band_one(struct b67_wl *wl)
 {
-	struct ieee80211_supported_band *sband = &wl->sband;
-	struct ieee80211_sta_he_cap *he;
 	unsigned int i;
 
-	sband->ht_cap.cap &= ~IEEE80211_HT_CAP_TX_STBC;
+	/* With TX off those of VHT stay as they are */
+	wl->sband.ht_cap.cap &= ~IEEE80211_HT_CAP_TX_STBC;
 	if (!b67_tx_enabled())
 		return;
-	if (!b67_band_2g(wl)) {
-		sband->vht_cap.cap &= ~(IEEE80211_VHT_CAP_TXSTBC |
-					IEEE80211_VHT_CAP_SU_BEAMFORMER_CAPABLE |
-					IEEE80211_VHT_CAP_SOUNDING_DIMENSIONS_MASK);
-		sband->vht_cap.vht_mcs.tx_mcs_map = cpu_to_le16(0xFFFE);
-	}
-	/* Of every interface type */
-	for (i = 0; i < ARRAY_SIZE(wl->iftype_data); i++) {
-		he = &wl->iftype_data[i].he_cap;
-		he->he_cap_elem.phy_cap_info[3] &=
-			~IEEE80211_HE_PHY_CAP3_SU_BEAMFORMER;
-		he->he_cap_elem.phy_cap_info[5] &=
-			~IEEE80211_HE_PHY_CAP5_BEAMFORMEE_NUM_SND_DIM_UNDER_80MHZ_MASK;
-		he->he_mcs_nss_supp.tx_mcs_80 = cpu_to_le16(0xFFFE);
-	}
+	b67_band_no_stbc(wl, true);
+	b67_band_no_bf(wl);
+	if (!b67_band_2g(wl))
+		wl->sband.vht_cap.vht_mcs.tx_mcs_map = cpu_to_le16(0xFFFE);
+	for (i = 0; i < ARRAY_SIZE(wl->iftype_data); i++)
+		wl->iftype_data[i].he_cap.he_mcs_nss_supp.tx_mcs_80 =
+			cpu_to_le16(0xFFFE);
 }
 
 /*
@@ -6840,7 +6888,8 @@ static void b67_band_caps(struct b67_wl *wl)
 				b67_p2p_types(b67_iftype_data[i].types_mask);
 			he = &wl->iftype_data[i].he_cap;
 			he->he_cap_elem.phy_cap_info[0] = b67_he_widths(wl);
-			b67_ul_he_caps(&wl->iftype_data[i]);
+			b67_he_less(wl, &he->he_cap_elem);
+			b67_ul_he_caps(wl, &wl->iftype_data[i]);
 			b67_he_ppe(he->ppe_thres,
 				   b67_band_2g(wl) ? GENMASK(1, 0) :
 						     GENMASK(2, 0), nrx);
@@ -6851,6 +6900,10 @@ static void b67_band_caps(struct b67_wl *wl)
 						 ARRAY_SIZE(wl->iftype_data) -
 						 !B67_HAVE_MESH);
 	}
+	if (!b67_cap(wl, B67_CAP_STBC))
+		b67_band_no_stbc(wl, false);
+	if (!b67_cap(wl, B67_CAP_TXBF))
+		b67_band_no_bf(wl);
 	if (nrx < B67_PHY_AX_CORES)
 		b67_band_rx(wl, nrx);
 	if (ntx == 1)
@@ -6961,7 +7014,7 @@ static void b67_combinations(struct b67_wl *wl)
 	 * mac80211 clears the interface mode that it was built without, but
 	 * not here, and cfg80211 then refuses the wiphy
 	 */
-	if (B67_HAVE_MESH)
+	if (B67_HAVE_MESH && b67_cap(wl, B67_CAP_MESH))
 		l[0].types |= BIT(NL80211_IFTYPE_MESH_POINT);
 	l[1].max = 1;
 	l[1].types = BIT(NL80211_IFTYPE_STATION);
@@ -6971,8 +7024,8 @@ static void b67_combinations(struct b67_wl *wl)
 		l[1].types |= BIT(NL80211_IFTYPE_P2P_CLIENT);
 	}
 	c->limits = l;
-	c->n_limits = ARRAY_SIZE(wl->if_limits);
-	c->max_interfaces = ARRAY_SIZE(wl->addrs);
+	c->n_limits = b67_cap(wl, B67_CAP_STA) ? 2 : 1;
+	c->max_interfaces = c->n_limits + B67_MBSS;
 	c->num_different_channels = 1;
 	c->beacon_int_infra_match = true;
 }
@@ -7027,8 +7080,11 @@ static void b67_p2p_hw(struct ieee80211_hw *hw)
 		hw->wiphy->num_iftype_ext_capab -= 2;
 		return;
 	}
-	hw->wiphy->interface_modes |= BIT(NL80211_IFTYPE_P2P_GO) |
-				      BIT(NL80211_IFTYPE_P2P_CLIENT);
+	hw->wiphy->interface_modes |= BIT(NL80211_IFTYPE_P2P_GO);
+	if (b67_cap(hw->priv, B67_CAP_STA))
+		hw->wiphy->interface_modes |= BIT(NL80211_IFTYPE_P2P_CLIENT);
+	else
+		hw->wiphy->num_iftype_ext_capab--;
 	hw->wiphy->bss_param_support &= ~(WIPHY_BSS_PARAM_P2P_CTWINDOW |
 					  WIPHY_BSS_PARAM_P2P_OPPPS);
 }
@@ -7226,9 +7282,14 @@ static void b67_hw_caps(struct b67_wl *wl)
 	 */
 	hw->queues = IEEE80211_NUM_ACS;
 	if (b67_tx_enabled()) {
-		hw->wiphy->interface_modes |= BIT(NL80211_IFTYPE_AP) |
-					      BIT(NL80211_IFTYPE_STATION) |
-					      BIT(NL80211_IFTYPE_MESH_POINT);
+		/* A station interface and mesh points, alone or beside APs */
+		hw->wiphy->interface_modes |= BIT(NL80211_IFTYPE_AP);
+		if (b67_cap(wl, B67_CAP_STA))
+			hw->wiphy->interface_modes |=
+				BIT(NL80211_IFTYPE_STATION);
+		if (b67_cap(wl, B67_CAP_MESH))
+			hw->wiphy->interface_modes |=
+				BIT(NL80211_IFTYPE_MESH_POINT);
 		hw->wiphy->max_ap_assoc_sta = B67_STAS;
 		hw->wiphy->iftype_ext_capab = b67_iftype_ext_capa;
 		hw->wiphy->num_iftype_ext_capab =
@@ -7267,7 +7328,7 @@ static void b67_hw_caps(struct b67_wl *wl)
 			dev_warn(&wl->core->dev, "no beacon protection (ax_bcnprot): mac80211 has no ieee80211_beacon_set_dtim_count()\n");
 			b67_modparam_ax_bcnprot = false;
 		}
-		if (b67_modparam_ax_bcnprot) {
+		if (b67_bcnprot_on(wl)) {
 			wiphy_ext_feature_set(hw->wiphy,
 					      NL80211_EXT_FEATURE_BEACON_PROTECTION);
 			ieee80211_hw_set(hw, HOST_BROADCAST_PS_BUFFERING);
@@ -7325,11 +7386,13 @@ static void b67_hw_caps(struct b67_wl *wl)
 		 * (hostapd_eid_mbssid_elem()), and nl80211 takes no more
 		 * elements than the periodicity.
 		 */
-		hw->wiphy->mbssid_max_interfaces = 1 + B67_MBSS;
-		hw->wiphy->ema_max_profile_periodicity = B67_MBSS;
+		if (b67_cap(wl, B67_CAP_MBSSID)) {
+			hw->wiphy->mbssid_max_interfaces = 1 + B67_MBSS;
+			hw->wiphy->ema_max_profile_periodicity = B67_MBSS;
+		}
 	}
 	/* mac80211 builds A-MSDUs only on its fast path, which data then takes */
-	if (b67_tx_enabled() && modparam_ax_amsdu) {
+	if (b67_tx_enabled() && b67_amsdu_tx(wl)) {
 		ieee80211_hw_set(hw, SUPPORT_FAST_XMIT);
 		ieee80211_hw_set(hw, TX_AMSDU);
 		hw->max_tx_fragments = B67_TX_PIECES;
@@ -7383,7 +7446,8 @@ static int b67_probe(struct bcmn_device *core)
 	wl->chip = chip;
 	wl->phy = chip->phy;
 	wl->phy->defaults(wl);
-	b67_bfgap_alloc(wl);
+	if (b67_cap(wl, B67_CAP_GAPDUMP))
+		b67_bfgap_alloc(wl);
 	spin_lock_init(&wl->irq_lock);
 	spin_lock_init(&wl->pull_lock);
 	spin_lock_init(&wl->rx_lock);
@@ -7560,12 +7624,9 @@ void b67_driver_exit(void)
 #define B67_SUSPEND_TIMEOUT_US		83000	/* Outlasts a frame at 1 Mbit/s */
 /* For the frames posted on the PHY's chanspec, before a visit or the way back */
 #define B67_VISIT_DRAIN_US		30000
-#define B67_AMT_ENTRIES			256	/* Two words each */
-#define B67_PMQ_STA_WORDS		256
 #define B67_UCODE_ACTIVE_US		20000
 #define B67_IRQ_TEST_US			1000	/* Timer that tests the 802.11 line */
 #define B67_SHM_SC_KEEP			0x0009	/* Unknown; kept across initvals */
-#define B67_SHM_SH_READY		0x0422	/* Read once the PSMs are ready; unknown */
 
 /* Coreinit */
 #define B67_MMIO_QT_UNK_B60		0xB60
@@ -7592,8 +7653,6 @@ void b67_driver_exit(void)
 #define B67_MMIO_QT_CMD_COUNT		0x9C2
 #define B67_MMIO_QT_CMD_FIRST		0x9C4
 #define B67_MMIO_QT_CMD_LAST		0x9C6
-#define B67_QT_QUEUES			38	/* The TX queues */
-#define B67_QT_ENTRIES			0x2A
 #define B67_QT_POLLS			1000
 #define B67_SRCHM_ENTRIES		16
 #define B67_MMIO_INTRCVLAZY		0x100
@@ -7602,14 +7661,11 @@ void b67_driver_exit(void)
 #define B67_MMIO_FIFO_UNK_060		0x060	/* One a FIFO, 4 bytes apart */
 #define B67_MMIO_INDQ_UNK_0BC		0x0BC	/* Of the queue selected */
 #define B67_PSMX_IRQ_MASK		0x00002000
-#define B67_MMIO_UNK_69C		0x69C
 #define B67_MMIO_UNK_6A2		0x6A2
-#define B67_MMIO_PWRUP_DLY		0x6C8	/* Inferred: fast power-up delay */
-#define  B67_PWRUP_DLY			0x0612
+#define B67_PWRUP_DLY			0x0612
 #define B67_MMIO_UNK_72E		0x72E
 #define B67_MMIO_UNK_730		0x730
 #define B67_MMIO_UNK_7B2		0x7B2
-#define B67_MMIO_UNK_87E		0x87E
 #define B67_MMIO_UNK_884		0x884
 #define  B67_UNK_884_GPIO		0x0002	/* Set with the GPIO handover */
 #define B67_SHM_SH_UNK_056		0x0056
@@ -7650,6 +7706,38 @@ void b67_driver_exit(void)
 #define B67_PHY_AX_UNK_0645		0x0645
 #define B67_PHY_AX_UNK_0845		0x0845
 
+static const struct b67_regs b67_regs_ax = {
+	.ifsctl			= 0x688,
+	.unk_69c		= 0x69c,
+	.pwrup_dly		= 0x6c8,
+	.unk_874		= 0x874,
+	.unk_878		= 0x878,
+	.unk_87e		= 0x87e,
+	.shm_ready		= 0x0422,
+	.shm_noise		= 0x03b0,
+	.shm_bssid		= 0x0456,
+	.shm_bss_mask		= 0x0314,
+	.shm_pretbtt2		= 0x031a,
+	.shm_pwr_ofdm6		= 0x0512,
+	.shm_pwr_cck1		= 0x0612,
+	.shm_survey_tx		= 0x1440,
+	.shm_survey_bss_rx	= 0x1444,
+	.shm_survey_rx_busy	= 0x14e8,
+	.shm_amt_info		= 0x1558,
+	.shm_keyw		= 0x1758,
+};
+
+static const struct b67_qt b67_qt_ax = {
+	.unk_9ee	= 0x0500,
+	.unk_9da	= 0x7418,
+	.entries	= 42,
+	.queues		= 38,
+	.span		= 3,
+	.queue_9d4	= 0x04d6,
+	.queue_9d6	= 0x0010,
+	.unk_100	= 0x00c0,
+};
+
 static const struct b67_chip b67_chips[] = {
 	{
 		.chip_id	= BCMN_CHIP_ID_BCM63178,	/* BCM6755 */
@@ -7672,6 +7760,19 @@ static const struct b67_chip b67_chips[] = {
 		 * at 20 and 160 MHz, and 128 stations of DL OFDMA.
 		 */
 		.max_dl_users	= 2,
+		.caps		= B67_CAP_UL_OFDMA | B67_CAP_TXBF |
+				  B67_CAP_STBC | B67_CAP_SR |
+				  B67_CAP_AMSDU_TX | B67_CAP_MBSSID |
+				  B67_CAP_DFS | B67_CAP_GAPDUMP |
+				  B67_CAP_SP1 | B67_CAP_NOISE |
+				  B67_CAP_STA | B67_CAP_TWT | B67_CAP_OM |
+				  B67_CAP_ER_SU_106 | B67_CAP_BCNPROT |
+				  B67_CAP_DTIMC | B67_CAP_MESH,
+		.amt_entries	= 256,
+		.pmq_words	= 256,
+		.keys		= 256,
+		.regs		= &b67_regs_ax,
+		.qt		= &b67_qt_ax,
 		.phy		= &b67_phy_ax_ops,
 	},
 };
@@ -8414,12 +8515,12 @@ static void b67_clear_tables(struct b67_wl *wl)
 {
 	unsigned int i;
 
-	for (i = 0; i < B67_AMT_ENTRIES; i++)
+	for (i = 0; i < wl->chip->amt_entries; i++)
 		b67_amt_write(wl, i, NULL, 0);
 
 	b67_shm_control_word(wl, B67_SHM_PMQ_STA | B67_SHM_AUTOINC_RW, 0);
 	b67_read32(wl, B67_MMIO_SHM_CONTROL);
-	for (i = 0; i < B67_PMQ_STA_WORDS; i++)
+	for (i = 0; i < wl->chip->pmq_words; i++)
 		b67_write32(wl, B67_MMIO_SHM_DATA, 0);
 }
 
@@ -8501,6 +8602,7 @@ static int b67_qt_poll(struct b67_wl *wl, u16 reg, u16 mask, u16 val,
 /* The same in every up, whatever the band, channel or previous state */
 static int b67_queue_tables(struct b67_wl *wl)
 {
+	const struct b67_qt *qt = wl->chip->qt;
 	static const u16 unk_b9e[] = {
 		0x0800, 0x0a00, 0x0c00, 0x1800, 0x0880, 0x0a80, 0x0c80, 0x1880,
 		0x0881, 0x0a81, 0x0c81, 0x1881,
@@ -8510,24 +8612,24 @@ static int b67_queue_tables(struct b67_wl *wl)
 	int err;
 
 	b67_write16(wl, B67_MMIO_QT_UNK_B60, 0);
-	b67_write16(wl, B67_MMIO_QT_UNK_9EE, 0x0500);
+	b67_write16(wl, B67_MMIO_QT_UNK_9EE, qt->unk_9ee);
 	b67_write16(wl, B67_MMIO_QT_READY, B67_QT_READY_START);
 	err = b67_qt_poll(wl, B67_MMIO_QT_READY, 0xFFFF,
 			  B67_QT_READY_DONE, &ready);
 	if (err)
 		return err;
-	b67_write16(wl, B67_MMIO_QT_UNK_9DA, 0x7418);
+	b67_write16(wl, B67_MMIO_QT_UNK_9DA, qt->unk_9da);
 
-	b67_qt_entry(wl, 0x0200, B67_QT_ENTRIES, B67_QT_ENTRIES,
-		     B67_QT_ENTRIES, B67_QT_QUEUES);
+	b67_qt_entry(wl, 0x0200, qt->entries, qt->entries, qt->entries,
+		     qt->queues);
 	b67_write16(wl, B67_MMIO_QT_SEL, 0x0200 | B67_QT_SEL_COMMIT);
 	b67_read16(wl, B67_MMIO_QT_UNK_9F2);
 	unk_9f2 = b67_read16(wl, B67_MMIO_QT_UNK_9F2);
-	for (i = 0; i < B67_QT_QUEUES; i++) {
-		b67_qt_entry(wl, i, 0x04d6, 0x0010, 2, 2);
+	for (i = 0; i < qt->queues; i++) {
+		b67_qt_entry(wl, i, qt->queue_9d4, qt->queue_9d6, 2, 2);
 		b67_write16(wl, B67_MMIO_QT_SEL, i | B67_QT_SEL_COMMIT);
 	}
-	b67_qt_entry(wl, 0x0100, 0x00c0, 0x00c0, 2, 2);
+	b67_qt_entry(wl, 0x0100, qt->unk_100, qt->unk_100, 2, 2);
 	b67_write16(wl, B67_MMIO_QT_SEL, 0x0100 | B67_QT_SEL_COMMIT);
 	/* Not committed */
 	b67_qt_entry(wl, 0x0101, 0, 0, 2, 2);
@@ -8536,12 +8638,13 @@ static int b67_queue_tables(struct b67_wl *wl)
 	for (i = 0; i < ARRAY_SIZE(unk_b9e); i++)
 		b67_write16(wl, B67_MMIO_QT_UNK_B9E, unk_b9e[i]);
 
-	for (i = 0; i < B67_QT_ENTRIES; i++) {
+	for (i = 0; i < qt->entries; i++) {
 		b67_write16(wl, B67_MMIO_QT_CMD_FIRST, i);
 		b67_write16(wl, B67_MMIO_QT_CMD_LAST,
-			    min_t(unsigned int, i + 2, B67_QT_ENTRIES - 1));
+			    min_t(unsigned int, i + qt->span - 1,
+				  qt->entries - 1));
 		b67_write16(wl, B67_MMIO_QT_CMD_COUNT,
-			    min_t(unsigned int, 3, B67_QT_ENTRIES - i));
+			    min_t(unsigned int, qt->span, qt->entries - i));
 		b67_write16(wl, B67_MMIO_QT_CMD, B67_QT_CMD_BUSY |
 			    FIELD_PREP(B67_QT_CMD_ENTRY, i));
 		err = b67_qt_poll(wl, B67_MMIO_QT_CMD,
@@ -8606,6 +8709,7 @@ static void b67_shm_table(struct b67_wl *wl)
 static int b67_coreinit(struct b67_wl *wl, u32 keep)
 {
 	static const u8 res[] = { 6, 3, 2 };
+	const struct b67_regs *regs = wl->chip->regs;
 	struct bcmn_drv_cc *cc = &wl->core->bus->drv_cc;
 	u16 rev = wl->chip->core_rev | wl->chip->core_minor << 12;
 	u32 updn[ARRAY_SIZE(res)];
@@ -8642,7 +8746,7 @@ static int b67_coreinit(struct b67_wl *wl, u32 keep)
 		bcmn_pmu_write32(cc, BCMN_CC_PMU_RES_TABSEL, res[i]);
 		updn[i] = bcmn_pmu_read32(cc, BCMN_CC_PMU_RES_UPDNTM);
 	}
-	b67_write16(wl, B67_MMIO_PWRUP_DLY, B67_PWRUP_DLY);
+	b67_write16(wl, regs->pwrup_dly, B67_PWRUP_DLY);
 	dev_info(&wl->core->dev, "resource up/down timers: %u 0x%08x, %u 0x%08x, %u 0x%08x\n",
 		 res[0], updn[0], res[1], updn[1], res[2], updn[2]);
 
@@ -8659,8 +8763,8 @@ static int b67_coreinit(struct b67_wl *wl, u32 keep)
 			     keep);
 	b67_shm_write16(wl, B67_SHM_SHARED, B67_SHM_SH_SFFBLIM, 3);
 	b67_shm_write16(wl, B67_SHM_SHARED, B67_SHM_SH_LFFBLIM, 2);
-	b67_write16(wl, B67_MMIO_IFSCTL, b67_read16(wl, B67_MMIO_IFSCTL));
-	b67_write16(wl, B67_MMIO_UNK_69C, 1);
+	b67_write16(wl, regs->ifsctl, b67_read16(wl, regs->ifsctl));
+	b67_write16(wl, regs->unk_69c, 1);
 	b67_tx_init(wl->tx);
 	err = b67_rx_init(wl->rx);
 	if (err)
@@ -8671,8 +8775,8 @@ static int b67_coreinit(struct b67_wl *wl, u32 keep)
 	b67_write16(wl, B67_MMIO_UNK_730, 0x0004);
 	b67_shm_table(wl);
 
-	b67_write16(wl, B67_MMIO_UNK_878, B67_UNK_878_IDLE);
-	b67_write16(wl, B67_MMIO_UNK_87E, 0x0010);
+	b67_write16(wl, regs->unk_878, B67_UNK_878_IDLE);
+	b67_write16(wl, regs->unk_87e, 0x0010);
 	b67_rx_status_init(wl->rx);
 	b67_write16(wl, B67_MMIO_UNK_7B2, 0x1500);
 	b67_write32(wl, B67_MMIO_PSMX_IRQ_MASK, B67_PSMX_IRQ_MASK);
@@ -8712,8 +8816,9 @@ static int b67_firmware(struct b67_wl *wl)
 	dev_info(&wl->core->dev, "microcode %u.%u running on both PSMs (SHM 0x%03x: 0x%04x)\n",
 		 b67_shm_read16(wl, B67_SHM_SHARED, B67_SHM_SH_UCODEREV),
 		 b67_shm_read16(wl, B67_SHM_SHARED, B67_SHM_SH_UCODEPATCH),
-		 B67_SHM_SH_READY,
-		 b67_shm_read16(wl, B67_SHM_SHARED, B67_SHM_SH_READY));
+		 wl->chip->regs->shm_ready,
+		 b67_shm_read16(wl, B67_SHM_SHARED,
+				wl->chip->regs->shm_ready));
 
 	b67_clear_tables(wl);
 	/* R7 is zeroed: no station's frames are suppressed (ap.md 5.5 [M]) */
@@ -8826,7 +8931,8 @@ static int b67_mac_enable(struct b67_wl *wl)
 	u32 macctl;
 	u16 stat;
 
-	b67_maskset16(wl, B67_MMIO_IFSCTL, ~0, B67_MMIO_IFSCTL_USE_EDCF);
+	b67_maskset16(wl, wl->chip->regs->ifsctl, ~0,
+		      B67_MMIO_IFSCTL_USE_EDCF);
 
 	if (wl->filter)
 		b67_maskset32(wl, B67_MMIO_MACCTL, ~0, wl->filter);

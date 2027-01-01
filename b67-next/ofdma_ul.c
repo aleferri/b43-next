@@ -101,7 +101,7 @@ static bool b67_ul_wide(const struct b67_wl *wl)
 /* Also read without the mutex, in the RX path */
 static bool b67_ul_on(struct b67_wl *wl)
 {
-	return b67_modparam_ax_ulofdma && b67_ofdma_bss(wl);
+	return b67_ulofdma(wl) && b67_ofdma_bss(wl);
 }
 
 /*
@@ -478,7 +478,7 @@ void b67_ul_rx(struct b67_wl *wl, struct sk_buff *skb)
 	data = ieee80211_is_data_present(hdr->frame_control);
 	ctl = !on ? &uncounted : data ? &s->ul_data_ctl : &s->ul_null_ctl;
 	om = b67_ul_ctl(ctl, hdr, hdrlen);
-	if (om >= 0 && b67_om_counts(s, hdr, st))
+	if (om >= 0 && b67_cap(wl, B67_CAP_OM) && b67_om_counts(s, hdr, st))
 		b67_om_rx(wl, s, om);
 	if (!on)
 		return;
@@ -883,7 +883,7 @@ static void b67_ul_step(struct b67_wl *wl)
  */
 void b67_ul_om(struct b67_wl *wl)
 {
-	if (b67_modparam_ax_ulofdma && b67_ul_look(wl))
+	if (b67_ulofdma(wl) && b67_ul_look(wl))
 		b67_ul_step(wl);
 }
 
@@ -893,7 +893,7 @@ void b67_ul_om(struct b67_wl *wl)
  */
 void b67_ap_ul(struct b67_wl *wl)
 {
-	if (!b67_modparam_ax_ulofdma)
+	if (!b67_ulofdma(wl))
 		return;
 	b67_ap_ul_dirty(&wl->ap);
 	ieee80211_queue_work(wl->hw, &wl->ap.ul.work);
@@ -1002,7 +1002,7 @@ void b67_ul_latch(struct b67_wl *wl)
 	mutex_lock(&wl->mutex);
 	memset(&ul->knobs_on, 0, sizeof(ul->knobs_on));
 	memset(&ul->knobs_wrote, 0, sizeof(ul->knobs_wrote));
-	if (b67_modparam_ax_ulofdma)
+	if (b67_ulofdma(wl))
 		ul->knobs_on = ul->knobs;
 	mutex_unlock(&wl->mutex);
 }
@@ -1281,7 +1281,7 @@ void b67_ul_tick(struct b67_wl *wl)
 	struct b67_sta *s;
 	bool stay;
 
-	if (!b67_modparam_ax_ulofdma)
+	if (!b67_ulofdma(wl))
 		return;
 	stay = ul->n >= B67_UL_USERS_MIN;
 	for (i = 0; i < ul->n && stay; i++) {
@@ -1369,7 +1369,7 @@ void b67_ul_rx_dump(struct b67_wl *wl, struct seq_file *m)
 	const struct b67_ul *ul = &wl->ap.ul;
 	unsigned int trig, last, tb;
 
-	if (!b67_modparam_ax_ulofdma)
+	if (!b67_ulofdma(wl))
 		return;
 	trig = READ_ONCE(ul->rx_tb_trig);
 	last = READ_ONCE(ul->rx_tb_last);

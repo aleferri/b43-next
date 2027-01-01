@@ -571,7 +571,7 @@ static bool b67_rc_add_mcs(struct b67_rc *rc, const struct b67_wl *wl,
 	bool both = wl->ax.txchain == B67_PHY_AX_CORE_MASK;
 	bool ldpc = b67_rc_ldpc(sta, format);
 	bool bf = both && streams == 1 && rc->steer &&
-		  READ_ONCE(modparam_ax_txbf) &&
+		  b67_cap(wl, B67_CAP_TXBF) && READ_ONCE(modparam_ax_txbf) &&
 		  format == b67_rc_format(sta) &&
 		  b67_rc_bfee(sta, format) &&
 		  b67_rate_bf_power(format, streams, mcs);

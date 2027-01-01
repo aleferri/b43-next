@@ -89,10 +89,10 @@
 
 #define B67_MMIO_RNG			0x746	/* The 802.11ax cores' (name ours) */
 #define B67_MMIO_IFSSLOT		0x684	/* Interframe slot time */
-#define B67_MMIO_IFSCTL			0x688	/* Interframe space control */
 
 #define B67_MMIO_UNK_3DC		0x3DC	/* AC: 10,000,000 from the stock driver, purpose unknown */
 
+/* Of the interframe space control, b67_regs.ifsctl */
 #define  B67_MMIO_IFSCTL_USE_EDCF	0x0004
 
 #define B67_MMIO_WEPCTL			0x7C0
@@ -399,7 +399,6 @@ enum b67_fw_file {
 
 /* The key table, of entries of B67_SEC_KEYSIZE bytes */
 #define B67_SHM_KEY			0xC
-#define B67_KEYS			256
 /* Pairs of entries for the pairwise keys, up to the last entry tried, 70 */
 #define B67_KEY_PAIRS			32
 
@@ -407,32 +406,13 @@ enum b67_fw_file {
 #define B67_SHM_SH_UNK_0B4		0x00B4
 #define B67_SHM_SH_UNK_0D0		0x00D0	/* The TX cores (inferred) */
 #define B67_SHM_SH_UNK_0D6		0x00D6
-/*
- * The ucode's 32-bit counters of channel time, in us, at idx 0x510, 0x511
- * and 0x53a (mac/survey.md 2.1)
- */
-#define B67_SHM_SH_SURVEY_TX		0x1440	/* Its own TX [I, strong] */
-#define B67_SHM_SH_SURVEY_BSS_RX	0x1444	/* RX of frames to the BSS [I] */
-#define B67_SHM_SH_SURVEY_RX_BUSY	0x14E8	/* RX-side busy [I] */
-/*
- * The background noise sample: six halfwords that the host zeroes before
- * each, the power of core 0 and that of core 1 [I] in the first four, as two
- * 32-bit words (mac/survey.md 5.2)
- */
-#define B67_SHM_SH_NOISE		0x03B0
-#define  B67_SHM_SH_NOISE_HALVES	6
-#define B67_SHM_SH_NOISE_P0		0x03B0
-#define B67_SHM_SH_NOISE_P1		0x03B4
-#define  B67_NOISE_INVALID		BIT(31)	/* Of P0, bit 15 of 0x3B2 [I] */
+/* The halfwords of a background noise sample (b67_regs.shm_noise) */
+#define B67_NOISE_HALVES		6
+#define  B67_NOISE_INVALID		BIT(31)	/* Of P0's second halfword [I] */
 #define B67_SHM_SH_MACADDR		0x0388	/* Three halfwords */
-#define B67_SHM_SH_STA_UNK(slot)	(0x1558 + 2 * (slot))
-/* Key words without the slot: of the default keys, then of the stations */
-#define B67_SHM_SH_KEYW			0x1758
-#define  B67_KEYWS			260
-#define B67_SHM_SH_KEYW_STA(slot)	(0x1760 + 2 * (slot))
+#define B67_KEYWS_DEFAULT		4	/* Key words before the stations' */
 
-/* COPY around each pair of 256-byte M2M copies of the TX records */
-#define B67_MMIO_UNK_878		0x878
+/* b67_regs.unk_878: COPY around each pair of 256-byte copies of the TX records */
 #define  B67_UNK_878_COPY		0x0040
 #define  B67_UNK_878_IDLE		0x002A
 
@@ -609,7 +589,76 @@ struct dentry;
 struct b67_rx;
 struct b67_tx;
 
-/* A chip that b67 drives: its IDs, firmware files and limits */
+/*
+ * The registers of the 802.11 core and the words of its shared memory that are
+ * not at the same place on each chip: offsets in bytes
+ */
+struct b67_regs {
+	u16 ifsctl;		/* Interframe space control */
+	u16 unk_69c;		/* The AIFSN of the AC that ifsctl selects [I] */
+	u16 pwrup_dly;		/* Fast power-up delay [I] */
+	u16 unk_874;		/* Written when a slot starts and ends [U] */
+	u16 unk_878;		/* B67_UNK_878_* */
+	u16 unk_87e;
+	u16 shm_ready;		/* Read once the PSMs are ready; unknown */
+	/*
+	 * The background noise sample: B67_NOISE_HALVES halfwords that the host
+	 * zeroes before each, the power of core 0 and that of core 1 [I] in the
+	 * first four, as two 32-bit words (mac/survey.md 5.2)
+	 */
+	u16 shm_noise;
+	u16 shm_bssid;		/* Three halfwords */
+	u16 shm_bss_mask;	/* Of the BSS index [I] */
+	u16 shm_pretbtt2;	/* As B67_SHM_SH_PRETBTT, before a BSS */
+	/*
+	 * The power in the response blocks of the legacy rates at 20 MHz, +0xe
+	 * of each block (ap.md 3.4): of OFDM 6 and of CCK 1 MBit/s
+	 */
+	u16 shm_pwr_ofdm6;
+	u16 shm_pwr_cck1;
+	/* The ucode's 32-bit counters of channel time, in us (survey.md 2.1) */
+	u16 shm_survey_tx;	/* Its own TX [I, strong] */
+	u16 shm_survey_bss_rx;	/* RX of frames to the BSS [I] */
+	u16 shm_survey_rx_busy;	/* RX-side busy [I] */
+	u16 shm_amt_info;	/* A halfword an entry of the match table */
+	/* Key words without the slot: of the default keys, then of the entries */
+	u16 shm_keyw;
+};
+
+/*
+ * The queue tables, which the coreinit writes the same in every up. Unknown
+ * fields are as the registers they go to (b67_queue_tables()).
+ */
+struct b67_qt {
+	u16 unk_9ee;
+	u16 unk_9da;
+	u8 entries;
+	u8 queues;		/* TX queues with an entry of their own */
+	u8 span;		/* Entries of a command */
+	u16 queue_9d4, queue_9d6;	/* Of each of those queues */
+	u16 unk_100;		/* Of the entry 0x100 */
+};
+
+/* What the driver can do on a chip besides its base, b67_chip.caps */
+#define B67_CAP_UL_OFDMA		BIT(0)
+#define B67_CAP_TXBF			BIT(1)	/* SU beamforming */
+#define B67_CAP_STBC			BIT(2)
+#define B67_CAP_SR			BIT(3)	/* HE spatial reuse */
+#define B67_CAP_AMSDU_TX		BIT(4)
+#define B67_CAP_MBSSID			BIT(5)	/* Multiple BSSID sets */
+#define B67_CAP_DFS			BIT(6)
+#define B67_CAP_GAPDUMP			BIT(7)	/* bfgap.c */
+#define B67_CAP_SP1			BIT(8)	/* debugfs sp1 */
+#define B67_CAP_NOISE			BIT(9)	/* Background noise samples */
+#define B67_CAP_STA			BIT(10)	/* A station interface */
+#define B67_CAP_TWT			BIT(11)	/* Individual TWT */
+#define B67_CAP_OM			BIT(12)	/* OM Controls followed */
+#define B67_CAP_ER_SU_106		BIT(13)	/* Takes HE ER SU of 106 tones */
+#define B67_CAP_BCNPROT			BIT(14)	/* Beacon protection */
+#define B67_CAP_DTIMC			BIT(15)	/* DTIM count written, TSF kept */
+#define B67_CAP_MESH			BIT(16)	/* Mesh points */
+
+/* A chip that b67 drives: its IDs, firmware files, limits and data */
 struct b67_chip {
 	u16 chip_id;
 	u8 core_rev;
@@ -624,6 +673,12 @@ struct b67_chip {
 	const char *smc;
 	u16 chanspec[2];	/* Default, and with it the band, per bus */
 	u8 max_dl_users;	/* Of DL OFDMA, up to B67_DL_USERS_MAX */
+	u32 caps;		/* B67_CAP_* */
+	u16 amt_entries;	/* Of the address match table, two words each */
+	u16 pmq_words;		/* Of the PMQ station table */
+	u16 keys;		/* Entries of the key table */
+	const struct b67_regs *regs;
+	const struct b67_qt *qt;
 	const struct b67_phy_ops *phy;
 };
 
@@ -1875,6 +1930,24 @@ static inline u32 b67_read32(struct b67_wl *wl, u16 offset)
 static inline void b67_write32(struct b67_wl *wl, u16 offset, u32 value)
 {
 	bcmn_write32(wl->core, offset, value);
+}
+
+/* Whether the driver can do @cap, B67_CAP_*, on the chip */
+static inline bool b67_cap(const struct b67_wl *wl, u32 cap)
+{
+	return wl->chip->caps & cap;
+}
+
+/* The shared memory word that goes with an entry of the match table */
+static inline u16 b67_shm_amt_info(const struct b67_wl *wl, unsigned int entry)
+{
+	return wl->chip->regs->shm_amt_info + 2 * entry;
+}
+
+/* The key word of a station's slot */
+static inline u16 b67_shm_keyw(const struct b67_wl *wl, unsigned int slot)
+{
+	return wl->chip->regs->shm_keyw + 2 * (B67_KEYWS_DEFAULT + slot);
 }
 
 /* Selects a word of a memory: @offset is the index of the word */

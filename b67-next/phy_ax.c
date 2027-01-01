@@ -5157,7 +5157,7 @@ static void b67_phy_ax_psmx_init(struct b67_wl *wl,
 		{ 0x18a8, 0x0001 }, { 0x18aa, 0x0004 }, { 0x18ac, 0x0004 },
 		{ 0x18ae, 0x0001 },
 	};
-	bool ul = b67_modparam_ax_ulofdma;
+	bool ul = b67_ulofdma(wl);
 
 	b67_shmx_write16(wl, 0x0018, 0x0203);
 	fsleep(t->is_5g ? 22 : 21);

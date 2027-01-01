@@ -930,7 +930,7 @@ struct b67_tx *b67_tx_alloc(struct b67_wl *wl,
 		 * theirs at the first agreement (b67_tx_twt_alloc())
 		 */
 		if (i < B67_TXQ_USER ||
-		    (i < B67_TXQ_TWT && b67_modparam_ax_dlofdma)) {
+		    (i < B67_TXQ_TWT && b67_dlofdma(wl))) {
 			q->meta = kvcalloc(B67_TXQ_METAS, sizeof(*q->meta),
 					   GFP_KERNEL);
 			if (!q->meta) {
@@ -953,7 +953,7 @@ struct b67_tx *b67_tx_alloc(struct b67_wl *wl,
 	__skb_queue_head_init(&tx->group_out);
 	__skb_queue_head_init(&tx->waiting);
 	seqcount_spinlock_init(&tx->ul.seq, &tx->lock);
-	if (b67_modparam_ax_ulofdma) {
+	if (b67_ulofdma(wl)) {
 		tx->ul.buf = dma_alloc_coherent(tx->dma_dev,
 						B67_UL_BUFS *
 						sizeof(*tx->ul.buf),
@@ -4043,7 +4043,7 @@ static void b67_tx_handle(struct b67_tx *tx,
 	 * (6.3, 16.17.6), and without it there are none of HE MU PPDUs. Not
 	 * b67_ofdma_on(): one may come after the BSS went to 20 MHz.
 	 */
-	stat->mu = (stat->raw[4] & B67_TXS_W4_MU) && b67_modparam_ax_dlofdma;
+	stat->mu = (stat->raw[4] & B67_TXS_W4_MU) && b67_dlofdma(tx->wl);
 	if (stat->mu) {
 		memset(stat->rate_tries, 0, sizeof(stat->rate_tries));
 		stat->rate_tries[0] = FIELD_GET(B67_TXS_W2_MU_SENT,
