@@ -46,6 +46,8 @@ struct b43_dfsentry {
 	struct b43_dfs_file file_shm32write;
 	struct b43_dfs_file file_mmio16read;
 	struct b43_dfs_file file_mmio16write;
+	struct b43_dfs_file file_phy16read;
+	struct b43_dfs_file file_phy16write;
 	struct b43_dfs_file file_mmio32read;
 	struct b43_dfs_file file_mmio32write;
 	struct b43_dfs_file file_txstat;
@@ -57,6 +59,8 @@ struct b43_dfsentry {
 
 	/* The cached address for the next mmio16read file read */
 	u16 mmio16read_next;
+	/* The cached register for the next phy16read file read */
+	u16 phy16read_next;
 	/* The cached address for the next mmio32read file read */
 	u16 mmio32read_next;
 
