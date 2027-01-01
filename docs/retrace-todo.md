@@ -772,7 +772,26 @@ sides write agree; what is open:
   (`6`/`0x00200001`), the PCIe2 `clk_control` (`0x00030050`) and the agent's
   out-of-band selectors (`0x02848180`/`3`) with the values it reads; b43
   leaves them, so the simulator reports them as written by `wl` alone.
-- The ChipCommon GPIO cells are the LEDs, which b43 drives from the MAC.
+- The ChipCommon GPIO cells are the LEDs, which b43 drives from the MAC, and
+  on `femctrl 2, femctrl_sub 1` GPIO 5 and 7, which the FEM setup drives low.
+- **SECI on the boards with `BTCOEX`.** The port sets only
+  `CCTRL4360_SECI_ON_GPIO01` (chipcontrol bit 24). `wl` 6.30.223 on the ASUS
+  N550JK (4352, BCM20702 on the card, issue #174) programs the SECI first,
+  only with `BTCOEX` in `boardflags` (pmap on the N550JK capture, masks from
+  the reads changed): `SECI_config` `0x8`, `0x1`, `0xd`, then mode SECI with
+  `SECIOUT_DIS` clear (`0x14`); `seci_uart_bauddiv` low byte `0xfe`,
+  `seci_uart_baudadj` `0x44`, `seci_uart_lcr |= 0x28`, `seci_uart_mcr` low
+  byte `0x81`; `eci_control` low `1` and high, bits 15:0, `0xff`. At the `up`
+  it sets `SECI_config` bit 7 and sends `0xdb 0xda` on the SECI UART; it
+  then writes the channel to the ECI output (`0xb200` on ch11). The port
+  routes an unprogrammed SECI to GPIO 0 and 1. Check: Bluetooth on the
+  N550JK with the SECI programmed, and with bit 24 left clear.
+- **Regulator control 0, bits 24:20.** The port writes 1 on the 4352 and 2 on
+  the 4360. `wl` 6.30.223 on the N550JK, a 4352 rev 3, writes 2 at the
+  same point (`v & ~0x01f00000 | 0x00200000`, pmap with the read changed).
+  Whether the field follows the chip, the board or the driver build is not
+  established. Check: the archer-t5e's capture (4352, 6.30.223) at the
+  `pmu_regctl_gpio` window.
 
 ### `do_full_init` after a down
 
@@ -1059,11 +1078,7 @@ Table `0x21` is written as zeros on 2.4 GHz, as on both boards.
   `femctrl 2, femctrl_sub 2` waits for a capture. Both `femctrl 1` and
   `2/1` come from 6.30.223; what 7.14 loads for them is not captured.
   The band gate with `BOARD=archer` stays at 52: the table is loaded at the
-  reset, not on a band change. After its table the
-  MacBook reads and writes back unchanged `0x0418` (`0x0010`), `0x040a`
-  (`0x0390`) and the chipcommon `gpioout`, `gpioouten` (`0xa7`) and
-  `gpiocontrol`; with no change on the bus, field and value are not known
-  and the port does not emit them. The 6.30 `ifup` captures (`wl-init-*`)
+  reset, not on a band change. The 6.30 `ifup` captures (`wl-init-*`)
   do not write the table at all, where 7.14 rewrites it on every `up`.
 - **Radio `0x002c` and `0x0033`, bits 7:4, and `0x06ee` bits 3:2.** At the
   core transition wl writes bits 7:4 of `0x?2c` on 2.4 GHz and of `0x?33` on
