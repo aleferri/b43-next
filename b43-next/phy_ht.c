@@ -1621,8 +1621,13 @@ static void b43_phy_ht_gain_ctl_setup(struct b43_wldev *dev,
 	bool ghz5 = channel->band == NL80211_BAND_5GHZ;
 
 	phy_ht->crsmin_base = crsmin[type];
+	/*
+	 * The CCK detection threshold. wl writes 0x46, which lets weak CCK
+	 * frames of neighbours through: while the PHY receives one, it misses
+	 * frames of its own BSS.
+	 */
 	if (!ghz5)
-		b43_phy_maskset(dev, B43_PHY_OFDM(0x141), 0xff00, 0x46);
+		b43_phy_maskset(dev, B43_PHY_OFDM(0x141), 0xff00, 0x90);
 	if (type == B43_PHY_HT_LNA_ELNA2)
 		b43_phy_ht_lna_setup_elna2(dev, channel->band);
 	else if (ghz5)
