@@ -281,6 +281,68 @@ static int mmio16write__write_file(struct b43_wldev *dev,
 	return 0;
 }
 
+/* The PHY registers read without harm on the BCM4352 and the BCM4360
+ * (AC-PHY, 0x000 to 0xFFF); the radio has its own limit. */
+#define B43_MAX_PHY_ACCESS	0x0FFF
+
+/* The MAC is suspended around each access: the host's PHY address
+ * register is the one the ucode uses, so a read from a running ucode
+ * can return the register the ucode was reading. */
+static ssize_t phy16read__read_file(struct b43_wldev *dev,
+				    char *buf, size_t bufsize)
+{
+	ssize_t count = 0;
+	unsigned int reg;
+	u16 val;
+
+	reg = dev->dfsentry->phy16read_next;
+	if (reg > B43_MAX_PHY_ACCESS)
+		return -EDESTADDRREQ;
+
+	b43_mac_suspend(dev);
+	val = b43_phy_read(dev, reg);
+	b43_mac_enable(dev);
+	fappend("0x%04X\n", val);
+
+	return count;
+}
+
+static int phy16read__write_file(struct b43_wldev *dev,
+				 const char *buf, size_t count)
+{
+	unsigned int reg;
+
+	if (kstrtouint(buf, 16, &reg))
+		return -EINVAL;
+	if (reg > B43_MAX_PHY_ACCESS)
+		return -EADDRNOTAVAIL;
+
+	dev->dfsentry->phy16read_next = reg;
+
+	return 0;
+}
+
+static int phy16write__write_file(struct b43_wldev *dev,
+				  const char *buf, size_t count)
+{
+	unsigned int reg, mask, set;
+	u16 val;
+
+	if (sscanf(buf, "0x%X 0x%X 0x%X", &reg, &mask, &set) != 3)
+		return -EINVAL;
+	if (reg > B43_MAX_PHY_ACCESS)
+		return -EADDRNOTAVAIL;
+	if ((mask > 0xFFFF) || (set > 0xFFFF))
+		return -E2BIG;
+
+	b43_mac_suspend(dev);
+	val = mask ? b43_phy_read(dev, reg) & mask : 0;
+	b43_phy_write(dev, reg, val | set);
+	b43_mac_enable(dev);
+
+	return 0;
+}
+
 static ssize_t mmio32read__read_file(struct b43_wldev *dev,
 				     char *buf, size_t bufsize)
 {
@@ -587,6 +649,8 @@ B43_DEBUGFS_FOPS(shm32read, shm32read__read_file, shm32read__write_file);
 B43_DEBUGFS_FOPS(shm32write, NULL, shm32write__write_file);
 B43_DEBUGFS_FOPS(mmio16read, mmio16read__read_file, mmio16read__write_file);
 B43_DEBUGFS_FOPS(mmio16write, NULL, mmio16write__write_file);
+B43_DEBUGFS_FOPS(phy16read, phy16read__read_file, phy16read__write_file);
+B43_DEBUGFS_FOPS(phy16write, NULL, phy16write__write_file);
 B43_DEBUGFS_FOPS(mmio32read, mmio32read__read_file, mmio32read__write_file);
 B43_DEBUGFS_FOPS(mmio32write, NULL, mmio32write__write_file);
 B43_DEBUGFS_FOPS(txstat, txstat_read_file, NULL);
@@ -807,6 +871,7 @@ void b43_debugfs_add_device(struct b43_wldev *dev)
 	e->subdir = debugfs_create_dir(wiphy_name(dev->wl->hw->wiphy), rootdir);
 
 	e->mmio16read_next = 0xFFFF; /* invalid address */
+	e->phy16read_next = 0xFFFF; /* invalid register */
 	e->mmio32read_next = 0xFFFF; /* invalid address */
 	e->shm16read_routing_next = 0xFFFFFFFF; /* invalid routing */
 	e->shm16read_addr_next = 0xFFFFFFFF; /* invalid address */
@@ -827,6 +892,8 @@ void b43_debugfs_add_device(struct b43_wldev *dev)
 	ADD_FILE(shm32write, 0200);
 	ADD_FILE(mmio16read, 0600);
 	ADD_FILE(mmio16write, 0200);
+	ADD_FILE(phy16read, 0600);
+	ADD_FILE(phy16write, 0200);
 	ADD_FILE(mmio32read, 0600);
 	ADD_FILE(mmio32write, 0200);
 	ADD_FILE(txstat, 0400);
