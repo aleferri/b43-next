@@ -321,6 +321,7 @@ struct b43_wl {
 	struct mutex mutex;
 	struct ieee80211_hw *hw;
 	u8 radar_region;
+	bool country_set;
 };
 
 struct b43_wldev {

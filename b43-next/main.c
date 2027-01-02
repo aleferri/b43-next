@@ -9303,6 +9303,8 @@ static void b43_reg_notifier(struct wiphy *wiphy,
 	u8 region;
 
 	b43_htphy_restrict_5ghz(wl);
+	/* Digits are no country: "00" is the world domain, and "98" and "99" */
+	WRITE_ONCE(wl->country_set, request->alpha2[0] >= 'A');
 	if (!IS_ENABLED(CONFIG_B43_NEXT_DFS))
 		return;
 

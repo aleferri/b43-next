@@ -1390,6 +1390,12 @@ struct b43_wl {
 	 */
 	u8 radar_region;
 
+	/*
+	 * A country is set, not the world domain (b43_reg_notifier()): the
+	 * AC PHY's built-in 5 GHz limits of one locale do not apply then.
+	 */
+	bool country_set;
+
 	/* Kmalloc'ed scratch space for PIO TX/RX. Protected by wl->mutex. */
 	u8 pio_scratchspace[128] __aligned(8);
 	u8 pio_tailspace[4] __aligned(8);

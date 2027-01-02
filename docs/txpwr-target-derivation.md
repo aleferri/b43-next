@@ -33,8 +33,18 @@ so the maximum takes the smallest offset among the contained widths.
 
 The `−6` margin saturates at 0. The regulatory stage is
 `b43_phy_ac_reg_ceiling()`, `QDB(max_power) − antenna_gain` with the gain from
-`aga0`; cfg80211's `max_power` is per 20 MHz channel, so a bonded block is
-bounded by its lowest channel.
+`aga0`. On 5 GHz it also takes off `10 * log10(chains)` (12 on two chains, 19 on
+three), because the limit is for the sum of the chains and the target for each of
+them; so the TX power set with `iw` is the sum there. The built-in tables of the
+captures' locale count only while no country is set. cfg80211's `max_power` is
+per 20 MHz channel, so a bonded block is bounded by its lowest channel.
+
+With a country set, 40 and 80 MHz frames on 5 GHz go to 0.5 dB under the
+regulatory limit instead of 1.5 dB. The 20 MHz and the legacy frames, the beacons
+among them, keep the 1.5 dB through their per-rate offsets, because the limit of
+the power density is close on those. The R7000's own estimate (`0x?640`, low byte)
+was within 0.5 dB of the target in 95 % of the readings, from 10 s after a change.
+The 1.5 dB under the board's `maxp5ga` stays.
 
 ### The nibble → rate mapping
 

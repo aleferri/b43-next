@@ -313,7 +313,7 @@ static void mount_board(const struct board_profile *p)
 	 */
 	{
 		const char *e = getenv("AC_MAX_POWER");
-		int dflt = e ? (int)strtol(e, NULL, 10) : 30;
+		int dflt = e ? (int)strtol(e, NULL, 10) : 36;
 
 		g_chan.max_power = dflt;
 		b43_test_reg_init(dflt, getenv("AC_MAX_POWER_MAP"));
@@ -2515,19 +2515,20 @@ int main(int argc, char **argv)
 		 * oracle). A limit below the antenna gain of the board must give
 		 * the lowest target. The limit comes from the user first, then
 		 * from the channel. The expected values are in quarter dBm and
-		 * hold for the board dsl, antenna gain 7.25 dB, on channel 36 at
-		 * 20 MHz.
+		 * hold for the board dsl, antenna gain 7.25 dB and two chains
+		 * (3 dB), on channel 36 at 20 MHz. Without a country the
+		 * built-in table caps the ceiling too.
 		 */
 		static const struct {
 			int limit_dbm;
 			unsigned int ceiling, target;
 		} want[] = {
-			{ 20, 51, 45 },
-			{ 11, 15, 9 },
-			{ 8, 3, 4 },
-			{ 7, 1, 4 },
+			{ 23, 51, 45 },
+			{ 14, 15, 9 },
+			{ 11, 3, 4 },
+			{ 10, 1, 4 },
 			{ 4, 1, 4 },
-			{ 20, 51, 45 },
+			{ 23, 51, 45 },
 		};
 		unsigned int k, by_channel;
 		int fails = 0;
@@ -2557,6 +2558,50 @@ int main(int argc, char **argv)
 				fails++;
 			}
 		}
+		for (k = 0; k < 2; k++) {
+			unsigned int ceiling = k ? 79 : 62;
+
+			g_wldev.wl->country_set = k;
+			g_wldev.phy.desired_txpower = 0;
+			b43_test_reg_init(30, NULL);
+			b43_phyops_ac.recalc_txpower(&g_wldev, true);
+			if (g_ac.txpwr_calc_ceiling == ceiling)
+				continue;
+			fprintf(stderr,
+				"txpwr-limit: country %u: ceiling %d, expected %u\n",
+				k, (int)g_ac.txpwr_calc_ceiling, ceiling);
+			fails++;
+		}
+		/*
+		 * 80 MHz with a country and a limit that binds: the target is
+		 * 0.5 dB under it, a 20 MHz MCS 0 and the legacy rates 1.5 dB.
+		 */
+		for (k = 0; k < 2; k++) {
+			unsigned int target = k ? 49 : 45;
+			unsigned int po = k ? 16 : 0;
+
+			g_wldev.wl->country_set = k;
+			g_ac.cal_width = NL80211_CHAN_WIDTH_80;
+			g_ac.cal_freq = 5210;
+			b43_test_reg_init(23, NULL);
+			b43_phyops_ac.recalc_txpower(&g_wldev, true);
+			b43_phy_ac_prb_rsp_rate_po(&g_wldev,
+						   B43_PHY_AC_CHAIN_TXPWR);
+			if (g_ac.txpwr_max[0] == target &&
+			    g_ac.txpwr_max[1] == target &&
+			    !g_ac.rate_po_vht[B43_PPR_BW_80][0] &&
+			    g_ac.rate_po_vht[B43_PPR_BW_20][0] == po &&
+			    (!k || g_ac.rate_po_ofdm[0] == po))
+				continue;
+			fprintf(stderr,
+				"txpwr-limit: 80 MHz, country %u: targets %d and %d, offsets %u, %u and %u, expected %u and %u\n",
+				k, (int)g_ac.txpwr_max[0], (int)g_ac.txpwr_max[1],
+				g_ac.rate_po_vht[B43_PPR_BW_80][0],
+				g_ac.rate_po_vht[B43_PPR_BW_20][0],
+				g_ac.rate_po_ofdm[0], target, po);
+			fails++;
+		}
+		g_wldev.wl->country_set = false;
 		fprintf(stderr, "txpwr-limit: %s\n", fails ? "FAIL" : "PASS");
 		return fails ? 1 : 0;
 	} else if (!strcmp(flow, "tx-limits")) {
