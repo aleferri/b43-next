@@ -2239,9 +2239,28 @@ static void b43_phy_ht_rate_po_update(struct b43_wldev *dev, u8 target)
 }
 
 /*
+ * The regulatory limit of one core, in qdBm. The limit is the EIRP of the
+ * whole transmitter, and every frame goes out on all TX cores
+ * (b43_ht_txcore()): take off the antenna gain, ag0 at 2.4 GHz and ag1 at
+ * 5 GHz as in brcmsmac, and 10 * log10(cores).
+ */
+static int b43_phy_ht_reg_limit(struct b43_wldev *dev,
+				const struct ieee80211_channel *chan)
+{
+	/* By the mask of the TX cores */
+	static const u8 cores_qdb[8] = { 0, 0, 0, 12, 0, 12, 12, 19 };
+	const struct ssbn_sprom *sprom = dev->dev->bus_sprom;
+	int gain = chan->band == NL80211_BAND_5GHZ ? sprom->antenna_gain.a1 :
+						     sprom->antenna_gain.a0;
+
+	return max_t(int, INT_TO_Q52(chan->max_power) - gain -
+			  cores_qdb[dev->txchain & 0x7], 0);
+}
+
+/*
  * The powers per rate of the cores in @coremask: brcmsmac's chain, as for
  * the N-PHY and the AC. The SROM's power per rate, capped by wl's locale,
- * the regulatory limit less the antenna gain and the user's, less
+ * the regulatory limit of one core and the user's, less
  * brcmsmac's 6 qdBm of hardware gain, at least 8 dBm.
  */
 static void b43_phy_ht_ppr(struct b43_wldev *dev, struct b43_ppr *ppr,
@@ -2251,15 +2270,19 @@ static void b43_phy_ht_ppr(struct b43_wldev *dev, struct b43_ppr *ppr,
 	const struct ssbn_sprom *sprom = dev->dev->bus_sprom;
 	struct ieee80211_channel *chan = phy->chandef->chan;
 
-	if (sprom->revision >= 9)
-		b43_ppr_load_sprom_r9(ppr, sprom, band, coremask);
-	else
+	if (sprom->revision >= 9) {
+		u8 maxp = b43_ppr_load_sprom_r9(ppr, sprom, band, coremask);
+
+		if (b43_is_40mhz(dev))
+			b43_ppr_load_sprom_r9_40(ppr, sprom, band, maxp);
+	} else {
+		/* Which words rev 8 has for the HT-PHY at 40 MHz is not known */
 		b43_ppr_load_sprom_r8(ppr, sprom, band, coremask, true);
+	}
 	if (b43_phy_ht_locale_ceiling(chan))
 		b43_ppr_apply_max(ppr, b43_phy_ht_locale_ceiling(chan));
 	if (chan->max_power)
-		b43_ppr_apply_max(ppr, max_t(int, INT_TO_Q52(chan->max_power) -
-					     sprom->antenna_gain.a0, 0));
+		b43_ppr_apply_max(ppr, b43_phy_ht_reg_limit(dev, chan));
 	if (phy->desired_txpower)
 		b43_ppr_apply_max(ppr, INT_TO_Q52(phy->desired_txpower));
 	b43_ppr_add(ppr, -6);
