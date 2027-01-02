@@ -16,7 +16,8 @@
 #define B43_SHM_SH_BT_BASE1_AC937	0x14480	/* AC ucode 937, beacon 1 */
 #define B43_SHM_SH_TXERR_AC784		0x16C8	/* AC ucode 784, latch */
 #define B43_SHM_SH_TXERR_AC928		0x17F4	/* AC ucode 832 and 928, latch */
-#define B43_SHM_SH_MACCFG_AC784		0x0894	/* AC ucode 784 */
+#define B43_SHM_SH_MACCFG_AC784		0x088C	/* AC ucode 784 */
+#define B43_SHM_SH_MACCFG_AC802		0x0894	/* AC ucode 802 */
 #define B43_SHM_SH_MACCFG_AC832		0x08F4	/* AC ucode 832 */
 #define B43_SHM_SH_MACCFG_AC928		0x08EC	/* AC ucode 928 */
 #define B43_SHM_SH_MACCFG_LCN832	0x00E4	/* LCN ucode 832 */
@@ -69,6 +70,12 @@ static const struct b43_tpl_layout b43_tpl_layout_ac_937 = {
  * 784 is the microcode of 6.30 on the DSL-3580L, 832 of the x86 hybrid
  * 6.30.223, 928 of 7.14; each layout is what that driver writes
  * (router-data/dsl3580l, router-data/archer-t5e, router-data/d6220).
+ *
+ * mac_cfg is where the microcode itself has the block: it tests the first
+ * cell against 0xffff, at [0x446] in 784.2, [0x44A] in 802.208 and [0x47A]
+ * in 832.127, and 784.2's initvals have 0xffff, 0x80c2, 0x80c3 and the
+ * sixteen words at 0x088c, 0x0894, 0x08b0 and 0x08cc, eight bytes before
+ * 802.208's.
  */
 static const struct b43_shm_layout b43_shm_layout_ac_784 = {
 	.mac_cfg	= B43_SHM_SH_MACCFG_AC784,
@@ -76,6 +83,17 @@ static const struct b43_shm_layout b43_shm_layout_ac_784 = {
 	.cts_duration	= 4400,
 	.cts_suspended	= true,
 	.txerr		= B43_SHM_SH_TXERR_AC784,
+};
+
+/*
+ * BCM4360, R6200 wl 6.30.163.2002 on the vboard, both D11 40 and 42.
+ * SHM 0x894 starts with 0x186a, the sixteen words start at 0x8d4.
+ * CTS duration is written before MAC suspend. No TX fault was captured.
+ */
+static const struct b43_shm_layout b43_shm_layout_ac_802 = {
+	.mac_cfg	= B43_SHM_SH_MACCFG_AC802,
+	.mac_cfg_val	= 0x186a,
+	.cts_duration	= 20000,
 };
 
 static const struct b43_shm_layout b43_shm_layout_ac_832 = {
@@ -230,11 +248,37 @@ static const struct b43_fw_range b43_fw_revs_ucode33_lcn40[] = {
 static const struct b43_fw_range b43_fw_revs_ucode42[] = {
 	{ 784, 784, { B43_FW_AC, .tpl = &b43_tpl_layout_ac_784,
 		      .shm = &b43_shm_layout_ac_784 } },
+	{ 802, 802, { B43_FW_AC, .tpl = &b43_tpl_layout_ac_784,
+		      .shm = &b43_shm_layout_ac_802 } },
 	{ 832, 832, { B43_FW_AC, .tpl = &b43_tpl_layout_ac_832,
 		      .shm = &b43_shm_layout_ac_832, .machw_bit31 = true } },
 	{ 928, 928, { B43_FW_AC, .tpl = &b43_tpl_layout_ac_832,
 		      .shm = &b43_shm_layout_ac_928 } },
 	{ 0, 0xffff, { B43_FW_AC, .unknown = true } },
+};
+
+/*
+ * 784: the DSL-3580L's ucode40 and ucode42, both 784.2, use the same shared
+ * memory cells; only four words from 0x16be on differ, none of them here.
+ * 802: R6200 wl 6.30.163.2002 on the vboard.
+ * 928: Northstar 7.14.164.18 writes 0x186a to SHM 0x8ec, the arrays at
+ * +0x40 and +0x16, and 29000 at 0xb8.
+ * [capture-ref: Northstar ch36-80 rev0-d1140/access.log, 25992-54661, 60988]
+ * [capture-ref: Northstar ch36-80 rev3-d1142/access.log, 26460-55200, 61519]
+ * tso_epoch: read by ucode40 784.2 (0x04B8), 802.208 (0x04D4) and 832.127
+ * (0x053F), not by their ucode42. The R6200's wl on the vboard writes it on
+ * D11 40 and leaves it 0 on 42.
+ */
+#define B43_FW_AC40	B43_FW_AC, .tso_epoch = true
+
+static const struct b43_fw_range b43_fw_revs_ucode40[] = {
+	{ 784, 784, { B43_FW_AC40, .tpl = &b43_tpl_layout_ac_784,
+		      .shm = &b43_shm_layout_ac_784 } },
+	{ 802, 802, { B43_FW_AC40, .tpl = &b43_tpl_layout_ac_784,
+		      .shm = &b43_shm_layout_ac_802 } },
+	{ 928, 928, { B43_FW_AC40, .tpl = &b43_tpl_layout_ac_832,
+		      .shm = &b43_shm_layout_ac_928 } },
+	{ 0, 0xffff, { B43_FW_AC40, .unknown = true } },
 };
 
 #define B43_FW_FAMILY(name, revs)					\
@@ -259,8 +303,7 @@ B43_FW_FAMILY(ucode26_mimo, b43_fw_revs_pre_ac);
 B43_FW_FAMILY(ucode29_mimo, b43_fw_revs_pre_ac);
 B43_FW_FAMILY(ucode30_mimo, b43_fw_revs_ucode30_mimo);
 B43_FW_FAMILY(ucode33_lcn40, b43_fw_revs_ucode33_lcn40);
-/* No capture covers ucode40: its layout is not known to be the AC one. */
-B43_FW_FAMILY(ucode40, b43_fw_revs_pre_ac);
+B43_FW_FAMILY(ucode40, b43_fw_revs_ucode40);
 B43_FW_FAMILY(ucode42, b43_fw_revs_ucode42);
 
 /*
@@ -379,12 +422,12 @@ const struct b43_fw_layout *b43_fw_layout_get(const struct b43_fw_family *family
  *
  * The cells are at fixed distances from the block's first one, which each
  * microcode keeps at its own offset (struct b43_shm_layout): 0x08ec on 928,
- * 0x08f4 on 832, 0x0894 on 784. Their drivers write them in the same order
- * and with the same values, but 0x0020 only on 928 and the block at +0x16
- * not on 784 (router-data/dsl3580l/cold01-ch36-bw20.txt, 9248-9292;
- * router-data/archer-t5e/mmiotrace.zip, #13998-14054). With no layout
- * nothing is written: at another microcode's offsets the block can land on
- * live cells, as 928's does on 784's CTS-to-self.
+ * 0x08f4 on 832, 0x0894 on 802, 0x088c on 784. Their drivers write them
+ * in the same order and with the same values, but 0x0020 only on 928 and
+ * the block at +0x16 not on 784 (router-data/dsl3580l/cold01-ch36-bw20.txt,
+ * 9248-9292; router-data/archer-t5e/mmiotrace.zip, #13998-14054). With no
+ * layout nothing is written: at another microcode's offsets the block can
+ * land on live cells, as 928's does on 784's CTS-to-self.
  *
  * Not here yet: the fifteen cells at stride 0x14 that follow the width, the
  * twelve at stride 0x1c that follow the centre frequency, the read of 0x00b0

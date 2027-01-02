@@ -165,6 +165,20 @@ static enum nl80211_chan_width shim_width(long bw)
 	}
 }
 
+/* The centre of the 40 or 80 MHz block of 5 GHz channels @chan lies in. */
+static u32 shim_center(const struct ieee80211_channel *chan, long bw)
+{
+	unsigned int span = bw == 80 ? 16 : 8;
+	unsigned int ch = (chan->center_freq - 5000) / 5;
+	unsigned int base = ch < 149 ? 36 : 149;
+
+	if (bw != 40 && bw != 80)
+		return chan->center_freq;
+	if (chan->band != NL80211_BAND_5GHZ)
+		return chan->center_freq + 10;
+	return 5000 + 5 * (base + (ch - base) / span * span + span / 2 - 2);
+}
+
 /*
  * What cfg80211_chandef_usable() asks of the band before accepting a width:
  * 40 wants HT with SUP_WIDTH_20_40, 80 wants VHT. Without it hostapd does not
@@ -255,8 +269,7 @@ int ieee80211_register_hw(struct ieee80211_hw *hw)
 
 	hw->conf.chandef.chan = pick;
 	hw->conf.chandef.width = shim_width(bw);
-	hw->conf.chandef.center_freq1 = pick->center_freq +
-		(bw == 40 ? 10 : bw == 80 ? 30 : 0);
+	hw->conf.chandef.center_freq1 = shim_center(pick, bw);
 	/*
 	 * mac80211 hands the driver a power level with the channel, the
 	 * channel's own max_power when userspace has not asked for less. Zero

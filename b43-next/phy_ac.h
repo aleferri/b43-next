@@ -366,6 +366,8 @@ struct b43_phy_ac_rev {
 	/* The low byte of 0x0071 and bit 10 of 0x0070 with the TX power control on */
 	u16 txpwrctrl_0071;
 	u16 txpwrctrl_0070;
+	/* On 5 GHz a pdgain5g up to 4 gives the low byte of 0x0071 instead */
+	bool txpwrctrl_0071_pdgain;
 	/* The CRS threshold registers, in the order of the stock driver */
 	const u16 *crs_regs;
 	/* The watchdog's peek writes the tone pair 0x0554/0x0555 */
@@ -374,6 +376,8 @@ struct b43_phy_ac_rev {
 	void (*idle_tssi_meas)(struct b43_wldev *dev);
 	/* The TX power index of each core, 0x0644 */
 	void (*txpwr_index)(struct b43_wldev *dev);
+	/* 0x0644 again as the gain word of the IQ/LO state */
+	void (*gain_word)(struct b43_wldev *dev);
 	void (*est_pwr_lut)(struct b43_wldev *dev, unsigned int core,
 			    unsigned int grp, u16 *lut);
 };
@@ -723,6 +727,7 @@ bool b43_phy_ac_require_failed(struct b43_wldev *dev, u16 want, u16 forbid,
 	B43_PHY_AC_REQUIRE(dev, B43_PHY_AC_STATE_HELD,			\
 			   B43_PHY_AC_STATE_HELD_FORBID | (forbid))
 
+extern const struct b43_phy_ac_rev b43_phy_ac_rev0;
 extern const struct b43_phy_ac_rev b43_phy_ac_rev1;
 extern const struct b43_phy_ac_rev b43_phy_ac_rev18;
 extern const struct b43_phy_operations b43_phyops_ac;

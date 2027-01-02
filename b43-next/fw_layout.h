@@ -120,6 +120,7 @@ struct b43_fw_layout {
 	bool hf_usedefkeys;	/* B43_HF_USEDEFKEYS follows the WEP keys */
 	bool dfq_valid;		/* B43_MACCMD_DFQ_VALID from init on */
 	bool ampdu;		/* aggregates the frames flagged A-MPDU */
+	bool tso_epoch;		/* checks the epoch of each MPDU in tso_info */
 	bool txbf;		/* transmit beamforming block */
 	bool amt_bssid_ta;	/* B43_AMT_F_TA on BSSID rows (937) */
 	bool deprecated;	/* warned about at load */

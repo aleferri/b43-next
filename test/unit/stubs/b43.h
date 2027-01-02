@@ -248,6 +248,8 @@ struct bcmn_device { struct bcmn_bus *bus; };
 struct b43_bus_dev {
 	enum b43_bus_type bus_type;
 	u16 chip_id;
+	u8 chip_rev;
+	u8 core_rev;
 	u16 board_type;	/* come in-tree (bus.h) */
 	struct ssbn_sprom *bus_sprom;
 	struct bcmn_device *bdev;   /* only meaningful when bus_type==BCMA */
@@ -301,6 +303,8 @@ struct b43_phy {
 	u8  rev;
 	u16 radio_ver;
 	u8  radio_rev;
+	u8  analog;
+	u16 radio_manuf;
 	/* As in-tree: the channel, which the calibration statistics record. */
 	unsigned int channel;
 	struct b43_phy_ac *ac;
@@ -462,8 +466,9 @@ enum bcmn_clkmode {
 void bcmn_core_set_clockmode(struct bcmn_device *core,
 			     enum bcmn_clkmode clkmode);
 
-/* SPROM boardflags_lo, as in b43.h. */
+/* SPROM boardflags_lo and boardflags_hi, as in b43.h. */
 #define B43_BFL_BTCOEXIST	0x0001
+#define B43_BFH_GAINBOOSTA01	0x2000
 
 /* MMIO offsets touched via b43_write16/b43_read16 in scratch. */
 #define B43_MMIO_PHY_CONTROL      0x3FC

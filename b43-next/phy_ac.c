@@ -109,7 +109,8 @@ int b43_phy_ac_allocate(struct b43_wldev *dev, const struct b43_phy_ac_rev *rev)
 
 static int b43_phy_ac_op_allocate(struct b43_wldev *dev)
 {
-	return b43_phy_ac_allocate(dev, &b43_phy_ac_rev1);
+	return b43_phy_ac_allocate(dev, dev->phy.rev ? &b43_phy_ac_rev1 :
+						       &b43_phy_ac_rev0);
 }
 
 /*
@@ -442,12 +443,39 @@ static void b43_radio_2069_afe_lpf_stage(struct b43_wldev *dev, u16 afe_728)
 		b43_phy_maskset(dev, 0x0728 + co, (u16)~0x3800, afe_728);
 		b43_phy_maskset(dev, 0x0721 + co, (u16)~0x4000, 0x4000);
 	}
+	if (r2069_is_rev3(dev))
+		return;
 	for (core = 0; core < num_cores; core++) {
 		u16 co = core * 0x200;
 
 		b43_radio_set(dev, 0x0045 + co, 0x0080);
 		for (k = 0; k < ARRAY_SIZE(clr49); k++)
 			b43_radio_mask(dev, 0x0049 + co, (u16)~clr49[k]);
+	}
+}
+
+/*
+ * Radio 2069 rev 3 after the TX gain table: the band's bits, core 2's 5 GHz
+ * pair twice, as wl 7.14.164.18 writes them. The 5 GHz pairs go with bit 29
+ * of the boardflags alone (pmap, on the R7000's NVRAM); what the 2.4 GHz
+ * bit goes with is not mapped.
+ */
+static void b43_radio_2069_rev3_post_txgain(struct b43_wldev *dev)
+{
+	static const u16 pair[] = { 0x0000, 0x0200, 0x0400, 0x0400 };
+	struct ssbn_sprom *sprom = dev->dev->bus_sprom;
+	unsigned int i;
+
+	if (b43_current_band(dev->wl) == NL80211_BAND_2GHZ) {
+		for (i = 0; i < dev->phy.ac->num_cores; i++)
+			b43_radio_set(dev, 0x0059 + i * 0x200, 0x1000);
+		return;
+	}
+	if (!(sprom->boardflags_hi & B43_BFH_GAINBOOSTA01))
+		return;
+	for (i = 0; i < ARRAY_SIZE(pair); i++) {
+		b43_radio_set(dev, 0x005c + pair[i], 0x6000);
+		b43_radio_set(dev, 0x0061 + pair[i], 0x6000);
 	}
 }
 
@@ -475,27 +503,22 @@ void b43_radio_2069_channel_setup(struct b43_wldev *dev,
 
 	r2069_upload_chantab(dev, e);
 
-	/* Radio cal constants, right after the channel table writes. */
-	b43_radio_write(dev, 0x066d,
-			b43_radio_2069_cal_066d(dev->phy.ac->cal_freq));
-	b43_radio_write(dev, 0x0893, 0x0001);
-
-	/*
-	 * These two change at 80 MHz only: 0x0185 and 0x00ac at 20 and 40,
-	 * 0x0188 and 0x010c at 80. Constant across every channel of the cold
-	 * sweep within each group.
-	 */
-	if (dev->phy.ac->cal_width == NL80211_CHAN_WIDTH_80) {
-		b43_radio_write(dev, 0x0145, 0x0188);
-		b43_radio_write(dev, 0x0146, 0x010c);
+	if (r2069_is_rev3(dev)) {
+		b43_radio_write(dev, 0x0323, 0x03e9);
+		b43_radio_write(dev, 0x0523, 0x03e9);
+		b43_radio_maskset(dev, 0x0892, (u16)~0xf000, 0xa000);
 	} else {
-		b43_radio_write(dev, 0x0145, 0x0185);
-		b43_radio_write(dev, 0x0146, 0x00ac);
+		b43_radio_write(dev, 0x066d, b43_radio_2069_cal_066d(dev->phy.ac->cal_freq));
+		b43_radio_write(dev, 0x0893, 0x0001);
+		if (dev->phy.ac->cal_width == NL80211_CHAN_WIDTH_80) {
+			b43_radio_write(dev, 0x0145, 0x0188);
+			b43_radio_write(dev, 0x0146, 0x010c);
+		} else {
+			b43_radio_write(dev, 0x0145, 0x0185);
+			b43_radio_write(dev, 0x0146, 0x00ac);
+		}
+		b43_radio_write(dev, 0x0723, 0x03e0);
 	}
-
-	/* 0x0723 = 0x03e0, channel-invariant across every d6220 and agcombo
-	 * capture, immediately before the 0x0645 maskset. */
-	b43_radio_write(dev, 0x0723, 0x03e0);
 
 	b43_radio_maskset(dev, 0x0645, (u16)~0x7000, 0x7000);
 
@@ -511,7 +534,8 @@ void b43_radio_2069_channel_setup(struct b43_wldev *dev,
 		b43_radio_write(dev,   0x08c8, 0xffff);
 	}
 
-	b43_radio_write(dev,   0x0723, 0x83e0);
+	if (dev->phy.radio_rev == 4)
+		b43_radio_write(dev, 0x0723, 0x83e0);
 
 	/*
 	 * One extra write on the lowest 40 MHz block of the band, right after
@@ -525,7 +549,8 @@ void b43_radio_2069_channel_setup(struct b43_wldev *dev,
 	 * condition. "Lowest 40 MHz block" and "5190 MHz exactly" cannot be
 	 * told apart: no 40 MHz block sits below this one.
 	 */
-	if (dev->phy.ac->cal_width == NL80211_CHAN_WIDTH_40 &&
+	if (dev->phy.radio_rev == 4 &&
+	    dev->phy.ac->cal_width == NL80211_CHAN_WIDTH_40 &&
 	    dev->phy.ac->cal_freq == 5190)
 		b43_radio_write(dev, 0x0523, 0x83e9);
 
@@ -725,6 +750,28 @@ void b43_radio_2069_rccal(struct b43_wldev *dev)
 }
 
 /*
+ * Radio 2069 rev 3 after the AFE calibration: the fourteen results at 0x0136
+ * inverted into the registers at 0x0128, per core. wl 7.14.164.18 follows
+ * other values served at 0x0136 and 0x0143.
+ */
+static void b43_radio_2069_rev3_afecal_copy(struct b43_wldev *dev)
+{
+	unsigned int core, i;
+
+	r2069_mod(dev, R2069_RCCAL_EN1, R2069_RCCAL_EN1_CAL, R2069_RCCAL_EN1_CAL);
+	for_each_set_bit(core, &dev->phy.ac->coremask, dev->phy.ac->num_cores) {
+		u16 rbase = (u16)(core << 9);
+
+		b43_radio_set(dev, 0x015f + rbase, 0x0020);
+		b43_radio_set(dev, 0x015f + rbase, 0x0010);
+		for (i = 0; i < 14; i++)
+			b43_radio_write(dev, 0x0135 - i + rbase,
+					~b43_radio_read(dev, 0x0143 - i + rbase));
+	}
+	r2069_mod(dev, R2069_RCCAL_EN1, R2069_RCCAL_EN1_CAL, 0);
+}
+
+/*
  * Per-core analog-front-end calibration for the 2069 radio.
  *
  * Two passes over the active chains, faithful to the d6220 bring-up
@@ -809,6 +856,9 @@ void b43_radio_2069_afecal(struct b43_wldev *dev)
 	}
 
 	r2069_mod(dev, R2069_RCCAL_EN1, R2069_RCCAL_EN1_CAL, 0);
+
+	if (r2069_is_rev3(dev))
+		b43_radio_2069_rev3_afecal_copy(dev);
 }
 
 /*
@@ -849,8 +899,7 @@ void b43_radio_2069_init(struct b43_wldev *dev)
 	fsleep(1032);
 	b43_phy_maskset(dev, B43_PHY_AC_RFCTL_CMD, (u16)~0x03c7, 0x0000);
 
-	if (dev->phy.radio_rev == 4)
-		r2069_upload_inittabs(dev);
+	r2069_upload_inittabs(dev);
 
 	/* --- Body: the stock driver's for acphychipid 0x4360 and 0x4352 --- */
 	b43_radio_set(dev, 0x096b, 0x0800);
@@ -2581,6 +2630,32 @@ static void b43_phy_ac_rev1_txpwr_index(struct b43_wldev *dev)
 		b43_phy_maskset(dev, 0x0644 + c * 0x200, (u16)~0x007f, 0x0014);
 }
 
+static void b43_phy_ac_rev0_txpwr_index(struct b43_wldev *dev)
+{
+	struct b43_phy_ac *ac = dev->phy.ac;
+	unsigned int c;
+
+	for_each_set_bit(c, &ac->coremask, ac->num_cores)
+		b43_phy_maskset(dev, 0x0644 + c * 0x200, (u16)~0x007f, 0x0078);
+}
+
+/*
+ * The low byte of 0x0071. Where the revision says so it goes with pdgain5g on
+ * 5 GHz: 0x96 below 4, 0xdc for 4, the revision's own above (pmap on wl
+ * 7.14.164.18, the same on PHY rev 0 and 1; the R7000's capture has 0x04dc
+ * with 4). 2.4 GHz is not mapped.
+ */
+static u16 b43_phy_ac_r0071_lo(struct b43_wldev *dev)
+{
+	const struct b43_phy_ac_rev *rev = dev->phy.ac->rev;
+	u8 pdgain = dev->dev->bus_sprom->pdgain5g;
+
+	if (!rev->txpwrctrl_0071_pdgain || pdgain > 4 ||
+	    b43_current_band(dev->wl) != NL80211_BAND_5GHZ)
+		return rev->txpwrctrl_0071;
+	return pdgain == 4 ? 0x00dc : 0x0096;
+}
+
 /*
  * The programming half of txpwrctrl_setup(), for sub-band @grp: current
  * index, target power, the est_pwr LUT of every active core and table 0x21.
@@ -2651,14 +2726,14 @@ static void b43_phy_ac_txpwrctrl_program(struct b43_wldev *dev,
 
 	b43_phy_maskset(dev, 0x0072, (u16)~(0x0001), (0x0001));
 	b43_phy_maskset(dev, 0x0070, (u16)~0x8000, 0);
-	b43_phy_maskset(dev, 0x0070, (u16)~(0x0100), (0x0100));
+	b43_phy_maskset(dev, 0x0070, (u16)~0x0100, dev->phy.rev ? 0x0100 : 0);
 	b43_phy_maskset(dev, 0x0072, (u16)~0x4000, 0);
 	b43_phy_maskset(dev, 0x0072, (u16)~(0x4000), (0x4000));
 	b43_phy_maskset(dev, 0x0070, (u16)~0x8000, 0);
 
 	rev->txpwr_index(dev);
 
-	b43_phy_maskset(dev, 0x0071, (u16)~0x00ff, rev->txpwrctrl_0071);
+	b43_phy_maskset(dev, 0x0071, (u16)~0x00ff, b43_phy_ac_r0071_lo(dev));
 	b43_phy_maskset(dev, 0x0071, (u16)~0x0700, 0x0400);
 	b43_phy_maskset(dev, 0x0070, (u16)~0x0800, 0);
 	b43_phy_maskset(dev, 0x0070, (u16)~0x0400, rev->txpwrctrl_0070);
@@ -2901,9 +2976,9 @@ static void
 }
 
 /*
- * Clip detector enable/disable, per core: bit 0x4000 of 0x06d4 + core*0x200
- * on phy rev 1, cleared to enable, set to freeze it during a channel
- * reconfigure.
+ * Clip detector enable/disable, per core, frozen during a channel
+ * reconfigure: on phy rev 1 bit 0x4000 of 0x06d4 + core*0x200, set to
+ * freeze; on rev 0 the whole of 0x06da + core*0x200.
  * [capture-ref: router-data/d6220/cold-sweep.zip!cold01-ch36-bw20.txt;
  *   5018-5020, 11407-11409, 11440-11442, 12190-12192, 14975-14977,
  *   15725-15727, 15751-15753, 16501-16503, 16539-16541, 22900-22902,
@@ -2927,13 +3002,17 @@ void b43_phy_ac_clip_det(struct b43_wldev *dev, bool enable)
 	for (core = 0; core < dev->phy.ac->num_cores; core++) {
 		u16 bit = (u16)(B43_PHY_AC_STATE_CLIP_C0_DIS << core);
 
-		if (enable) {
+		if (dev->phy.rev == 0)
+			b43_phy_write(dev, 0x06da + core * 0x200,
+				      enable ? 0x404e : 0xffff);
+		else if (enable)
 			b43_phy_mask(dev, 0x06d4 + core * 0x200, (u16)~0x4000);
-			phy_ac->status_mask &= ~bit;
-		} else {
+		else
 			b43_phy_set(dev, 0x06d4 + core * 0x200, 0x4000);
+		if (enable)
+			phy_ac->status_mask &= ~bit;
+		else
 			phy_ac->status_mask |= bit;
-		}
 	}
 }
 
@@ -3261,10 +3340,6 @@ static void b43_phy_ac_set_regtbl_on_femctrl(struct b43_wldev *dev)
 			sprom->femctrl, sprom->boardflags3 & B43_BFL3_FEMCTRL_SUB);
 		return;
 	}
-
-	/* Verified only on phy rev 1. */
-	if (dev->phy.rev != 1)
-		return;
 
 	saved = b43_phy_ac_tbl_write_lock(dev);
 
@@ -3812,7 +3887,7 @@ static void b43_phy_ac_coeff_bank_init(struct b43_wldev *dev)
 
 /*
  * Power-detector setup: 14 one-shot writes. @full selects the long variant,
- * which includes 0x0358-0x035a.
+ * which includes 0x0358-0x035a, the only ones phy rev 0 has.
  *
  * Not per-core: no capture shows 0x0750/0x0950/0x0b50. The values are
  * transcribed. The watchdog's peek, b43_phy_ac_wd_peek(), rewrites 0x0554
@@ -3825,22 +3900,24 @@ static void b43_phy_ac_coeff_bank_init(struct b43_wldev *dev)
 static void b43_phy_ac_set_pdet_on_reset(struct b43_wldev *dev, bool full)
 {
 	B43_AC_FN();
-	/*
-	 * The stock driver sets 0x0ffd on the value read (it keeps bits 15:12
-	 * and 1), at both call sites (op_init and set_channel): pmap XOR runs
-	 * on wl 7.14.164.18 (#90).
-	 */
-	b43_phy_set(dev, 0x0550, 0x0ffd);
-	b43_phy_maskset(dev, 0x0551, (u16)~0x000f, 0x000f);
-	b43_phy_maskset(dev, 0x0551, (u16)~0x00f0, 0x00f0);
-	b43_phy_write(dev, 0x0552, 0x0001);
-	b43_phy_write(dev, 0x0553, 0x0001);
-	b43_phy_write(dev, 0x0554, 0x03e8);
-	b43_phy_write(dev, 0x0555, 0x03e8);
-	b43_phy_write(dev, 0x0556, 0x01f4);
-	b43_phy_write(dev, 0x0557, 0x01f4);
-	b43_phy_write(dev, 0x0558, 0xb8d8);
-	b43_phy_write(dev, 0x0559, 0x0005);
+	if (dev->phy.rev) {
+		/*
+		 * The stock driver sets 0x0ffd on the value read (it keeps
+		 * bits 15:12 and 1), at both call sites (op_init and
+		 * set_channel): pmap XOR runs on wl 7.14.164.18 (#90).
+		 */
+		b43_phy_set(dev, 0x0550, 0x0ffd);
+		b43_phy_maskset(dev, 0x0551, (u16)~0x000f, 0x000f);
+		b43_phy_maskset(dev, 0x0551, (u16)~0x00f0, 0x00f0);
+		b43_phy_write(dev, 0x0552, 0x0001);
+		b43_phy_write(dev, 0x0553, 0x0001);
+		b43_phy_write(dev, 0x0554, 0x03e8);
+		b43_phy_write(dev, 0x0555, 0x03e8);
+		b43_phy_write(dev, 0x0556, 0x01f4);
+		b43_phy_write(dev, 0x0557, 0x01f4);
+		b43_phy_write(dev, 0x0558, 0xb8d8);
+		b43_phy_write(dev, 0x0559, 0x0005);
+	}
 	if (!full)
 		return;
 	b43_phy_write(dev, 0x0358, 0xc07f);
@@ -3861,7 +3938,7 @@ const u16 b43_phy_ac_rxlpf_lo_cell[3][3] = {
 /*
  * Analog reset-time sub-setups, run under the caller's table-write lock:
  * FEM control, TX-LPF, TX AFE dacbuf cap, RX-LPF, in the stock driver's
- * order. Verified on phy rev 1 only.
+ * order. The same on phy rev 0 and 1.
  *
  * The LPF and dacbuf caps are those b43_radio_2069_rccal() measured, from
  * op_software_rfkill, before the first channel setup that reaches here.
@@ -4017,7 +4094,7 @@ static void b43_phy_ac_rfseq_tbl_init(struct b43_wldev *dev)
 }
 
 /*
- * Reset-time PHY register block (phy rev 1, the only verified rev). The
+ * Reset-time PHY register block, the same on phy rev 0 and 1. The
  * backplane MAC-PHY clock enable is b43_mac_phy_clock_set(); the CCA reset
  * mid-sequence is b43_phy_ac_reset_cca().
  * [capture-ref: router-data/d6220/cold-sweep.zip!cold01-ch36-bw20.txt;
@@ -4041,11 +4118,9 @@ static void b43_phy_ac_set_reg_on_reset(struct b43_wldev *dev)
 	b43_phy_set(dev, B43_PHY_AC_REG_TBL_WRITE_GATE, 0x01c0);
 	b43_phy_maskset(dev, B43_PHY_AC_REG_TBL_WRITE_GATE,
 			(u16)~0x0200, 0x0200);
-	if (dev->phy.rev == 1)
-		b43_phy_maskset(dev, B43_PHY_AC_REG_TBL_WRITE_GATE, (u16)~0x003c, 0x0010);
+	b43_phy_maskset(dev, B43_PHY_AC_REG_TBL_WRITE_GATE, (u16)~0x003c, 0x0010);
 	b43_phy_write(dev, 0x01f2, 0x00c8);
-	if (dev->phy.rev == 1)
-		b43_phy_write(dev, 0x0026, 0x0092);
+	b43_phy_write(dev, 0x0026, 0x0092);
 	b43_phy_write(dev, 0x0025, 0x0030);
 
 	b43_phy_maskset(dev, 0x040f, (u16)~0x0200, 0);
@@ -4064,8 +4139,7 @@ static void b43_phy_ac_set_reg_on_reset(struct b43_wldev *dev)
 	b43_phy_maskset(dev, 0x02f3, (u16)~0x00ff, 0x0055);
 
 	b43_phy_write(dev, B43_PHY_AC_RFCTL1, 0x0000);
-	if (dev->phy.rev == 1)
-		b43_phy_maskset(dev, 0x01ca, (u16)~0x1000, 0);
+	b43_phy_maskset(dev, 0x01ca, (u16)~0x1000, 0);
 
 	b43_phy_ac_reset_cca(dev);
 
@@ -4358,6 +4432,9 @@ static void b43_phy_ac_channel_setup(struct b43_wldev *dev,
 	b43_actab_write_bulk(dev, B43_ACTAB_TXGAIN, 0x0000, 48, 128,
 			     b43_actab_get_tx_gain_table(dev)[0]);
 
+	if (r2069_is_rev3(dev))
+		b43_radio_2069_rev3_post_txgain(dev);
+
 	/*
 	 * Per-chain PHY setup after table 0x20, the same on the d6220 and the
 	 * agcombo, filtered by the coremask.
@@ -4390,8 +4467,8 @@ static void b43_phy_ac_channel_setup(struct b43_wldev *dev,
 		for (core = 0; core < num_cores; core++) {
 			u16 stride = (u16)(core * 0x200);
 
-			b43_phy_maskset(dev, 0x0728 + stride,
-					(u16)~0x3800, 0x0800);
+			b43_phy_maskset(dev, 0x0728 + stride, (u16)~0x3800,
+					r2069_is_rev3(dev) ? 0 : 0x0800);
 			b43_phy_maskset(dev, 0x0721 + stride,
 					(u16)~0x4000, 0x4000);
 		}
@@ -4474,6 +4551,11 @@ static void b43_phy_ac_channel_setup(struct b43_wldev *dev,
 	}
 	b43_phy_ac_tbl_write_unlock(dev, inner);
 
+	if (dev->phy.rev == 0)
+		b43_phy_write(dev, 0x16d4,
+			      dev->phy.ac->cal_width == NL80211_CHAN_WIDTH_80 ?
+			      0x0cc0 : 0x0c60);
+
 	b43_phy_ac_rx_evm_shaping_override(dev);
 
 	/*
@@ -4488,8 +4570,10 @@ static void b43_phy_ac_channel_setup(struct b43_wldev *dev,
 			u16 stride = (u16)(core * 0x200);
 
 
-			b43_phy_maskset(dev, 0x073a + stride,
-					(u16)~0x0080, 0x0080);
+			b43_phy_maskset(dev, 0x073a + stride, (u16)~0x0080,
+					dev->phy.rev ||
+					dev->phy.ac->cal_width == NL80211_CHAN_WIDTH_80 ?
+					0x0080 : 0);
 			b43_phy_maskset(dev, B43_PHY_AC_AFE_C1 + stride,
 					(u16)~0x0200, 0x0200);
 		}
@@ -5329,10 +5413,12 @@ static bool b43_phy_ac_cal_like_chain0(struct b43_wldev *dev, unsigned int c)
 
 /*
  * The GAINCTRLBBMULT entry of a chain's TX cal: 0x14 for chain 0's
- * settings, 0x1e otherwise.
+ * settings, 0x1e otherwise, and 0x1e on every chain of PHY rev 0.
  */
 static u16 b43_phy_ac_gaincurve_off(struct b43_wldev *dev, unsigned int c)
 {
+	if (dev->phy.rev == 0)
+		return 0x001e;
 	return b43_phy_ac_cal_like_chain0(dev, c) ? 0x0014 : 0x001e;
 }
 
@@ -5839,7 +5925,7 @@ void b43_phy_ac_afe_gain_regs(struct b43_wldev *dev, bool gain_word)
 	B43_AC_FN();
 	b43_phy_maskset(dev, 0x0070, (u16)~0xe000, 0xe000);
 	if (gain_word)
-		ac->rev->txpwr_index(dev);
+		ac->rev->gain_word(dev);
 	for_each_set_bit(c, &ac->coremask, ac->num_cores)
 		b43_phy_maskset(dev, 0x0678 + c * 0x200, (u16)~0x0004, 0);
 }
@@ -5989,9 +6075,14 @@ static void b43_phy_ac_rxgain_init(struct b43_wldev *dev, unsigned int core)
 	/* bits 10 and 7:6 cleared, the rest as read: pmap #90 */
 	b43_phy_write(dev,    0x073e + ps,
 		      b43_phy_read_log(dev, 0x073e + ps) & ~0x04c0);
-	b43_phy_maskset(dev,  0x06f9 + ps, (u16)~0x7f00,
-			(u16)((gainctx << 8) & 0x7f00));
-	b43_phy_maskset(dev,  0x06f9 + ps, (u16)~0x007f, lna1_idx & 0x007f);
+	/* On phy rev 0 one register, with core 0's fields. */
+	if (dev->phy.rev || core == 0) {
+		u16 reg = dev->phy.rev ? 0x06f9 + ps : 0x0289;
+
+		b43_phy_maskset(dev, reg, (u16)~0x7f00,
+				(u16)((gainctx << 8) & 0x7f00));
+		b43_phy_maskset(dev, reg, (u16)~0x007f, lna1_idx & 0x007f);
+	}
 
 	b43_actab_write_bulk(dev, ta, 0x0000, 16, 2, hdr_arr);
 	/*
@@ -6647,7 +6738,8 @@ static void b43_phy_ac_pre_init_frontend(struct b43_wldev *dev)
 		b43_radio_maskset(dev, 0x0033 + stride, (u16)~0xf000, 0x4000);
 	}
 
-	b43_phy_maskset(dev, 0x01b0, (u16)~0x8000, 0x8000);
+	if (dev->phy.rev)
+		b43_phy_maskset(dev, 0x01b0, (u16)~0x8000, 0x8000);
 
 	/* The stock driver reads PHY 0x0000 here, before the PMU regctl. */
 	b43_phy_read_log(dev, 0x0000);
@@ -6897,11 +6989,12 @@ void b43_phy_ac_cold_mac_preamble(struct b43_wldev *dev)
 	B43_AC_CORE_SITE(dev, CORE_RESET);
 	B43_AC_CORE_SITE(dev, CORE_RESET);
 	/*
-	 * From here on a HOSTFn change reaches the cell: the slot 4 write above
-	 * leaves no OBJ.WR, the slot 0 write below does.
+	 * From here on a HOSTFn change reaches the cell. Slot 0 is written as
+	 * it stands: b43_qos_init() can have set B43_HF_EDCF in the shadow.
 	 */
-	dev->mhf_hold = false;
 	b43_mhf_maskset(dev, 0, (u16)~0x0100, 0x0100);
+	dev->mhf_hold = false;
+	b43_mhf_write(dev, 0);
 	B43_AC_CORE_SITE(dev, CORE_RESET);
 
 	/*
@@ -7085,7 +7178,8 @@ static void b43_phy_ac_op_software_rfkill(struct b43_wldev *dev, bool blocked)
 	 * Per-core AFE / radio-LPF stage, right after RC-cal, after the 0x08ea
 	 * RCCAL_EN cleanup and before the op_init analog reset.
 	 */
-	b43_radio_2069_afe_lpf_stage(dev, 0x0800);
+	if (!r2069_is_rev3(dev))
+		b43_radio_2069_afe_lpf_stage(dev, 0x0800);
 }
 
 /*
@@ -9386,13 +9480,15 @@ static const u16 b43_phy_ac_probe_tail_regs[4] = {
 /*
  * The peeks at the head of every probe iteration: four per wired chain,
  * then the four shared ones. Core 2 reads its four in a different order
- * (agcombo and tg789vac alike); the d6220 does not wire it.
+ * (agcombo and tg789vac alike); the d6220 does not wire it. PHY rev 0 has
+ * the shared ones only.
  */
 static void b43_phy_ac_probe_peek(struct b43_wldev *dev)
 {
+	unsigned long chains = dev->phy.rev ? dev->phy.ac->coremask : 0;
 	unsigned int c, k;
 
-	for_each_set_bit(c, &dev->phy.ac->coremask, dev->phy.ac->num_cores)
+	for_each_set_bit(c, &chains, dev->phy.ac->num_cores)
 		for (k = 0; k < ARRAY_SIZE(b43_phy_ac_probe_chain_regs[0]); k++)
 			b43_phy_read_log(dev, b43_phy_ac_probe_chain_regs[c][k]);
 	for (k = 0; k < ARRAY_SIZE(b43_phy_ac_probe_tail_regs); k++)
@@ -10129,10 +10225,13 @@ static u16 b43_phy_ac_rxiqcal(struct b43_wldev *dev)
  * callers: the channel bring-up, when the channel is available on entry,
  * and b43_phy_ac_bss_up(), where the capture puts them on a radar channel.
  * The LOFT LUTs are filled from the first TX calibration's LO result and
- * put back to their base after the second.
+ * put back to their base after the second; PHY rev 0 keeps the zeros of
+ * the init.
  */
 static bool b43_phy_ac_calibrate(struct b43_wldev *dev)
 {
+	bool loft_lut = dev->phy.rev != 0;
+
 	B43_AC_FN();
 
 	b43_cal_begin(dev, B43_CAL_TXIQLO);
@@ -10142,10 +10241,12 @@ static bool b43_phy_ac_calibrate(struct b43_wldev *dev)
 	if (!b43_phy_ac_cal_idle_tssi_suspended(dev))
 		return false;
 	b43_phy_ac_txiqlo_cal(dev);
-	b43_phy_ac_loft_lut_fill(dev);
+	if (loft_lut)
+		b43_phy_ac_loft_lut_fill(dev);
 	b43_phy_ac_txcal_restore(dev);
 	b43_phy_ac_txiq_cal(dev);
-	b43_phy_ac_loft_lut_reset(dev);
+	if (loft_lut)
+		b43_phy_ac_loft_lut_reset(dev);
 	b43_phy_ac_txcal_restore(dev);
 	b43_phy_ac_cal_restore(dev, b43_phy_ac_rxiqcal(dev));
 	b43_phy_ac_temp_cal_mark(dev->phy.ac);
@@ -10205,7 +10306,10 @@ static const struct {
 	u16 reg, on, off;
 	bool bw_owned;
 } b43_phy_ac_radar_block[] = {
-	/* The on values of 025b, 0262, 0263 and 0250 are 80 MHz's. */
+	/*
+	 * The on values of 025b, 0262, 0263 and 0250 are 80 MHz's, 0255's is
+	 * the one below channel 100: b43_phy_ac_radar_on().
+	 */
 	{ 0x025b, 0x001f, 0x001f },
 	{ 0x0261, 0x0000, 0x0028, true },
 	{ 0x0262, 0x0320, 0x0190, true },
@@ -10238,6 +10342,10 @@ static u16 b43_phy_ac_radar_on(struct b43_wldev *dev, unsigned int i)
 		return 25 * k;
 	case 0x0250:
 		return 0xac00 | 25 * k;
+	case 0x0255:
+		if (dev->phy.ac->cal_freq < 5500)
+			return 0x06b8;
+		return k == 4 ? 0x06b0 : 0x06ac;
 	default:
 		return b43_phy_ac_radar_block[i].on;
 	}
@@ -10694,6 +10802,25 @@ static int b43_phy_ac_op_switch_channel(struct b43_wldev *dev, unsigned int new_
 	u16 off, ifs, gate, freq, seccrs;
 	bool stale;
 
+	if (phy->radio_ver != 0x2069)
+		return -ESRCH;
+
+	if (phy->radio_rev != 4 && !r2069_is_rev3(dev))
+		return -ESRCH;
+
+	/*
+	 * The table is keyed on the frequency the radio is tuned to, which for
+	 * a bonded configuration is the centre of the block: it has rows every
+	 * 10 MHz. The primary would pick a 20 MHz row and mistune the
+	 * synthesiser (radio 0x08dc in the cold sweep takes radio_raw[3] from
+	 * this row).
+	 */
+	freq = width == NL80211_CHAN_WIDTH_20 ? channel->center_freq
+					      : chandef->center_freq1;
+	e2069 = b43_phy_ac_get_channeltab_e_r2069(dev, freq);
+	if (!e2069)
+		return -ESRCH;
+
 	/*
 	 * b43 keeps the MAC active between channel switches, and this runs with
 	 * it suspended. Suspend only if not already suspended: on bring-up the
@@ -10710,25 +10837,6 @@ static int b43_phy_ac_op_switch_channel(struct b43_wldev *dev, unsigned int new_
 
 	b43info(dev->wl, "phy-ac: set_channel ch%u (%u MHz) start\n",
 	       channel->hw_value, channel->center_freq);
-
-	if (phy->radio_ver != 0x2069)
-		return -ESRCH;
-
-	if (phy->radio_rev != 4)
-		return -ESRCH;
-
-	/*
-	 * The table is keyed on the frequency the radio is tuned to, which for
-	 * a bonded configuration is the centre of the block: it has rows every
-	 * 10 MHz. The primary would pick a 20 MHz row and mistune the
-	 * synthesiser (radio 0x08dc in the cold sweep takes radio_raw[3] from
-	 * this row).
-	 */
-	freq = width == NL80211_CHAN_WIDTH_20 ? channel->center_freq
-					      : chandef->center_freq1;
-	e2069 = b43_phy_ac_get_channeltab_e_r2069(dev, freq);
-	if (!e2069)
-		return -ESRCH;
 
 	if (dev->dev->chip_id != 0x4352 && dev->dev->chip_id != 0x4360) {
 		b43warn(dev->wl,
@@ -10812,9 +10920,7 @@ static int b43_phy_ac_op_switch_channel(struct b43_wldev *dev, unsigned int new_
 	 * table ID stride 0x20), from the d6220 ch36 trace.
 	 */
 	{
-		const struct b43_actab_nshp *t =
-			b43_current_band(dev->wl) == NL80211_BAND_2GHZ ?
-			&b43_actab_nshp_2g : &b43_actab_nshp_5g;
+		const struct b43_actab_nshp *t = b43_actab_get_nshp(dev);
 		u16 saved, inner, r016c;
 		unsigned int core;
 
@@ -10832,14 +10938,16 @@ static int b43_phy_ac_op_switch_channel(struct b43_wldev *dev, unsigned int new_
 		 * on the d6220 and the tg789vac alike; the agcombo's older
 		 * driver has no op on table 0x15. Each core has 0x18 cells:
 		 * 5 GHz takes 0x20-0x24 at +8, 2.4 GHz 0-4 at +0, on the R7000
-		 * and the RT-AC66U B1 alike.
+		 * and the RT-AC66U B1 alike. Phy rev 0 keeps the reset values.
 		 * [capture-ref: router-data/r7000/mmio-cold-2g6.zip;
 		 *   records 15219-15241]
 		 * [capture-ref: router-data/rt-ac66u-b1/mmio-cold-2g6.zip]
 		 * [capture-ref: router-data/r7000/mmio-cold-5g36-80.zip]
 		 */
-		for (core = 0; core < dev->phy.ac->num_cores; core++)
-			b43_actab_write_bulk(dev, 0x15, t->nvar_off[core], 16, 5, t->nvar);
+		if (dev->phy.rev)
+			for (core = 0; core < dev->phy.ac->num_cores; core++)
+				b43_actab_write_bulk(dev, 0x15, t->nvar_off[core],
+						     16, 5, t->nvar);
 
 		/* Gain limit, two writes to table 0x0b. */
 		b43_actab_write_bulk(dev, 0x0b, 0x0008, 16, 6, b43_actab_glim_a);
@@ -11244,15 +11352,31 @@ B43_CAL_TABLE(b43_phy_ac_cal_entries) = {
 		      B43_CAL_U(idx), B43_CAL_X(crs, 2)),
 };
 
+/* The BCM4360 A0, with radio 2069 rev 3, as wl 7.14.164.18 runs it */
+const struct b43_phy_ac_rev b43_phy_ac_rev0 = {
+	.txgain_2g		= b43_actab_txgain_2g_rev0,
+	.txpwrctrl_0071		= 0x00c8,
+	.txpwrctrl_0071_pdgain	= true,
+	.txpwrctrl_0070		= 0x0000,
+	.crs_regs		= b43_phy_ac_crs_regs,
+	.cca_pulse		= b43_phy_ac_rev1_cca_pulse,
+	.idle_tssi_meas		= b43_phy_ac_idle_tssi_meas,
+	.txpwr_index		= b43_phy_ac_rev0_txpwr_index,
+	.gain_word		= b43_phy_ac_rev1_txpwr_index,
+	.est_pwr_lut		= b43_phy_ac_est_pwr_lut,
+};
+
 const struct b43_phy_ac_rev b43_phy_ac_rev1 = {
 	.txgain_2g		= b43_actab_txgain_2g_rev1,
 	.txpwrctrl_0071		= 0x00c8,
+	.txpwrctrl_0071_pdgain	= true,
 	.txpwrctrl_0070		= 0x0400,
 	.crs_regs		= b43_phy_ac_crs_regs,
 	.wd_tone		= true,
 	.cca_pulse		= b43_phy_ac_rev1_cca_pulse,
 	.idle_tssi_meas		= b43_phy_ac_idle_tssi_meas,
 	.txpwr_index		= b43_phy_ac_rev1_txpwr_index,
+	.gain_word		= b43_phy_ac_rev1_txpwr_index,
 	.est_pwr_lut		= b43_phy_ac_est_pwr_lut,
 };
 

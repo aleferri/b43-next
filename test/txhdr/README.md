@@ -19,3 +19,8 @@ The stand-ins return values made of their arguments, so a header that asks
 mac80211 for another duration or bitrate changes too. A change of
 `xmit.c` that should keep the headers keeps `make check` quiet; one that
 changes them changes `expected.txt` in the same commit.
+
+`make check-ac802` checks the AC layouts and an A-MPDU's figures for rate
+control, `make check-ampdu` its TX status through `dma.c`: the MPDUs reported
+and queued again, the sample rate control gets and the BARs; and the epoch
+that bounds an A-MPDU, on D11 40 also in `tso_info`.
