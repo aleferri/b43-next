@@ -588,6 +588,7 @@ int b43_upload_microcode(struct b43_wldev *dev)
 			dev->fw.family->ucode, dev->fw.rev,
 			dev->fw.layout.tpl ? "" : "no AP, mesh or IBSS, ");
 	WARN_ON(dev->fw.opensource != (fwdate == 0xFFFF));
+	dev->fw.open_ucode = dev->fw.opensource || fwdate == 0;
 	b43_read_ucode_meta(dev);
 
 	dev->qos_enabled = dev->wl->hw->queues > 1;

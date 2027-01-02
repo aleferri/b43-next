@@ -340,6 +340,7 @@ struct b43_wldev {
 	/* As in-tree: what depends on the microcode. */
 	struct {
 		struct b43_fw_layout layout;
+		bool open_ucode;
 	} fw;
 	/* As in-tree: the shadow of the five HOSTFn words, the direct maps. */
 	u16 mhfs[5];
@@ -537,6 +538,7 @@ void bcmn_core_set_clockmode(struct bcmn_device *core,
 #define B43_BCMA_IOCTL_PHY_BW_40MHZ	0x00000080
 #define B43_BCMA_IOCTL_PHY_BW_80MHZ	0x000000C0
 #define B43_DMA64_TXSUSPEND       0x00000002	/* dma.h */
+#define B43_MMIO_TXE0_STATUS      0x50E	/* b43.h */
 #define B43_MMIO_BTCOEX_CTL       0x6B4
 #define B43_MMIO_BTCOEX_STAT      0x6B6
 #define B43_MMIO_BTCOEX_TXCTL     0x6B8

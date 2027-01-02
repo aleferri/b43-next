@@ -431,6 +431,7 @@ struct b43_phy_ac {
 	 */
 	u16 wd_turns;
 	u16 wd_switch_turns;
+	u8 txe_stuck_turns;	/* b43_phy_ac_txe_stuck(): turns in a row */
 	/*
 	 * CRS block E is due with the next noise sample: the bring-up tail sets
 	 * this, b43_phy_ac_noise_sample_done() emits the block and clears it.
