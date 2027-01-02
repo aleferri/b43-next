@@ -1587,6 +1587,14 @@ static void b43_phy_ht_rx_pwr_corr_update(struct b43_wldev *dev,
 }
 
 /*
+ * The CCK detection threshold, the low byte of 0x541 on 2.4 GHz. wl's value
+ * lets weak CCK frames of neighbours through: while the PHY receives one, it
+ * misses frames of its own BSS (docs/ht-retrace-todo.md).
+ */
+#define B43_PHY_HT_CCK_THRESHOLD_WL	0x46
+#define B43_PHY_HT_CCK_THRESHOLD	0x90
+
+/*
  * The gain control setup wl runs at the end of the channel setup, as its
  * captures show it on every 2.4 GHz channel at 20 and 40 MHz. Its reads
  * give each core's gain at the init gain code, in dB.
@@ -1621,13 +1629,9 @@ static void b43_phy_ht_gain_ctl_setup(struct b43_wldev *dev,
 	bool ghz5 = channel->band == NL80211_BAND_5GHZ;
 
 	phy_ht->crsmin_base = crsmin[type];
-	/*
-	 * The CCK detection threshold. wl writes 0x46, which lets weak CCK
-	 * frames of neighbours through: while the PHY receives one, it misses
-	 * frames of its own BSS.
-	 */
 	if (!ghz5)
-		b43_phy_maskset(dev, B43_PHY_OFDM(0x141), 0xff00, 0x90);
+		b43_phy_maskset(dev, B43_PHY_OFDM(0x141), 0xff00,
+				B43_PHY_HT_CCK_THRESHOLD);
 	if (type == B43_PHY_HT_LNA_ELNA2)
 		b43_phy_ht_lna_setup_elna2(dev, channel->band);
 	else if (ghz5)

@@ -5,6 +5,26 @@ Against the R6400 v1's captures (BCM4331, wl 7.14.164.18), with
 scores are in `test/phy_ht/README.md`. Operation numbers here are from
 `cold-2g6-20`.
 
+## Changed, to confirm
+
+- The CCK detection threshold, the low byte of PHY 0x0541 on 2.4 GHz: wl
+  writes 0x46 in all six cold captures, b43-next writes 0x90 on purpose
+  (`B43_PHY_HT_CCK_THRESHOLD`, #221, #227), so every window of the gate has
+  one operation with the wrong value. Do not set it back to wl's value. With
+  0x46 the PHY receives the 1 Mbit/s beacons of neighbours down to about
+  -88 dBm and misses frames of its own BSS meanwhile. On an R6400 v1, channel
+  11, about 7 neighbouring BSSIDs, the register switched every 20 or 30 s
+  within one connection:
+
+  | | 0x46 (wl) | 0x90 | CCK off |
+  |---|---|---|---|
+  | station: broadcasts lost | 6.4 % | 2.4 % | 0.5 % |
+  | AP: frames the client repeated | 11.2 % | 4.5 % | 4.0 % |
+  | station on an AP at -80 dBm, all in CCK: broadcasts lost | 9.1 % | 10.4 % | not tested |
+  | weakest CCK frames received | about -88 dBm | about -84 dBm | none |
+
+  To confirm: the same comparison on a second BCM4331 board.
+
 ## The core
 
 `test/integration/r6400.sh` runs b43's core with the HT-PHY against the
