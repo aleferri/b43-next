@@ -6066,19 +6066,24 @@ static void b43_ac_cac_match_gate(struct b43_wldev *dev, bool open)
 static int b43_op_config(struct ieee80211_hw *hw, int radio_idx, u32 changed)
 {
 	struct b43_wl *wl = hw_to_b43_wl(hw);
-	struct b43_wldev *dev = wl->current_dev;
-	struct b43_phy *phy = &dev->phy;
 	struct ieee80211_conf *conf = &hw->conf;
-	bool ac = phy->type == B43_PHYTYPE_AC;
-	bool recycles = b43_phy_recycles(dev);
-	bool tracks = recycles || b43_phy_init_tunes(dev);
-	bool cac_was = dev->cac_pending;
+	bool ac, recycles, tracks, cac_was;
+	struct b43_wldev *dev;
+	struct b43_phy *phy;
 	bool retune = true;
 	bool switched = false;
 	int antenna;
 	int err = 0;
 
 	guard(mutex)(&wl->mutex);
+	dev = wl->current_dev;
+	if (!dev)
+		return -ENODEV; /* A controller restart failed. */
+	phy = &dev->phy;
+	ac = phy->type == B43_PHYTYPE_AC;
+	recycles = b43_phy_recycles(dev);
+	tracks = recycles || b43_phy_init_tunes(dev);
+	cac_was = dev->cac_pending;
 	b43_mac_suspend(dev);
 
 	/* With a listen interval the BCM43227's microcode listened to every
@@ -7923,6 +7928,10 @@ static int b43_op_add_interface(struct ieee80211_hw *hw,
 
 	mutex_lock(&wl->mutex);
 	dev = wl->current_dev;
+	if (!dev) {
+		err = -ENODEV;
+		goto out_mutex_unlock;
+	}
 	if (wl->operating && b43_sta_beside_ok(dev)) {
 		if (vif->type == NL80211_IFTYPE_STATION &&
 		    wl->if_type == NL80211_IFTYPE_AP && !wl->sta_vif) {
@@ -8021,7 +8030,7 @@ static void b43_op_remove_interface(struct ieee80211_hw *hw,
 				    struct ieee80211_vif *vif)
 {
 	struct b43_wl *wl = hw_to_b43_wl(hw);
-	struct b43_wldev *dev = wl->current_dev;
+	struct b43_wldev *dev;
 	struct ieee80211_vif *next = NULL;
 	unsigned int i;
 	int slot;
@@ -8029,6 +8038,25 @@ static void b43_op_remove_interface(struct ieee80211_hw *hw,
 	b43dbg(wl, "Removing Interface type %d\n", vif->type);
 
 	mutex_lock(&wl->mutex);
+	dev = wl->current_dev;
+	if (!dev) {
+		/* A controller restart failed: only forget the interface. */
+		slot = b43_mbss_slot(wl, vif);
+		if (slot >= 0) {
+			wl->mbss_vif[slot] = NULL;
+			ieee80211_purge_tx_queue(hw, &wl->mbss_bc[slot]);
+		} else if (vif == wl->sta_vif) {
+			wl->sta_vif = NULL;
+			eth_zero_addr(wl->sta_bssid);
+		} else if (vif == wl->vif) {
+			wl->vif = NULL;
+			wl->ps_enabled = false;
+			wl->operating = false;
+			eth_zero_addr(wl->mac_addr);
+		}
+		mutex_unlock(&wl->mutex);
+		return;
+	}
 
 	if (vif == wl->sta_vif) {
 		b43_sta_beside_clear(dev);
@@ -8104,7 +8132,7 @@ static void b43_op_remove_interface(struct ieee80211_hw *hw,
 static int b43_op_start(struct ieee80211_hw *hw)
 {
 	struct b43_wl *wl = hw_to_b43_wl(hw);
-	struct b43_wldev *dev = wl->current_dev;
+	struct b43_wldev *dev;
 	int did_init = 0;
 	int err = 0;
 
@@ -8120,6 +8148,11 @@ static int b43_op_start(struct ieee80211_hw *hw)
 	wl->radio_enabled = true;
 
 	mutex_lock(&wl->mutex);
+	dev = wl->current_dev;
+	if (!dev) {
+		err = -ENODEV; /* A controller restart failed. */
+		goto out_mutex_unlock;
+	}
 
 	if (b43_status(dev) < B43_STAT_INITIALIZED) {
 		err = b43_wireless_core_init(dev);
@@ -8354,7 +8387,7 @@ static int b43_op_get_survey(struct ieee80211_hw *hw, int idx,
 
 	survey->channel = conf->chandef.chan;
 	/* link_noise stays 0 until a noise measurement completes. */
-	if (dev->stats.link_noise) {
+	if (dev && dev->stats.link_noise) {
 		survey->filled = SURVEY_INFO_NOISE_DBM;
 		survey->noise = dev->stats.link_noise;
 	}
@@ -8412,12 +8445,15 @@ static int b43_op_set_antenna(struct ieee80211_hw *hw, int radio_idx,
 			      u32 tx_ant, u32 rx_ant)
 {
 	struct b43_wl *wl = hw_to_b43_wl(hw);
-	struct b43_wldev *dev = wl->current_dev;
+	struct b43_wldev *dev;
 
 	if (!tx_ant || !rx_ant)
 		return -EINVAL;
 
 	guard(mutex)(&wl->mutex);
+	dev = wl->current_dev;
+	if (!dev)
+		return -ENODEV;
 	dev->txchain = tx_ant;
 	dev->rxchain = rx_ant;
 	if (b43_ht_enabled(dev))
@@ -8430,9 +8466,12 @@ static int b43_op_get_antenna(struct ieee80211_hw *hw, int radio_idx,
 			      u32 *tx_ant, u32 *rx_ant)
 {
 	struct b43_wl *wl = hw_to_b43_wl(hw);
-	struct b43_wldev *dev = wl->current_dev;
+	struct b43_wldev *dev;
 
 	guard(mutex)(&wl->mutex);
+	dev = wl->current_dev;
+	if (!dev)
+		return -ENODEV;
 	*tx_ant = dev->txchain;
 	*rx_ant = dev->rxchain;
 
