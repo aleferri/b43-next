@@ -2270,10 +2270,15 @@ static void b43_phy_ht_ppr(struct b43_wldev *dev, struct b43_ppr *ppr,
 	const struct ssbn_sprom *sprom = dev->dev->bus_sprom;
 	struct ieee80211_channel *chan = phy->chandef->chan;
 
-	if (sprom->revision >= 9)
-		b43_ppr_load_sprom_r9(ppr, sprom, band, coremask);
-	else
+	if (sprom->revision >= 9) {
+		u8 maxp = b43_ppr_load_sprom_r9(ppr, sprom, band, coremask);
+
+		if (b43_is_40mhz(dev))
+			b43_ppr_load_sprom_r9_40(ppr, sprom, band, maxp);
+	} else {
+		/* Which words rev 8 has for the HT-PHY at 40 MHz is not known */
 		b43_ppr_load_sprom_r8(ppr, sprom, band, coremask, true);
+	}
 	if (b43_phy_ht_locale_ceiling(chan))
 		b43_ppr_apply_max(ppr, b43_phy_ht_locale_ceiling(chan));
 	if (chan->max_power)
