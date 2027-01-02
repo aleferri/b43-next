@@ -173,6 +173,9 @@ fw_ready:
 	if (ctx->blob->size < sizeof(struct b43_fw_header))
 		goto err_format;
 	hdr = (struct b43_fw_header *)(ctx->blob->data);
+	/* The upload takes the microcode's length from a checked header. */
+	if (fw == &ctx->dev->fw.ucode && hdr->type != B43_FW_TYPE_UCODE)
+		goto err_format;
 	switch (hdr->type) {
 	case B43_FW_TYPE_UCODE:
 		size = be32_to_cpu(hdr->size);
