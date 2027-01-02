@@ -160,6 +160,7 @@ check: $(BIN) build/mac_suspend_test build/tx_cookie_test build/beacon_tpl_test
 	./$(BIN) crsmin d6220 > /dev/null
 	./$(BIN) txpwr-limit dsl > /dev/null
 	./$(BIN) tx-limits bcm43602 > /dev/null
+	./$(BIN) adc-band bcm43602 > /dev/null
 
 clean:
 	rm -rf build $(BIN) trace.*.out

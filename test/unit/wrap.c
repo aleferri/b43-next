@@ -225,6 +225,11 @@ u16 b43_test_mirror_phy_get(u16 reg)
 	return (reg < MIRROR_PHY_SZ) ? mirror_phy[reg] : 0;
 }
 
+u16 b43_test_mirror_radio_get(u16 reg)
+{
+	return (reg < MIRROR_RADIO_SZ) ? mirror_radio[reg] : 0;
+}
+
 /* Diagnostics: main.c may want to know whether every scripted plan was
  * consumed to completion (indicating the flow polled as expected). */
 void b43_test_plans_report(FILE *f)

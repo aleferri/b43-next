@@ -20,10 +20,13 @@ an ISC permission notice.
   and 400. Words 81–83 hold agbg0–2 and aga0–2, high byte first.
   Path words 6 and 7 hold maxp5gb0a through maxp5gb3a, low byte first.
   Word 0 holds maxp2ga and maxp5gb4a. The extractor keeps b4 separate.
-  It reads the 20 MHz PA table and the first and last 80 MHz groups.
-  The 5gm and 5gh RX entries are commented out in the vendor table.
+  It reads the 5 GHz PA tables of 20, 40 and 80 MHz, four words for each of
+  five sub-bands. Words 483-485 hold the 5gm and 5gh RX gains of each chain.
+  The vendor table's per-path entries for them are commented out.
   Path words 1 to 4 hold pa2ga (`SROM12_2GB0_PA_W0` to `_W3`). Word 472
-  holds pdoffsetcck (`SROM12_PDOFF_2G_CCK`).
+  holds pdoffsetcck (`SROM12_PDOFF_2G_CCK`). Words 473-477, 478-482 and
+  488-492 hold pdoffset20in40m5g, pdoffset40in80m5g and pdoffset20in80m5g,
+  a word for each 5 GHz sub-band.
 - `shared/bcmsrom.c` handles `SRFL_ETHADDR` high byte first in words
   72–74. The synthetic vector (`make -C test/sprom check-r12`) checks
   this order. The [public MacBook capture](https://github.com/aleferri/b43-next-traces/tree/main/bcm43602-rev1/macbook-pro-2015#redaction)

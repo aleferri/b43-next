@@ -2561,8 +2561,8 @@ int main(int argc, char **argv)
 		return fails ? 1 : 0;
 	} else if (!strcmp(flow, "tx-limits")) {
 		/*
-		 * Self-test of the TX limits of the board bcm43602 on 2.4 GHz.
-		 * The expected values are what macOS writes: the target in
+		 * Self-test of the TX limits of the board bcm43602. The
+		 * expected values on 2.4 GHz are what macOS writes: the target in
 		 * 0x0646, the chain masks in 0x05d6 to 0x05da, and the power
 		 * offset of the eight OFDM rates.
 		 * [capture-ref: bcm43602-rev1/macbook-pro-2015 vfio-sta-2g6-20]
@@ -2584,6 +2584,17 @@ int main(int argc, char **argv)
 			{ 11, 0x48, 5, 5, 5, 0x40 },
 			{ 12, 0x44, 7, 7, 7, 0x78 },
 			{ 13, 0x36, 7, 7, 7, 0x78 },
+		};
+		static const struct {
+			u16 chan, freq;
+			enum nl80211_chan_width width;
+			u8 target;
+		} want_5g[] = {
+			{  36, 5180, NL80211_CHAN_WIDTH_20, 52 },
+			{  48, 5240, NL80211_CHAN_WIDTH_20, 52 },
+			{  40, 5190, NL80211_CHAN_WIDTH_40, 49 },
+			{  36, 5210, NL80211_CHAN_WIDTH_80, 50 },
+			{ 149, 5775, NL80211_CHAN_WIDTH_80, 66 },
 		};
 		unsigned int k, r;
 		int fails = 0;
@@ -2623,7 +2634,93 @@ int main(int argc, char **argv)
 				g_ac.rate_po_ofdm[7]);
 			fails++;
 		}
+
+		/*
+		 * The target on 5 GHz, with the kernel limit out of the way.
+		 * [capture-ref: bcm43602-rev1/macbook-pro-2015
+		 *   vfio-sta-5g36-40, vfio-sta-5g36-80 and vfio-sta-5g149-80]
+		 */
+		g_chan.band = NL80211_BAND_5GHZ;
+		for (k = 0; k < ARRAY_SIZE(want_5g); k++) {
+			bool ok = true;
+
+			g_chan.hw_value = want_5g[k].chan;
+			g_chan.center_freq = 5000 + 5 * want_5g[k].chan;
+			g_ac.cal_channel = g_chan.hw_value;
+			g_ac.cal_freq = want_5g[k].freq;
+			g_ac.cal_width = want_5g[k].width;
+			b43_phy_ac_txpwr_recalc(&g_wldev);
+			for (r = 0; r < B43_PHY_AC_MAX_CORES; r++)
+				ok &= g_ac.txpwr_max[r] == want_5g[k].target;
+			if (ok)
+				continue;
+			fprintf(stderr,
+				"tx-limits: channel %u, centre %u: target %u, expected %u\n",
+				want_5g[k].chan, want_5g[k].freq,
+				g_ac.txpwr_max[0], want_5g[k].target);
+			fails++;
+		}
 		fprintf(stderr, "tx-limits: %s\n", fails ? "FAIL" : "PASS");
+		return fails ? 1 : 0;
+	} else if (!strcmp(flow, "adc-band")) {
+		/*
+		 * Self-test of when the ADC values are written, for the board
+		 * bcm43602 (uses no oracle). ADC_KEPT is put in the mirror before
+		 * each switch, so it shows a switch that writes nothing. Radio
+		 * 0x08ec gets its value of a chip start before each switch. Only a
+		 * switch to a 2.4 GHz channel clears bits of it.
+		 * [capture-ref: bcm43602-rev1/macbook-pro-2015, the four sta
+		 *   captures and, for the start on 5 GHz, vfio-ap-5g36-80]
+		 */
+#define ADC_KEPT	0xdead
+		static const struct {
+			bool init;
+			u16 chan, hi, lo;
+		} want[] = {
+			{ true,   1, 0x03ac, 0x032c },
+			{ false,  6, ADC_KEPT, ADC_KEPT },
+			{ false, 36, 0x03bf, 0x0340 },
+			{ false, 40, ADC_KEPT, ADC_KEPT },
+			{ false,  1, 0x03bf, 0x0340 },
+			{ true,   1, 0x03ac, 0x032c },
+			{ true,  36, 0x03ac, 0x032c },
+		};
+		unsigned int k;
+		int fails = 0;
+
+		for (k = 0; k < ARRAY_SIZE(want); k++) {
+			bool g = want[k].chan <= 14;
+			u16 hi, lo, rad, rad_want = g ? 0x06be : 0x06ff;
+			int r;
+
+			g_chan.band = g ? NL80211_BAND_2GHZ : NL80211_BAND_5GHZ;
+			b43_test_band = g_chan.band;
+			g_chan.hw_value = want[k].chan;
+			g_chan.center_freq = (g ? 2407 : 5000) + 5 * want[k].chan;
+			g_hw.conf.chandef.center_freq1 = g_chan.center_freq;
+			g_wldev.mac_suspended = 1;
+			if (want[k].init) {
+				run_op_init();
+				g_wldev.phy.do_full_init = false;
+			}
+			b43_test_mirror_phy_set(0x033a, ADC_KEPT);
+			b43_test_mirror_phy_set(0x0349, ADC_KEPT);
+			b43_test_mirror_radio_set(0x08ec, 0x06ff);
+			g_ac.status_mask &= B43_PHY_AC_STATE_FIRST_BRINGUP;
+			r = g_ops->switch_channel(&g_wldev, want[k].chan);
+			hi = b43_test_mirror_phy_get(0x033a);
+			lo = b43_test_mirror_phy_get(0x0349);
+			rad = b43_test_mirror_radio_get(0x08ec);
+			if (!r && hi == want[k].hi && lo == want[k].lo &&
+			    rad == rad_want)
+				continue;
+			fprintf(stderr,
+				"adc-band: step %u, channel %u: returned %d, 0x%04x, 0x%04x and radio 0x%04x, expected 0x%04x, 0x%04x and 0x%04x\n",
+				k, want[k].chan, r, hi, lo, rad,
+				want[k].hi, want[k].lo, rad_want);
+			fails++;
+		}
+		fprintf(stderr, "adc-band: %s\n", fails ? "FAIL" : "PASS");
 		return fails ? 1 : 0;
 	} else if (!strcmp(flow, "full")) {
 		run_full();

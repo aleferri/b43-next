@@ -736,19 +736,18 @@ static void bcmn_sprom_extract_r12(struct bcmn_bus *bus, const u16 *sprom)
 		for (j = 0; j < ARRAY_SIZE(p->pa2ga_r12); j++)
 			p->pa2ga_r12[j] =
 				sprom[SPOFF(base + SSBN_SPROM12_PWR_PA2GA) + j];
-		for (j = 0; j < ARRAY_SIZE(p->pa5ga_r12); j++)
+		for (j = 0; j < ARRAY_SIZE(p->pa5ga_r12); j++) {
 			p->pa5ga_r12[j] =
 				sprom[SPOFF(base + SSBN_SPROM12_PWR_PA5GA) + j];
-		for (j = 0; j < ARRAY_SIZE(p->pa5ga_r12_bw80[0]); j++) {
-			p->pa5ga_r12_bw80[0][j] =
+			p->pa5ga_r12_bw40[j] =
+				sprom[SPOFF(base + SSBN_SPROM12_PWR_PA5GA_BW40) + j];
+			p->pa5ga_r12_bw80[j] =
 				sprom[SPOFF(base + SSBN_SPROM12_PWR_PA5GA_BW80) + j];
-			p->pa5ga_r12_bw80[1][j] =
-				sprom[SPOFF(base + SSBN_SPROM12_PWR_PA5GA_BW80HI) + j];
 		}
 
-		/* Broadcom comments out the rev 12 5gm/5gh entries.
-		 * Leave both zero until their layout is verified.
-		 */
+		v = sprom[SPOFF(SSBN_SPROM12_RXGAINS5GMH) + i];
+		bcmn_sprom_unpack_rxgains(&bus->sprom.rxgains_5gm, i,  v       & 0xff);
+		bcmn_sprom_unpack_rxgains(&bus->sprom.rxgains_5gh, i, (v >> 8) & 0xff);
 		v = sprom[SPOFF(base + SSBN_SPROM12_PWR_RXGAINS1)];
 		bcmn_sprom_unpack_rxgains(&bus->sprom.rxgains_2g,  i,  v       & 0xff);
 		bcmn_sprom_unpack_rxgains(&bus->sprom.rxgains_5gl, i, (v >> 8) & 0xff);
@@ -836,6 +835,14 @@ static void bcmn_sprom_extract_r12(struct bcmn_bus *bus, const u16 *sprom)
 	     SSBN_SPROM8_TEMPDELTA_HYSTERESIS);
 
 	SPEX(pdoffsetcck, SSBN_SPROM12_PDOFFSETCCK, 0xFFFF);
+	for (i = 0; i < ARRAY_SIZE(bus->sprom.pdoffset20in40m5g); i++) {
+		bus->sprom.pdoffset20in40m5g[i] =
+			sprom[SPOFF(SSBN_SPROM12_PDOFFSET20IN40M5G) + i];
+		bus->sprom.pdoffset40in80m5g[i] =
+			sprom[SPOFF(SSBN_SPROM12_PDOFFSET40IN80M5G) + i];
+		bus->sprom.pdoffset20in80m5g[i] =
+			sprom[SPOFF(SSBN_SPROM12_PDOFFSET20IN80M5G) + i];
+	}
 
 	/* Words 81-83 store agbg0..2 then aga0..2, high byte first. */
 	v = sprom[SPOFF(SSBN_SPROM12_AGBG10)];

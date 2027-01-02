@@ -361,8 +361,14 @@ struct b43_phy_ac_tx_limit {
  */
 struct b43_phy_ac_rev {
 	const u16 (*txgain_2g)[3];
+	const u16 (*txgain_5g)[3];
 	/* NULL where the limits are those of the locale tables */
 	const struct b43_phy_ac_tx_limit *tx_limits;
+	/*
+	 * The limit of the power target on channels 36 to 48 by width, in
+	 * quarter dBm before the margin. 0 takes that of the locale tables.
+	 */
+	u8 target_36_48[B43_PPR_BW_NUM];
 	/* The low byte of 0x0071 and bit 10 of 0x0070 with the TX power control on */
 	u16 txpwrctrl_0071;
 	u16 txpwrctrl_0070;
@@ -376,6 +382,10 @@ struct b43_phy_ac_rev {
 	void (*txpwr_index)(struct b43_wldev *dev);
 	void (*est_pwr_lut)(struct b43_wldev *dev, unsigned int core,
 			    unsigned int grp, u16 *lut);
+	/* The 5 GHz sub-band of the SROM power words */
+	unsigned int (*pwr_group)(struct b43_wldev *dev, u16 freq);
+	/* The 24 words of table 0x21 on 5 GHz, zero on entry */
+	void (*ppr_5g)(struct b43_wldev *dev, unsigned int grp, u32 *ppr);
 };
 
 struct b43_phy_ac {
@@ -477,6 +487,8 @@ struct b43_phy_ac {
 	 * starts at 41.
 	 */
 	u16 crs_low;
+	/* Rev 18: 0x0250 and 0x0261-0x0263 have the values of 40 and 80 MHz. */
+	bool bank_wide;
 	/* RX-IQ accumulators of the measurement, consumed by the solve. */
 	struct b43_phy_ac_iq_acc iq_acc[B43_PHY_AC_MAX_CORES];
 	/*
@@ -570,8 +582,9 @@ struct b43_phy_ac {
 	 */
 	struct b43_phy_ac_txiqlo_res txiqlo_res_cal[6];
 	/*
-	 * pa5ga/maxp5ga sub-band group (0..3) of the current channel, cached by
-	 * txpwrctrl_setup for the later cal blocks.
+	 * Sub-band group of the current channel from rev->pwr_group(), cached
+	 * by txpwrctrl_setup for the later cal blocks. It goes up to 4 on
+	 * rev 18, past the end of pa5ga[].
 	 */
 	u8 pa5g_grp;
 	/*

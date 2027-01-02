@@ -2325,6 +2325,9 @@ static u16 b43_phy_ac_locale_ceiling(struct b43_phy_ac *ac)
 
 	if (own)
 		return own->target;
+	if (ac->cal_channel >= 36 && ac->cal_channel <= 48 &&
+	    ac->rev->target_36_48[b43_ppr_bw(ac->cal_width)])
+		return ac->rev->target_36_48[b43_ppr_bw(ac->cal_width)];
 	return b43_phy_ac_locale_at(b43_phy_ac_locale_bw, ac->cal_width,
 				    b43_phy_ac_locale_chan(ac, ac->cal_width));
 }
@@ -2572,6 +2575,24 @@ static u16 b43_phy_ac_pdoffsetcck(struct b43_wldev *dev)
 #endif
 }
 
+/* The 5 GHz part of table 0x21, see b43_phy_ac_txpwrctrl_program(). */
+static void b43_phy_ac_rev1_ppr_5g(struct b43_wldev *dev, unsigned int grp,
+				   u32 *ppr)
+{
+	const struct ssbn_sprom *sp = dev->dev->bus_sprom;
+	unsigned int core;
+
+	for_each_set_bit(core, &dev->phy.ac->coremask, dev->phy.ac->num_cores) {
+		u32 o40 = (sp->pdoffset40ma[core] >> (4 * grp)) & 0xf;
+		u32 o80 = (sp->pdoffset80ma[core] >> (4 * grp)) & 0xf;
+
+		ppr[1] |= o40 << (8 * core);
+		ppr[5] |= o40 << (8 * core);
+		ppr[6] |= o40 << (8 * core);
+		ppr[10] |= o80 << (8 * core);
+	}
+}
+
 static void b43_phy_ac_rev1_txpwr_index(struct b43_wldev *dev)
 {
 	struct b43_phy_ac *ac = dev->phy.ac;
@@ -2629,25 +2650,13 @@ static void b43_phy_ac_txpwrctrl_program(struct b43_wldev *dev,
 		for_each_set_bit(core, &dev->phy.ac->coremask, num_cores)
 			ppr[17] |= (u32)((cck >> (5 * core)) & 0x1f) <<
 				   (8 * core);
-	for_each_set_bit(core, &dev->phy.ac->coremask, num_cores) {
-		const struct ssbn_sprom *sp = dev->dev->bus_sprom;
-		u32 o40, o80;
-
-		if (b43_current_band(dev->wl) == NL80211_BAND_2GHZ) {
-			if (sp->pdoffset2g40mvalid)
-				break;
-			ppr[5] |= (u32)(u8)sign_extend32(sp->pdoffset2g40ma[core],
-							 3) << (8 * core);
-			continue;
-		}
-
-		o40 = (sp->pdoffset40ma[core] >> (4 * grp)) & 0xf;
-		o80 = (sp->pdoffset80ma[core] >> (4 * grp)) & 0xf;
-		ppr[1] |= o40 << (8 * core);
-		ppr[5] |= o40 << (8 * core);
-		ppr[6] |= o40 << (8 * core);
-		ppr[10] |= o80 << (8 * core);
-	}
+	if (b43_current_band(dev->wl) == NL80211_BAND_5GHZ)
+		rev->ppr_5g(dev, grp, ppr);
+	else if (!dev->dev->bus_sprom->pdoffset2g40mvalid)
+		for_each_set_bit(core, &dev->phy.ac->coremask, num_cores)
+			ppr[5] |= (u32)(u8)sign_extend32(
+				dev->dev->bus_sprom->pdoffset2g40ma[core], 3) <<
+				(8 * core);
 
 	b43_phy_maskset(dev, 0x0072, (u16)~(0x0001), (0x0001));
 	b43_phy_maskset(dev, 0x0070, (u16)~0x8000, 0);
@@ -2688,7 +2697,7 @@ static void b43_phy_ac_txpwrctrl_program(struct b43_wldev *dev,
 void b43_phy_ac_txpwrctrl_setup(struct b43_wldev *dev, u16 freq)
 {
 	B43_AC_FN();
-	unsigned int grp = b43_phy_ac_pa5g_group(dev, freq);
+	unsigned int grp = dev->phy.ac->rev->pwr_group(dev, freq);
 
 	dev->phy.ac->pa5g_grp = (u8)grp;
 
@@ -3686,7 +3695,7 @@ void b43_phy_ac_coeff_bank_lut(struct b43_wldev *dev)
  * On 2.4 GHz wl 7.14 keeps the 20 MHz values at 40 MHz (RT-AC66U B1,
  * ch6/20 and ch6/40); the doubling is a 5 GHz one.
  */
-static void b43_phy_ac_coeff_bank_0250(struct b43_wldev *dev)
+void b43_phy_ac_coeff_bank_0250(struct b43_wldev *dev)
 {
 	const enum b43_ppr_bw bw = b43_ppr_bw(dev->wl->hw->conf.chandef.width);
 	bool wide = bw != B43_PPR_BW_20 &&
@@ -5026,6 +5035,7 @@ void b43_phy_ac_agc_regs_get(struct b43_wldev *dev, unsigned int core,
 	r->tbl = g[0].biq1 << 13 | g[0].biq0 << 10 | 2 << 6 |
 		 g[0].lna2 << 3 | g[0].lna1;
 	r->move = b->move;
+	r->ee = b43_phy_ac_agc_ee(dev, core);
 }
 
 /*
@@ -5084,8 +5094,7 @@ void b43_phy_ac_agc_regs_write(struct b43_wldev *dev, unsigned int core,
 				(w[1] & 0x0f00) + 0x0100);
 	}
 
-	b43_phy_maskset(dev, 0x06ee + stride, (u16)~0x0003,
-			b43_phy_ac_agc_ee(dev, core) & 0x0003);
+	b43_phy_maskset(dev, 0x06ee + stride, (u16)~0x0003, r->ee & 0x0003);
 }
 
 static void
@@ -5315,7 +5324,8 @@ void b43_phy_ac_read_gaincurve(struct b43_wldev *dev, u16 offset,
 
 /*
  * Whether chain @c is calibrated with chain 0's settings: chain 0 itself,
- * and on the tg789vac chain 2 from ch149 up. There the stock driver reads
+ * and on the tg789vac and the BCM43602 (vfio-sta-5g149-80, 461369-461391
+ * and 463374) chain 2 from ch149 up. There the stock driver reads
  * chain 0's GAINCTRLBBMULT entry for chain 2's TX cal and loads chain 0's
  * ladder in table 0x000c, at every width, on all nine UNII-3 segments and
  * none of the others (the d6220's chain 2 is unwired, the agcombo has no
@@ -5324,7 +5334,7 @@ void b43_phy_ac_read_gaincurve(struct b43_wldev *dev, u16 offset,
  */
 static bool b43_phy_ac_cal_like_chain0(struct b43_wldev *dev, unsigned int c)
 {
-	return c == 0 || (c == 2 && dev->phy.ac->pa5g_grp == 3);
+	return c == 0 || (c == 2 && dev->phy.ac->cal_channel >= 149);
 }
 
 /*
@@ -6073,13 +6083,14 @@ static void b43_phy_ac_pwr_report(struct b43_wldev *dev)
 	const struct b43_ppr *ppr = &ac->txpwr_ppr;
 	bool g = b43_current_band(dev->wl) == NL80211_BAND_2GHZ;
 	u32 v[1 + B43_PPR_CCK_RATES + B43_PPR_OFDM_RATES + B43_PPR_MCS_RATES];
-	unsigned int bw, sb, c, i, n;
+	unsigned int bw, sb, grp, c, i, n;
 
 	if (!b43_cal_on(dev))
 		return;
 
 	bw = b43_ppr_bw(ac->cal_width);
 	sb = b43_ppr_sprom_r11_subband(ac->cal_channel, ac->cal_width);
+	grp = b43_phy_ac_pa5g_group(dev, 5000 + 5 * ac->cal_channel);
 
 	b43_cal_report(dev, AC_CAL_TXPWR_TARGET, ac->txpwr_calc_ceiling,
 		       ac->txpwr_maxp, b43_ppr_get_max(ppr), ac->pa5g_grp,
@@ -6088,7 +6099,7 @@ static void b43_phy_ac_pwr_report(struct b43_wldev *dev)
 	for_each_set_bit(c, &ac->coremask, ac->num_cores) {
 		const struct ssbn_sprom_core_pwr_info *pi =
 			&sprom->core_pwr_info[c];
-		const u16 *pa = g ? pi->pa2ga : &pi->pa5ga[ac->pa5g_grp * 3];
+		const u16 *pa = g ? pi->pa2ga : &pi->pa5ga[grp * 3];
 		u16 lut[128], sub[9];
 
 		ac->rev->est_pwr_lut(dev, c, ac->pa5g_grp, lut);
@@ -11246,6 +11257,7 @@ B43_CAL_TABLE(b43_phy_ac_cal_entries) = {
 
 const struct b43_phy_ac_rev b43_phy_ac_rev1 = {
 	.txgain_2g		= b43_actab_txgain_2g_rev1,
+	.txgain_5g		= b43_actab_txgain_5g_rev1,
 	.txpwrctrl_0071		= 0x00c8,
 	.txpwrctrl_0070		= 0x0400,
 	.crs_regs		= b43_phy_ac_crs_regs,
@@ -11254,6 +11266,8 @@ const struct b43_phy_ac_rev b43_phy_ac_rev1 = {
 	.idle_tssi_meas		= b43_phy_ac_idle_tssi_meas,
 	.txpwr_index		= b43_phy_ac_rev1_txpwr_index,
 	.est_pwr_lut		= b43_phy_ac_est_pwr_lut,
+	.pwr_group		= b43_phy_ac_pa5g_group,
+	.ppr_5g			= b43_phy_ac_rev1_ppr_5g,
 };
 
 const struct b43_phy_operations b43_phyops_ac = {

@@ -25,7 +25,7 @@ is refused at the probe as an unsupported PHY.
 | HT | BCMA | rev 1 or lower, radio 2059 | b43's, retraced against wl on the BCM4331 |
 | LCN | BCMA | rev 1 or lower, radio 2064 | b43's, retraced against wl on the BCM4313 ([`test/phy_lcn`](../test/phy_lcn/README.md)) |
 | LCN40 | BCMA | rev 3, radio 2065 rev 0: the BCM43142 | partial, see [below](#the-lcn40-phy) |
-| AC | BCMA | rev 1 or lower, radio 2069 | BCM4352 and BCM4360, see [below](#the-ac-phy); rev 18 (BCM43602) at 2.4 GHz, 20 MHz only |
+| AC | BCMA | rev 1 or lower, radio 2069 | BCM4352 and BCM4360, see [below](#the-ac-phy); rev 18 (BCM43602) on both bands, as a station or an access point |
 | AX | BCMA | core rev 130, AX-PHY rev 51 with two RF cores, radio 20704 | b67's driver (`b67-next/`), on bcma-next's BCA host only |
 
 ## The LP-PHY
@@ -120,18 +120,25 @@ end of each core reset and its release before the disable
 - `op_init()` accepts only the BCMA bus and chips `0x4352`/`0x4360`
   (`-EOPNOTSUPP` otherwise).
 - The BCM43602 (chip `0xaa52`, core rev 49, AC-PHY rev 18, radio 2069 rev 7)
-  has its own operations in `b43-next/phy_ac_rev18.c`, for 2.4 GHz at 20 MHz
-  on channels 1 to 13. A MacBook Pro (Early 2015) with `ucode49.fw` 937 joins a
-  WPA2 network. TCP on channels 1 and 6 gives 37 to 42 Mbit/s down and 30 to 38
-  Mbit/s up, with the country KR and without TX A-MPDUs. With them, TCP up on
-  channel 6 gives 64 to 90 Mbit/s. As an access point with WPA2 on channel 6
-  and without HT, one station gets 20 Mbit/s and sends 27 Mbit/s, one hour each
-  way. With HT and TX A-MPDUs, one station gets 49 to 64 Mbit/s. A station also
-  joined on channels 1, 11 and 13,
-  each after the interface went down and up again. HT rates, WPA3 and two
-  network names on the card also work in this mode. See
-  [the open items](retrace-todo.md#bcm43602-phy-rev-18) and
-  [the sources and test limits](../PROVENANCE.md#bcm43602-core-rev-49).
+  has its own operations in `b43-next/phy_ac_rev18.c`, on channels 1 to 13 at
+  20 MHz and 36 to 165 at 20, 40 and 80 MHz. A MacBook Pro
+  (Early 2015) with `ucode49.fw` 937 joins a WPA2 network. TCP on channels 1
+  and 6 gives 37 to 42 Mbit/s down and 30 to 38 Mbit/s up, with the country KR
+  and without TX A-MPDUs. With them, TCP up on channel 6 gives 64 to 90
+  Mbit/s. As an access point with WPA2 on channel 6 and without HT, one
+  station gets 20 Mbit/s and sends 27 Mbit/s, one hour each way. With HT and
+  TX A-MPDUs, one station gets 49 to 64 Mbit/s. A station also joined on
+  channels 1, 11 and 13, each after the interface went down and up again. HT
+  rates, WPA3 and two network names on the card also work in this mode. With
+  A-MPDUs on 5 GHz, TCP to and from the card gives 131 to 135 and 97 to 132
+  Mbit/s on channel 36 at 20 MHz, and 398 to 404 and 311 to 326 Mbit/s at 80
+  MHz. As an access point on channel 40 at 80 MHz, the card sends 328 to 356
+  Mbit/s and receives 396 to 408 Mbit/s. On channel 52, with a home router at
+  the other end, TCP to and from the card gives 114 and 104 Mbit/s at 20 MHz,
+  and 447 and 474 Mbit/s at 80 MHz. An access point on channels 52 to
+  144 needs `B43_NEXT_DFS=y`, and its radar detection was not tested. See [the
+  open items](retrace-todo.md#bcm43602-phy-rev-18) and [the sources and test
+  limits](../PROVENANCE.md#bcm43602-core-rev-49).
 - `op_switch_channel()` returns `-ESRCH` when the radio is not 2069 rev 4 or
   the channel table has no row for the frequency.
 - The 2069 channel table has 64 rows, 2412–2484 MHz and 5170–5825 MHz, keyed

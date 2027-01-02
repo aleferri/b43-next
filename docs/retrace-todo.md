@@ -982,6 +982,8 @@ which a station's scan triggers some fifteen times and which lost the keys;
 before it, the PHY reset was followed by the hot path, which keeps the other
 band's tables. gonsolo saw that on his port, 2.4 GHz after 5 GHz associating and
 receiving but sending nothing until he reloaded the 2.4 GHz tables.
+The BCM43602 does not reset the PHY here (`b43_tune_band()`): its channel
+setup writes what the band changes, as macOS does.
 
 On his MacBookAir6,1 the port faulted on every CCK frame and received
 nothing on 2.4 GHz. What the MacBook's wl does there and the port did not:
@@ -1271,7 +1273,8 @@ ucode revision.
 
 Everything here rests on one card, the MacBook Pro 2015
 (`bcm43602-rev1/macbook-pro-2015`). Captures needed: 2.4 GHz at 40 MHz, 5 GHz
-at 20 MHz, and any capture of a second board.
+at 20 MHz, and any capture of a second board. macOS refused 40 MHz on 2.4 GHz
+on this MacBook, so that one needs another board or another driver.
 
 - **The calibrations are those of rev 1.** They run with the CCA pulse, the
   idle TSSI and the TX power index of rev 18, and their own steps have not
@@ -1280,19 +1283,62 @@ at 20 MHz, and any capture of a second board.
   `test/integration/bcm43602_sta.py` ends before them. Next: a second window
   for that range.
 - **`0x0643` of each core is not written.** macOS writes it with the TX power
-  control, `0x39`, `0x3f` and `0x39` at the chip starts and other values
-  later (`0x28`, `0x38`, `0x3c`). What moves it is not known. Next: line the
+  control, `0x7f` on the three cores at the first start, `0x39`, `0x3f` and
+  `0x39` at the chip starts, and other values later. Core 0 has mostly `0x28`
+  on 2.4 GHz. On 5 GHz it has mostly `0x3c` on channels 36 to 64, `0x38` on 100
+  to 124 and `0x3e` on 149 to 161. What moves it is not known. Next: line the
   writes up with the temperature readings.
-- **`0x17dc` and `0x17d4` have the values of the capture,** `0x0031` and
-  `0x0024`. macOS reads the gain and gain limit tables just before, so they
-  may follow from them (`b43_phy_ac_rev18_rxgain_readback()`).
-- **The third `pa2ga` word is not applied.** It is zero on the three cores of
-  the card; the driver warns where it is not. A board that has one closes it.
+- **`0x17dc` and `0x17d4` have the values of the captures,** `0x0031`, and
+  `0x0024`, `0x0048` and `0x00a0` at 20, 40 and 80 MHz. macOS reads the gain
+  and gain limit tables just before, so they may follow from them
+  (`b43_phy_ac_rev18_rxgain_readback()`).
+- **The third and the fourth power word never come together.** The third is
+  zero on 2.4 GHz and the fourth on 5 GHz, on the three cores of the card.
+  Next: a board with both.
+- **The calibration on 5 GHz at 20 MHz has no reference.** The captures have
+  only the channel setups of scans at this width. Next: a capture of a join
+  on a 5 GHz network at 20 MHz.
+- **The primary channel in a wide block.** The captures have channel 36 at
+  80 MHz and channel 40 at 40 MHz. Bits 14 and 15 of `0x030f` for the
+  primaries 40, 44 and 48 at 80 MHz, and `0x0d32` for channel 36 at 40 MHz,
+  follow from these two. Next: a capture of one of them.
+- **Channels 149 to 165 at 40 MHz,** and the primaries 153, 157 and 161 at
+  80 MHz, follow from channels 36 to 48. The captures have the five channels at
+  20 MHz and channel 149 at 80 MHz. Next: a capture of one of them.
+- **Channels 52 to 144 at 40 and 80 MHz** follow from channels 36 to 48 and
+  149 to 165. The captures have the 16 channels at 20 MHz, in scans. Next: a
+  capture of a join on one of them.
+- **The TX power target of channel 140 is higher than that of macOS.** macOS
+  writes 59 to `0x0646` there in `sta` of `vfio-sta-5g149-80`, and 66 on the
+  other channels from 52 to 144, with 64 in two of the four writes on channel
+  100. The driver writes 66 when the kernel allows it. Next: a second capture
+  of channel 140.
+- **The radar detection on channels 52 to 144 was not tested.** With
+  `B43_NEXT_DFS=y` an access point arms the detector with the values of the
+  RT-AC66U B1. No radar pulses were sent to the card, and no capture shows the
+  detector of rev 18 armed. Next: a capture of an access point on one of them.
+- **The CRS threshold of a later setup at 40 and 80 MHz.** macOS writes `0x3d`
+  at the first one and `0x43` at the others of `vfio-sta-5g36-80` and
+  `vfio-sta-5g149-80`. At 40 MHz it writes `0x3c` at the first one of
+  `vfio-sta-5g36-40`, and `0x43` or `0x49` at the others. The driver writes the
+  first value each time, as on rev 1, until the next noise sample. Next: line
+  the writes up with the noise samples.
+- **The TX power target of channels 36 to 48 comes from one country.** macOS
+  writes 52, 49 and 50 at 20, 40 and 80 MHz in `vfio-sta-5g36-40` and
+  `vfio-sta-5g36-80`. The scans of `vfio-sta-5g149-80` have 66 in `boot` and
+  `sta`, and 52 in `upload`. The chain masks and the legacy rates on 5 GHz have
+  the limits of the other AC-PHY chips. Next: compare `0x05d6` and the per-rate
+  block with these captures.
 - **The layout of `pdoffsetcck`,** five bits per core in entry 17 of table
   `0x21`, was found after the value was known. Whether the bits are signed is
   not known either. A second board would confirm or disprove it.
-- **Channel 1 sometimes has the chain masks 2 and 2** in `0x05d6` and
-  `0x05d8`, in 8 of 64 writes of `vfio-sta-2g6-20`. The driver always writes 1.
+- **The chain masks of a channel change within one capture set.** On channel 1
+  `0x05d6` and `0x05d8` are mostly 1 and 1. They are 2 and 2 in 8 of 64 writes
+  of `sta` in `vfio-sta-2g6-20`, and sometimes in its `boot` and `upload`.
+  They are 7 and 7 at the first starts of that `boot`, and in the whole `boot`
+  and `sta` of `vfio-sta-5g149-80`. The driver always writes 1. Channels 36 to
+  48 sometimes have 2 and 2 too. Channel 149 at 80 MHz has 6 and 6 in 10 of 82
+  writes of `upload`.
 - **Channel 14 is not offered.** No capture visits it, so it has no row in
   `b43_phy_ac_rev18_tx_limits`.
 - **`b43_phy_ac_rev18_tx_limits` comes from one country,** South Korea. A
@@ -1303,23 +1349,25 @@ at 20 MHz, and any capture of a second board.
   first saves of `0x0416`, `0x0417` and `0x0720`: the capture has more core
   resets before them. Two are on `0x05ab`, where the driver sets the same bits
   in fewer writes and ends on the same value.
-- **The temperature has the line of the BCM4352 and BCM4360.** The card reads
-  27 C at the join and 37 C after six minutes of TCP. Another sensor would
+- **The temperature has the line of the BCM4352 and BCM4360.** In one run the
+  card read 27 C at the join and 37 C after six minutes of TCP. In another run
+  it read 38 C at the first join and up to 52 C later. Another sensor would
   confirm or disprove it.
 - **The layout of microcode 937** takes the TX header and most shared memory
   cells from 784. The capture shows the cookie. The receive
   offset was measured on the card, but not for decrypted frames without
   PADDING. Next: a capture or a reading for each other cell.
 - **The beacon header of microcode 937** is that of 832. A receiver decodes the
-  beacons with the PLCP of 1 Mbit/s. macOS as an access point on channel 11
-  writes the same header. That capture is not in b43-next-traces yet. The PLCP
-  offset of the OFDM rates is not tested. Next: a beacon at 6 Mbit/s.
+  beacons at 1 Mbit/s on 2.4 GHz and at 6 Mbit/s on 5 GHz. macOS as an access
+  point on channel 11 writes the same header. That capture is not in
+  b43-next-traces yet.
 - **The station address goes to template RAM `0x0048`,** as on 784. macOS writes
   eight bytes at `0x14048`. What the microcode does with them is not known.
-- **A channel change takes the PHY and the radio down and up,** as on rev 1.
-  macOS only tunes. No loss was seen on channels 4, 6 and 10.
-- **Not tested as an access point:** more than two stations, a station that asks
-  for its frames with PS-Poll, and more than two network names on the card.
+- **An access point leaves most PS-Polls without an answer.** On channel 6 no
+  data came after the first poll in 66 of 98 sleep periods. A second radio sent
+  the polls with the address of the station.
+- **Not tested as an access point:** more than two stations, and more than two
+  network names on the card.
 - **Not tested:** mesh and IBSS mode, which the template layout also allows,
   beamforming, a weak signal, and transfers longer than one hour.
 
