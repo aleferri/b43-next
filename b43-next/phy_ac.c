@@ -7077,6 +7077,23 @@ static void b43_phy_ac_op_software_rfkill(struct b43_wldev *dev, bool blocked)
 		return;
 	}
 
+	/*
+	 * Bit 10 of 0x016b, 0x0175 and bit 0 of 0x019e are outside the core and
+	 * PHY resets: they keep what the last driver wrote. wl 6.30 on the Apple
+	 * A1470, which runs before the kexec, sets all three when it turns the
+	 * radio off. Each of them alone makes the receiver deaf: with bit 10 set
+	 * no samples reach the PHY and sample play never completes, with 0x0175
+	 * at 0x000e or with bit 0 set the samples are all zero. All read 0 on a
+	 * working radio. Write only when set, so boards that start clean get no
+	 * extra writes.
+	 */
+	if (b43_phy_read(dev, B43_PHY_AC_REG_TBL_WRITE_GATE) & 0x0003)
+		b43_phy_mask(dev, B43_PHY_AC_REG_TBL_WRITE_GATE, (u16)~0x0003);
+	if (b43_phy_read(dev, 0x016b) & 0x0400)
+		b43_phy_mask(dev, 0x016b, (u16)~0x0400);
+	if (b43_phy_read(dev, 0x0175))
+		b43_phy_write(dev, 0x0175, 0x0000);
+
 	b43_radio_2069_init(dev);
 	b43_radio_2069_pwron(dev);
 	b43_radio_2069_rccal(dev);
