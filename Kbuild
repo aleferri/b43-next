@@ -8,8 +8,11 @@
 
 # Without the kernel's configuration (make clean) there is nothing to check.
 ifneq ($(CONFIG_MODULES),)
+# On the kernel's buses the 802.11 core of a SoC needs no PCI.
+ifneq ($(B43_NEXT_KERNEL_BUS),y)
 ifeq ($(CONFIG_PCI),)
 $(error b43-next: the kernel has no PCI support)
+endif
 endif
 ifeq ($(CONFIG_MAC80211),)
 $(error b43-next: the kernel has no mac80211)

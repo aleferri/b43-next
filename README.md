@@ -20,7 +20,7 @@ integrated WLAN.
 |---|---|---|
 | G | TBT | legacy rates, as upstream |
 | LP | yes | legacy rates on 2.4 GHz, about 19 Mbit/s both ways on the BCM4312 |
-| N | yes | HT, A-MPDUs and A-MSDUs both ways on the BCM43227, BCM43217 and BCM4716/4718; legacy rates on the others, as upstream |
+| N | yes | HT, A-MPDUs and A-MSDUs both ways on the BCM43227, BCM43217, BCM53572 and BCM4716/4718; legacy rates on the others, as upstream |
 | HT | yes | HT at 20 and 40 MHz on both bands, A-MPDUs both ways, RX A-MSDUs |
 | LCN | yes | HT20, A-MPDUs both ways, RX A-MSDUs |
 | LCN40 | yes | 2.4 GHz, HT at 20 and 40 MHz (40 MHz TBT), A-MPDUs and A-MSDUs both ways |
@@ -195,9 +195,9 @@ part of [`test/integration/README.md`](test/integration/README.md).
 - The 802.11 cores built into a SoC (BCM5352/5354, BCM4716/4718,
   BCM5357/5358) on b43-next's own buses: their bus is the kernel's, built
   in, so they run only with `B43_NEXT_KERNEL_BUS=y` (the BCM4716/4718 on the
-  RT-N16). The two buses need a host that binds to the kernel's core device
-  and leaves ChipCommon, PMU and GPIO to the kernel, as OpenWrt's `wl_glue`
-  does for `wl`.
+  RT-N16, the BCM53572 on the Tenda AP4). The two buses need a host that
+  binds to the kernel's core device and leaves ChipCommon, PMU and GPIO to
+  the kernel, as OpenWrt's `wl_glue` does for `wl`.
 - The cores of `b43legacy` (revisions 2 and 4), and the ssb PCMCIA host.
 
 ## License
