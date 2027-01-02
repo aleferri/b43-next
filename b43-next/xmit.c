@@ -542,7 +542,9 @@ static u8 b43_tx_response_rate(struct b43_wldev *dev,
 	struct ieee80211_vif *vif = info->control.vif;
 	u8 target = b43_tx_ref_rate(r);
 
-	if (protection && vif && vif->bss_conf.use_cts_prot)
+	/* 5 GHz has no CCK, but mac80211 takes the bit from any ERP element */
+	if (protection && vif && vif->bss_conf.use_cts_prot &&
+	    info->band == NL80211_BAND_2GHZ)
 		target = B43_CCK_RATE_11MB;
 	return b43_response_rate(dev->wl->hw->wiphy->bands[info->band],
 				 vif ? vif->bss_conf.basic_rates : 0, target);
